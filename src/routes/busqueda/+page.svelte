@@ -62,7 +62,9 @@
 	const pensando = $derived(estado.turnos.length > 0 && estado.turnos[estado.turnos.length - 1].resultado === null);
 	const enConversacion = $derived(estado.turnos.length > 0);
 	const lista = $derived(limpiarPregunta(texto));
-	const marcador = $derived(enConversacion ? 'Sigue preguntando o busca otra cosa…' : 'Por ejemplo: ¿cuántas INE vencen este año?');
+	// El ejemplo tiene que responder en CUALQUIER organización (2026-11-30: «¿cuántas INE vencen este año?» daba 0 en una donde la vigencia de la INE
+	// no se guardó como fecha, y es lo que Tab escribe): contar por tipo documental siempre trae algo.
+	const marcador = $derived(enConversacion ? 'Sigue preguntando o busca otra cosa…' : 'Por ejemplo: ¿cuántos documentos hay por tipo documental?');
 	/** Lo que Tab escribe con la caja vacía (null cuando el marcador no trae un ejemplo). */
 	const ejemplo = $derived(ejemploDelMarcador(marcador));
 	const puedeBuscar = $derived(!pensando && lista.length > 0);

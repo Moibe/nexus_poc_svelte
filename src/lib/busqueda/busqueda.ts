@@ -200,7 +200,7 @@ export function limpiarPregunta(texto: string): string {
 }
 
 /**
- * El ejemplo que trae el marcador de una caja: «Por ejemplo: ¿cuántas INE vencen este año?» → «¿Cuántas INE vencen este año?» (sin el «Por ejemplo:»
+ * El ejemplo que trae el marcador de una caja: «Por ejemplo: ¿cuántos documentos hay por tipo documental?» → «¿Cuántos documentos hay por tipo documental?» (sin el «Por ejemplo:»
  * y con la primera letra en mayúscula, que ya es una pregunta suelta). `null` si el marcador no trae uno («Sigue preguntando…»). Con la caja vacía,
  * Tab lo escribe (Moibe, 2026-11-30: «oprimir Tab en el campo cuando está escrito el ejemplo lo escribe»).
  */
