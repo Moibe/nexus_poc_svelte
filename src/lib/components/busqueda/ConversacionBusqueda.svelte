@@ -50,6 +50,8 @@
 		placeholder = 'Por ejemplo: ¿cuántos documentos hay por tipo documental?',
 		aviso = 'Biblioratum busca solo en los datos ya extraídos de los documentos de tu organización. Lo que no está extraído no se puede responder. Puedes seguir preguntando sobre cada respuesta.',
 		alPreguntar,
+		conCaja = true,
+		recientesPrimero = false,
 		estado = $bindable()
 	}: {
 		/** La organización de la sesión: si cambia, la conversación empieza de cero. */
@@ -65,8 +67,15 @@
 		placeholder?: string;
 		/** El texto del recuadro de antes de preguntar. */
 		aviso?: string;
-		/** Después de cada respuesta (para volver a pedir las recientes). */
-		alPreguntar?: () => void;
+		/** Después de cada respuesta, con lo que se respondió (para volver a pedir las recientes, o para que /busqueda elija la pestaña). */
+		alPreguntar?: (resultado: Resultado) => void;
+		/**
+		 * 2026-11-30 (las dos búsquedas en una página): sin caja propia, la página pregunta con `preguntar(texto)` desde la suya y pinta la pista y
+		 * «Nueva conversación» junto a ella.
+		 */
+		conCaja?: boolean;
+		/** La última pregunta arriba y las anteriores debajo (con la caja arriba de todo, la respuesta nueva queda a la vista). */
+		recientesPrimero?: boolean;
 		/**
 		 * La conversación (preguntas, respuestas, su id, la vista y lo valorado). Si la página la da con `bind:estado`, sobrevive a que este componente se
 		 * desmonte (el panel de «Preguntar» del expediente lo desmonta al cerrarse); si no, es suya.
@@ -98,7 +107,7 @@
 		});
 	});
 
-	function nuevaConversacion(enfocar = true) {
+	export function nuevaConversacion(enfocar = true) {
 		e.turnos = [];
 		e.conversacion = null;
 		errorValoracion = '';
@@ -118,7 +127,7 @@
 	 * Pregunta dentro de la conversación (o empieza una). `desdeLaCaja`: se escribió en la caja, que entonces se vacía (la pregunta ya se ve arriba) y,
 	 * con la respuesta, recupera el foco sin mover la vista (en teléfono no: abriría el teclado encima de la respuesta).
 	 */
-	async function preguntar(texto = lista, desdeLaCaja = false) {
+	export async function preguntar(texto = lista, desdeLaCaja = false) {
 		if (pensando || !texto) return;
 		const id = ++e.siguienteId;
 		const enviada = e.conversacion;
@@ -152,7 +161,7 @@
 		await tick();
 		mostrar(id);
 		if (desdeLaCaja && !matchMedia('(pointer: coarse)').matches) caja?.focus({ preventScroll: true });
-		alPreguntar?.();
+		alPreguntar?.(resultado);
 	}
 
 	async function valorar(id: string, util: boolean) {
@@ -189,9 +198,9 @@
 <div bind:this={raiz} data-testid="conversacion-busqueda" data-expediente={expediente ?? ''}>
 	{#if enConversacion}
 		<!-- NEX-611: la conversación, de la primera pregunta a la última. Las anteriores, plegadas; la última, completa. -->
-		<ol class="mt-6 max-w-5xl" data-testid="conversacion" aria-label="Conversación">
-			{#each e.turnos as turno, i (turno.id)}
-				{@const esUltimo = i === e.turnos.length - 1}
+		<ol class="{conCaja ? 'mt-6' : ''} max-w-5xl" data-testid="conversacion" aria-label="Conversación">
+			{#each recientesPrimero ? [...e.turnos].reverse() : e.turnos as turno, i (turno.id)}
+				{@const esUltimo = turno.id === e.turnos[e.turnos.length - 1].id}
 				<li
 					class="scroll-mt-24 {i > 0 ? 'mt-6 border-t border-border pt-6' : ''}"
 					data-testid="turno"
@@ -319,6 +328,7 @@
 		</ol>
 	{/if}
 
+	{#if conCaja}
 	<form
 		class="mt-6 max-w-5xl {enConversacion ? 'border-t border-border pt-6' : ''}"
 		data-testid="formulario-busqueda"
@@ -369,8 +379,9 @@
 			{/if}
 		</div>
 	</form>
+	{/if}
 
-	{#if !enConversacion}
+	{#if !enConversacion && conCaja}
 		<!-- Las preguntas sugeridas: picar una la pregunta (y empieza la conversación). Ocultas por ahora: `MOSTRAR_SUGERENCIAS`. -->
 		{#if MOSTRAR_SUGERENCIAS}
 		<div class="mt-3 flex max-w-3xl flex-wrap items-center gap-1.5" data-testid="sugeridas">

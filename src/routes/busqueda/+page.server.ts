@@ -6,6 +6,9 @@
  *   · NEX-609: «Tus preguntas recientes» (las de quien mira, `GET /busqueda/preguntas`) y, para quien administra la organización, cuántas respuestas
  *     esperan en «Por revisar» para aprobarlas como ejemplo (el enlace a `/busqueda/ejemplos` lo dice).
  *
+ *   · Desde el 2026-11-30 la página también busca en los documentos (pestaña «En documentos»): los tipos activos con su id, para el filtro, y cómo va
+ *     el índice (`GET /busqueda/documentos/estado`). Antes era /busqueda/documentos, que ahora manda aquí.
+ *
  * Nada de esto es motivo para no dejar preguntar: si una lectura falla, la página sale sin eso. Solo una sesión cerrada manda al inicio. Después de cada
  * pregunta, la página vuelve a pedir esto con `invalidate('busqueda:recientes')`.
  */
@@ -13,6 +16,7 @@
 import { isRedirect } from '@sveltejs/kit';
 
 import { MOSTRAR_RECIENTES, type Reciente } from '$lib/busqueda/busqueda';
+import type { EstadoDelIndice } from '$lib/busqueda/documentos';
 import { leerDeNexus, listaDe } from '$lib/server/expediente';
 import { tenantDe } from '$lib/server/nexus';
 import { puedeAdministrar } from '$lib/usuarios/permisos';
@@ -35,16 +39,30 @@ export const load: PageServerLoad = async ({ cookies, locals, url, depends }) =>
 		}
 	}
 
-	const [tipos, recientes, porRevisar] = await Promise.all([
+	async function leer(ruta: string): Promise<Record<string, unknown> | null> {
+		try {
+			return await leerDeNexus(ruta, { cookies, url }, 'No se pudo leer.');
+		} catch (err) {
+			if (isRedirect(err)) throw err;
+			return null;
+		}
+	}
+
+	const [tipos, recientes, porRevisar, estado] = await Promise.all([
 		lista<Tipo>(`/tipos-documentales/?tenant=${tenant}`, 'tipos'),
 		// Ocultas por ahora (`MOSTRAR_RECIENTES`): no se piden.
 		MOSTRAR_RECIENTES ? lista<Reciente>(`/busqueda/preguntas?tenant=${tenant}&limite=8`, 'preguntas') : Promise.resolve([] as Reciente[]),
-		administra ? lista<unknown>(`/busqueda/por-revisar?tenant=${tenant}`, 'preguntas') : Promise.resolve([])
+		administra ? lista<unknown>(`/busqueda/por-revisar?tenant=${tenant}`, 'preguntas') : Promise.resolve([]),
+		leer(`/busqueda/documentos/estado?tenant=${tenant}`)
 	]);
+	const activos = tipos.filter((t) => t.datos?.estado === 'activo' && typeof t.datos?.nombre === 'string' && t.datos.nombre.trim());
 	return {
-		tipos: tipos
-			.filter((t) => t.datos?.estado === 'activo' && typeof t.datos?.nombre === 'string' && t.datos.nombre.trim())
-			.map((t) => (t.datos!.nombre as string).trim()),
+		tipos: activos.map((t) => (t.datos!.nombre as string).trim()),
+		// El filtro de «En documentos»: cada tipo con su id.
+		opcionesTipos: activos
+			.map((t) => ({ valor: t.id, etiqueta: (t.datos!.nombre as string).trim() }))
+			.sort((a, b) => a.etiqueta.localeCompare(b.etiqueta, 'es')),
+		estadoIndice: estado && typeof estado.indexados === 'number' ? (estado as unknown as EstadoDelIndice) : null,
 		recientes,
 		administra,
 		porRevisar: porRevisar.length,

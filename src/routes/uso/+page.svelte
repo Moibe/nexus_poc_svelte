@@ -20,7 +20,6 @@
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import MessageCircleQuestion from '@lucide/svelte/icons/message-circle-question-mark';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
-	import FileSearch from '@lucide/svelte/icons/file-search';
 
 	const SECCIONES = [
 		{
@@ -45,15 +44,7 @@
 			href: '/busqueda',
 			icono: MessageCircleQuestion,
 			descripcion:
-				'Pregunta con tus palabras sobre los datos extraídos de los documentos de tu organización y recibe la respuesta como tabla.'
-		},
-		{
-			id: 'buscar-en-documentos',
-			nombre: 'Buscar en documentos',
-			href: '/busqueda/documentos',
-			icono: FileSearch,
-			descripcion:
-				'Encuentra en qué documento y en qué página aparece algo: busca por sentido en el texto de los documentos y te enseña el fragmento.'
+				'Pregunta con tus palabras: la respuesta llega como tabla con los datos extraídos, y también ves en qué documento y en qué página aparece.'
 		}
 	];
 </script>
