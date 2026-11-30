@@ -18,7 +18,7 @@
 	import ListChecks from '@lucide/svelte/icons/list-checks';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import Search from '@lucide/svelte/icons/search';
-	import SearchX from '@lucide/svelte/icons/search-x';
+	import DesconectadoIlustracion from '$lib/components/icons/DesconectadoIlustracion.svelte';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 
 	import AvisoRojo from '$lib/components/config/AvisoRojo.svelte';
@@ -238,22 +238,30 @@
 			Buscando en tus documentos…
 		</div>
 	{:else if buscada && !error && !total}
-		<div class="mt-3 rounded-2xl border border-border bg-card p-6" data-testid="sin-resultados-documentos">
-			<div class="flex items-start gap-3">
-				<SearchX class="mt-0.5 size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-				<div>
-					<p class="text-sm font-medium text-foreground">{mensaje ?? 'Sin resultados relevantes para tu consulta'}</p>
-					<p class="mt-1 text-sm text-muted-foreground">
-						{#if conFiltros}
-							Puede que los filtros estén dejando fuera lo que buscas.
-						{:else}
-							Prueba a decirlo con otras palabras o con más detalle: por ejemplo, el nombre de una persona, una fecha o el tipo de documento.
-						{/if}
-					</p>
+		<!-- Como el estado vacío del Figma (pantalla «Búsqueda semántica», HU001 | 137; Moibe, 2026-11-30: «que cuando no encuentre nada se
+		     parezca a esta pantalla»): tarjeta con la pestaña «Resultados de búsqueda 0», la ilustración del enchufe desconectado y el texto
+		     centrado en gris. Los textos son los nuestros: el del Figma habla de permisos, que no es lo que pasó aquí. -->
+		<div class="mt-3 rounded-2xl border border-border bg-card" data-testid="sin-resultados-documentos">
+			<div class="border-b border-border px-6 pt-4">
+				<span class="inline-flex items-center gap-2 border-b-2 border-primary pb-2.5 text-sm font-medium text-foreground dark:border-blue-300">
+					Resultados de búsqueda
+					<span class="rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary tabular-nums dark:text-blue-300">0</span>
+				</span>
+			</div>
+			<div class="flex flex-col items-center px-6 pt-12 pb-14 text-center">
+				<DesconectadoIlustracion class="h-auto w-56 max-w-full" />
+				<p class="mt-6 text-sm font-medium text-foreground">{mensaje ?? 'Sin resultados relevantes para tu consulta'}</p>
+				<p class="mt-1 max-w-md text-xs text-muted-foreground">
 					{#if conFiltros}
-						<Button variant="outline" size="sm" class="mt-3" data-testid="limpiar-filtros-vacio" onclick={limpiarFiltros}>Limpiar filtros</Button>
+						Puede que los filtros estén dejando fuera lo que buscas.
+					{:else}
+						No encontramos fragmentos que se parezcan a lo que escribiste. Prueba a decirlo con otras palabras o con más detalle: por ejemplo,
+						el nombre de una persona, una fecha o el tipo de documento.
 					{/if}
-				</div>
+				</p>
+				{#if conFiltros}
+					<Button variant="outline" size="sm" class="mt-4" data-testid="limpiar-filtros-vacio" onclick={limpiarFiltros}>Limpiar filtros</Button>
+				{/if}
 			</div>
 		</div>
 	{:else if resultados.length}
