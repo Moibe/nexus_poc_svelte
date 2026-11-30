@@ -3,7 +3,7 @@
 	 * Buscar en documentos (épica 14, HU-097 y HU-098): encontrar en qué documento y en qué página aparece algo, por SIGNIFICADO, en el texto de los
 	 * documentos ya procesados y en sus datos extraídos. No es un chat ni redacta respuestas: enseña el fragmento fuente.
 	 *
-	 * Cada resultado dice el tipo y el nombre del documento, el pasaje con las palabras de la consulta resaltadas, la página, el parecido (2 decimales),
+	 * Cada resultado dice el tipo y el nombre del documento, el pasaje con las palabras de la consulta resaltadas, la página, si se parece o se parece poco (sin número desde el 2026-11-30),
 	 * la fecha de procesamiento, el expediente si pertenece a uno y, cuando la página tiene datos extraídos, cada campo con su valor y su confianza. Abrir
 	 * un resultado abre el documento en esa página.
 	 *
@@ -37,7 +37,6 @@
 		filtrosVacios,
 		hayFiltros,
 		limpiarConsulta,
-		parecido,
 		partesDelPasaje,
 		textoDeTotal,
 		textoDelIndice,
@@ -278,13 +277,16 @@
 								class="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs text-amber-800 tabular-nums dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300"
 								data-testid="resultado-parecido"
 								data-poco-parecido="true"
+								data-score={r.score}
 								title="Apenas pasó el mínimo de parecido: puede que solo se parezca por el tipo de documento y no por lo que buscas"
 							>
-								Poco parecido · {parecido(r.score)}
+								Poco parecido
 							</span>
 						{:else}
-							<span class="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground tabular-nums" data-testid="resultado-parecido" title="Qué tanto se parece al sentido de tu búsqueda (de 0 a 1)">
-								Parecido {parecido(r.score)}
+							<!-- Sin el número (Moibe, 2026-11-30: «quítale el porcentual y solo deja el texto»): un 0.70 se leía como «70 de 100» cuando
+							     es un buen resultado. El score sigue llegando del servidor y en `data-score`. -->
+							<span class="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground" data-testid="resultado-parecido" data-score={r.score} title="Se parece al sentido de tu búsqueda">
+								Parecido
 							</span>
 						{/if}
 					</div>
