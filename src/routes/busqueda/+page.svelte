@@ -18,8 +18,6 @@
 	import { tick, untrack } from 'svelte';
 	import { goto, invalidate } from '$app/navigation';
 	import { page } from '$app/state';
-	import ArrowRight from '@lucide/svelte/icons/arrow-right';
-	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
 	import Search from '@lucide/svelte/icons/search';
@@ -177,23 +175,6 @@
 			</p>
 		{/if}
 	</div>
-	{#if data.administra}
-		<!-- Solo quien administra la organización aprueba ejemplos: el enlace dice cuántas respuestas útiles esperan revisión. -->
-		<a
-			href="/busqueda/ejemplos"
-			data-testid="ir-a-ejemplos"
-			class="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground transition-colors outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
-		>
-			<BadgeCheck class="size-4 text-primary" aria-hidden="true" />
-			Ejemplos de tu organización
-			{#if data.porRevisar > 0}
-				<span class="rounded-full bg-primary px-1.5 py-0.5 text-xs font-medium text-primary-foreground tabular-nums" data-testid="cuantas-por-revisar">
-					{data.porRevisar} por revisar
-				</span>
-			{/if}
-			<ArrowRight class="size-3.5 text-muted-foreground" aria-hidden="true" />
-		</a>
-	{/if}
 </div>
 
 <form

@@ -79,16 +79,16 @@
 
 <svelte:head><title>Biblioratum — Ejemplos de la búsqueda</title></svelte:head>
 
-<p class="text-xs text-muted-foreground">Uso / <a href="/busqueda" class="hover:text-foreground hover:underline">Búsqueda</a> / Ejemplos</p>
+<p class="text-xs text-muted-foreground"><a href="/configuracion" class="hover:text-foreground hover:underline">Configuración</a> / Ejemplos de búsqueda</p>
 <div class="mt-2">
 	<h1 class="text-2xl font-semibold text-foreground">Ejemplos de tu organización</h1>
 	<p class="mt-1.5 max-w-3xl text-sm text-muted-foreground">
 		Aprueba como ejemplo las respuestas que le sirvieron a tu equipo. Un ejemplo ayuda a la búsqueda a responder preguntas parecidas y, si alguien hace
 		exactamente la misma pregunta, se responde con su consulta sin volver a pensarla. Solo los usa tu organización.
 	</p>
-	<a href="/busqueda" class="mt-3 inline-flex items-center gap-1.5 text-sm text-primary hover:underline" data-testid="volver-a-busqueda">
+	<a href="/configuracion" class="mt-3 inline-flex items-center gap-1.5 text-sm text-primary hover:underline" data-testid="volver-a-configuracion">
 		<ArrowLeft class="size-4" aria-hidden="true" />
-		Volver a la búsqueda
+		Volver a Configuración
 	</a>
 </div>
 
