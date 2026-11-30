@@ -1606,6 +1606,14 @@
 													· versión: {etiquetaVersion(tipo.version)}
 												{/if}
 											</span>
+											<!-- NEX-596 (2026-11-30): activar tarda de 10 a 35 segundos (crear el extractor, preparar su
+											     espacio y subir el esquema, todo afuera) y el botón solo decía que estaba en eso. Ahora
+											     se dice cuánto suele tardar, para que no parezca colgado. -->
+											{#if activandoId === tipo.id}
+												<span class="block text-xs text-muted-foreground" role="status" data-testid="activando-aviso"
+													>Preparando el extractor; suele tardar entre 10 y 40 segundos.</span
+												>
+											{/if}
 										</span>
 									</div>
 
