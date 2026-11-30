@@ -149,12 +149,15 @@
 		{ id: 'webhooks', etiqueta: 'Webhooks', icono: Webhook, alSeleccionar: () => (webhooksAbierto = true) }
 	];
 	const opcionesConfiguracion = $derived(TODAS_LAS_OPCIONES.filter((o) => puedeVerOpcionDelEngrane(usuario, o.id)));
+
+	/** La lupa se ve apretada en Búsqueda y en sus ejemplos; «Buscar en documentos» es otra página y tiene su propio cuadro. */
+	const enBusqueda = $derived(page.url.pathname === '/busqueda' || page.url.pathname.startsWith('/busqueda/ejemplos'));
 </script>
 
 <!-- En pantallas angostas (2026-11-26): hasta entonces la barra medía lo mismo en un teléfono que en el escritorio y se salía de la pantalla
      (a 390 px llegaba a 411 con un Viewer, 557 con quien administra la organización y 690 con el de plataforma), dejando fuera el menú ⋮, que es
-     donde está «Cerrar sesión». Ahora, de lo más angosto a lo más ancho: bajo 640 px el logo enseña solo su ícono y no salen Buscar ni
-     Notificaciones (todavía no hacen nada); bajo 768 el nombre y el rol se leen arriba del menú ⋮; bajo 1024 la navegación va solo con íconos
+     donde está «Cerrar sesión». Ahora, de lo más angosto a lo más ancho: bajo 640 px el logo enseña solo su ícono y no salen la lupa ni
+     Notificaciones (entonces no hacían nada; desde el 2026-11-30 la lupa lleva a Búsqueda); bajo 768 el nombre y el rol se leen arriba del menú ⋮; bajo 1024 la navegación va solo con íconos
      (su nombre queda para el lector de pantalla y al pasar el cursor). Desde 1024 la barra es la de siempre. -->
 <header class="sticky top-0 z-40 border-b border-border bg-card">
 	<div class="mx-auto flex h-16 max-w-360 items-center justify-between gap-3 px-4 sm:gap-6 sm:px-6">
@@ -189,13 +192,20 @@
 		</div>
 
 		<div class="flex min-w-0 items-center gap-2 sm:gap-3">
-			<button
-				type="button"
-				aria-label="Buscar"
-				class="hidden size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card transition-colors hover:bg-muted sm:flex"
+			<!-- La lupa lleva a Búsqueda (Moibe, 2026-11-30: «que la lupa me lleve a Búsqueda también»), la misma página del cuadro del Módulo
+			     de uso, que es de todos los roles. Sigue sin salir bajo 640 px para no volver a apretar la barra; ahí está el cuadro. -->
+			<a
+				href="/busqueda"
+				aria-label="Búsqueda"
+				title="Búsqueda"
+				aria-current={enBusqueda ? 'page' : undefined}
+				class={[
+					'hidden size-8 shrink-0 items-center justify-center rounded-lg border border-border transition-colors hover:bg-muted sm:flex',
+					enBusqueda ? 'bg-muted' : 'bg-card'
+				]}
 			>
 				<SearchIcon />
-			</button>
+			</a>
 			<button
 				type="button"
 				aria-label="Notificaciones"
