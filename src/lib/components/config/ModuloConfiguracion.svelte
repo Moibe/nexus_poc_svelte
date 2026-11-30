@@ -124,6 +124,10 @@
 		quitarValorLista,
 		sincronizarTipoGuardado,
 		valorListaDuplicado,
+		esDeVigencia,
+		tocaReglaDeFecha,
+		AYUDA_FECHA_DE_VIGENCIA,
+		AYUDA_FECHA_SIN_REGLA,
 		CARDINALIDADES,
 		REGLAS_TRANSFORMACION,
 		TIPOS_DE_DATO,
@@ -2872,13 +2876,24 @@
 											</Select.Root>
 											<!-- Qué hará, con un ejemplo (2026-11-26: desde hoy el servidor la aplica al extraer). -->
 											{#each REGLAS_TRANSFORMACION.filter((r) => r.value === campo.reglaTransformacion) as regla (regla.value)}
-												<p class="text-xs text-muted-foreground" data-testid="ayuda-regla">{regla.ayuda}</p>
+												<!-- En un campo de tipo Fecha, «Sin transformación» ya no es «tal como se leyó» (2026-11-30): se dice lo que pasa. -->
+												{#if !(regla.value === 'ninguna' && campo.tipoDato === 'fecha')}
+													<p class="text-xs text-muted-foreground" data-testid="ayuda-regla">{regla.ayuda}</p>
+												{/if}
 												{#if regla.value === 'valor_canonico' && campo.tipoDato !== 'lista'}
 													<p class="text-xs text-amber-700 dark:text-amber-300" data-testid="aviso-regla-sin-lista">
 														Este campo no es de tipo Lista: sin valores de la lista, esta regla no cambiará nada.
 													</p>
 												{/if}
 											{/each}
+											{#if tocaReglaDeFecha(campo.tipoDato, campo.reglaTransformacion)}
+												{#if campo.reglaTransformacion !== 'fecha_iso'}
+													<p class="text-xs text-muted-foreground" data-testid="ayuda-fecha">{AYUDA_FECHA_SIN_REGLA}</p>
+												{/if}
+												{#if esDeVigencia(campo.nombre)}
+													<p class="text-xs text-muted-foreground" data-testid="ayuda-vigencia">{AYUDA_FECHA_DE_VIGENCIA}</p>
+												{/if}
+											{/if}
 										</div>
 									</div>
 

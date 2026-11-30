@@ -93,6 +93,33 @@ export const REGLAS_TRANSFORMACION = [
 	}
 ] as const;
 
+/*
+ * Un campo de TIPO FECHA se guarda como fecha aunque no tenga regla (nexus_back `transformaciones.regla_efectiva`, 2026-11-30; Moibe: «arregla lo
+ * de la vigencia de las INE para que sea fecha»). Y si el campo es de vigencia y el documento solo trae el año o un rango de años —la INE dice
+ * «2025» o «2024-2034»—, se guarda el 31 de diciembre del último año. Esto es lo que el paso 3 dice bajo «Reglas de transformación», para que
+ * «Sin transformación» no prometa algo que ya no pasa en un campo de fecha.
+ */
+
+/** Si el nombre del campo habla de hasta cuándo vale el documento. Espejo de `transformaciones.es_de_vigencia` de nexus_back: si cambia, cambia allá. */
+export function esDeVigencia(nombre: string): boolean {
+	return /vigen|venc|expir|caduc|valid[oa]s?\s+hasta|validez/.test(
+		nombre
+			.normalize('NFD')
+			.replace(/[̀-ͯ]/g, '')
+			.toLowerCase()
+	);
+}
+
+/** Si a un campo le toca la regla de las fechas: es de tipo fecha y no tiene otra regla puesta. */
+export function tocaReglaDeFecha(tipoDato: string, regla: string): boolean {
+	return tipoDato === 'fecha' && (!regla || regla === 'ninguna' || regla === 'fecha_iso');
+}
+
+export const AYUDA_FECHA_SIN_REGLA =
+	'Por ser de tipo Fecha, se guarda como fecha aunque no elijas una regla: «15/03/2026» o «15 de marzo de 2026» → «2026-03-15». Lo que no se entiende se queda como vino.';
+export const AYUDA_FECHA_DE_VIGENCIA =
+	'Como es una vigencia, si el documento solo trae el año («2025») o un rango («2024-2034»), se guarda el 31 de diciembre del último año: «2034-12-31».';
+
 /**
  * Cardinalidad. Junto con `obligatorio` forma exactamente las cuatro
  * combinaciones del `occurrenceType` de Document AI, verificadas contra su
