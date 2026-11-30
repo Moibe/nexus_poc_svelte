@@ -240,7 +240,8 @@
 			</nav>
 		</div>
 
-		<div class="flex min-w-0 items-center gap-2 sm:gap-3">
+		<!-- Con el buscador abierto, este lado ocupa todo el espacio libre de la barra para que el campo se estire (2026-11-30). -->
+		<div class={['flex min-w-0 items-center gap-2 sm:gap-3', buscadorAbierto && 'flex-1 justify-end']}>
 			<!-- La lupa (2026-11-30): picarla la abre en el buscador de la barra, como en el Figma; Enter busca en /busqueda (la misma página del
 			     cuadro del Módulo de uso, de todos los roles). Sigue sin salir bajo 640 px para no volver a apretar la barra; ahí está el cuadro.
 			     Abierto puede encogerse (min-w-0) antes que empujar fuera de la pantalla el menú ⋮. -->
@@ -248,7 +249,7 @@
 				<form
 					role="search"
 					data-testid="buscador-barra"
-					class="hidden h-8 w-56 min-w-0 shrink items-center rounded-lg border border-border bg-card transition-[color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 sm:flex md:w-64 lg:w-72 xl:w-80"
+					class="hidden h-8 min-w-0 flex-1 items-center rounded-lg border border-border bg-card transition-[color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 sm:flex"
 					onsubmit={buscarDesdeLaBarra}
 					onfocusout={alSalirDelBuscador}
 					transition:slide={{ axis: 'x', duration: sinMovimiento() ? 0 : 180 }}
