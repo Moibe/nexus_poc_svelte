@@ -104,6 +104,17 @@ export function parecido(score: number): string {
 	return Number.isFinite(score) ? score.toFixed(2) : '—';
 }
 
+/**
+ * «Poco parecido» (Moibe, 2026-11-30: «marca los de parecido bajo»): los que apenas pasaron el mínimo de la organización. Con el mínimo de
+ * 0.65, todo lo que queda debajo de 0.68. Medido en dev con «credencial para votar vencida de Mexicali»: la INE de Mexicali dio 0.70 y las
+ * demás INE, que solo se parecían por ser credenciales, 0.66. Es relativo al mínimo, así que sigue valiendo si una organización lo cambia.
+ */
+export const MARGEN_POCO_PARECIDO = 0.03;
+
+export function esPocoParecido(score: number, minimo: number | null | undefined): boolean {
+	return Number.isFinite(score) && typeof minimo === 'number' && Number.isFinite(minimo) && score < minimo + MARGEN_POCO_PARECIDO;
+}
+
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
 /** «28 nov 2026» en la hora de quien lo lee. */

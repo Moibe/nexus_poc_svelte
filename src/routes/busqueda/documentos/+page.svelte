@@ -32,6 +32,7 @@
 		POR_BLOQUE,
 		confianzaComoTexto,
 		cuerpoDeBusqueda,
+		esPocoParecido,
 		fechaCorta,
 		filtrosVacios,
 		hayFiltros,
@@ -61,6 +62,8 @@
 	let total = $state(0);
 	let hayMas = $state(false);
 	let mensaje = $state<string | null>(null);
+	/** El mínimo de parecido de la organización, como lo dijo el servidor: con él se marcan los «poco parecidos». */
+	let minimo = $state<number | null>(null);
 	let error = $state('');
 	let buscando = $state(false);
 	let cargandoMas = $state(false);
@@ -97,9 +100,11 @@
 			total = r.total;
 			hayMas = r.hayMas;
 			mensaje = r.mensaje;
+			minimo = r.minimo;
 		} catch (e) {
 			if (este !== numero) return;
 			resultados = [];
+			minimo = null;
 			total = 0;
 			hayMas = false;
 			mensaje = null;
@@ -268,9 +273,20 @@
 								</p>
 							</div>
 						</div>
-						<span class="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground tabular-nums" data-testid="resultado-parecido" title="Qué tanto se parece al sentido de tu búsqueda (de 0 a 1)">
-							Parecido {parecido(r.score)}
-						</span>
+						{#if esPocoParecido(r.score, minimo)}
+							<span
+								class="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs text-amber-800 tabular-nums dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300"
+								data-testid="resultado-parecido"
+								data-poco-parecido="true"
+								title="Apenas pasó el mínimo de parecido: puede que solo se parezca por el tipo de documento y no por lo que buscas"
+							>
+								Poco parecido · {parecido(r.score)}
+							</span>
+						{:else}
+							<span class="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground tabular-nums" data-testid="resultado-parecido" title="Qué tanto se parece al sentido de tu búsqueda (de 0 a 1)">
+								Parecido {parecido(r.score)}
+							</span>
+						{/if}
 					</div>
 
 					{#if r.clase === 'campos'}
