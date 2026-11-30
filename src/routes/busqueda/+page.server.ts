@@ -12,7 +12,7 @@
 
 import { isRedirect } from '@sveltejs/kit';
 
-import type { Reciente } from '$lib/busqueda/busqueda';
+import { MOSTRAR_RECIENTES, type Reciente } from '$lib/busqueda/busqueda';
 import { leerDeNexus, listaDe } from '$lib/server/expediente';
 import { tenantDe } from '$lib/server/nexus';
 import { puedeAdministrar } from '$lib/usuarios/permisos';
@@ -37,7 +37,8 @@ export const load: PageServerLoad = async ({ cookies, locals, url, depends }) =>
 
 	const [tipos, recientes, porRevisar] = await Promise.all([
 		lista<Tipo>(`/tipos-documentales/?tenant=${tenant}`, 'tipos'),
-		lista<Reciente>(`/busqueda/preguntas?tenant=${tenant}&limite=8`, 'preguntas'),
+		// Ocultas por ahora (`MOSTRAR_RECIENTES`): no se piden.
+		MOSTRAR_RECIENTES ? lista<Reciente>(`/busqueda/preguntas?tenant=${tenant}&limite=8`, 'preguntas') : Promise.resolve([] as Reciente[]),
 		administra ? lista<unknown>(`/busqueda/por-revisar?tenant=${tenant}`, 'preguntas') : Promise.resolve([])
 	]);
 	return {

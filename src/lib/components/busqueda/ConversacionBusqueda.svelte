@@ -27,6 +27,8 @@
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import {
 		MAX_PREGUNTA,
+		MOSTRAR_RECIENTES,
+		MOSTRAR_SUGERENCIAS,
 		conversacionDe,
 		limpiarPregunta,
 		nuevoEstadoDeConversacion,
@@ -368,7 +370,8 @@
 	</form>
 
 	{#if !enConversacion}
-		<!-- Las preguntas sugeridas: picar una la pregunta (y empieza la conversación). -->
+		<!-- Las preguntas sugeridas: picar una la pregunta (y empieza la conversación). Ocultas por ahora: `MOSTRAR_SUGERENCIAS`. -->
+		{#if MOSTRAR_SUGERENCIAS}
 		<div class="mt-3 flex max-w-3xl flex-wrap items-center gap-1.5" data-testid="sugeridas">
 			<span class="text-xs text-muted-foreground">Prueba con:</span>
 			{#each sugeridas as s (s)}
@@ -382,9 +385,10 @@
 				</button>
 			{/each}
 		</div>
+		{/if}
 
-		<!-- NEX-609: las últimas preguntas distintas de quien mira, para repetir una con un clic. -->
-		{#if recientes.length > 0}
+		<!-- NEX-609: las últimas preguntas distintas de quien mira, para repetir una con un clic. Ocultas por ahora: `MOSTRAR_RECIENTES`. -->
+		{#if MOSTRAR_RECIENTES && recientes.length > 0}
 			<div class="mt-2 flex max-w-3xl flex-wrap items-center gap-1.5" data-testid="recientes">
 				<span class="inline-flex items-center gap-1 text-xs text-muted-foreground">
 					<Clock class="size-3.5" aria-hidden="true" />
@@ -405,7 +409,7 @@
 		{/if}
 
 		<div class="mt-6 max-w-5xl rounded-2xl border-2 border-dashed border-border px-6 py-8" data-testid="sin-pregunta">
-			<p class="text-sm font-medium text-foreground">Escribe una pregunta o elige una de las sugeridas.</p>
+			<p class="text-sm font-medium text-foreground">{MOSTRAR_SUGERENCIAS ? 'Escribe una pregunta o elige una de las sugeridas.' : 'Escribe una pregunta sobre los datos de tus documentos.'}</p>
 			<p class="mt-2 text-xs text-muted-foreground">{aviso}</p>
 		</div>
 	{/if}

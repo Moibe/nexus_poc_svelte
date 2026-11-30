@@ -17,6 +17,16 @@ export const MAX_PREGUNTA = 500;
  */
 export const MOSTRAR_CONSULTA_SQL = false;
 
+/**
+ * Por ahora la búsqueda va más sencilla (Moibe, 2026-11-30: «me gustaría quitar las sugerencias y las recientes para volverlo más minimalista»).
+ * Solo se ocultan: con `true` vuelven tal cual.
+ *   · MOSTRAR_SUGERENCIAS: «Prueba con:» al empezar (en /busqueda y en «Preguntar» del expediente) y «Para seguir:» bajo cada respuesta. El
+ *     servidor las sigue escribiendo y guardando con cada pregunta.
+ *   · MOSTRAR_RECIENTES: «Tus preguntas recientes» en /busqueda (apagada, la página ni las pide).
+ */
+export const MOSTRAR_SUGERENCIAS = false;
+export const MOSTRAR_RECIENTES = false;
+
 /** De dónde salió la consulta (NEX-609): el modelo, un ejemplo aprobado por la organización o una pregunta igual que ya había salido bien. */
 export type Origen = 'modelo' | 'ejemplo' | 'anterior';
 

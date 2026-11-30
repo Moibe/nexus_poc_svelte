@@ -34,6 +34,7 @@
 		formatearCelda,
 		indicesOcultos,
 		MOSTRAR_CONSULTA_SQL,
+		MOSTRAR_SUGERENCIAS,
 		nombreCsv,
 		notaDeOrigen,
 		ordenAlPicar,
@@ -299,7 +300,7 @@
 		{/if}
 	</div>
 {/if}
-{#if sugerencias.length > 0 && onSeguir}
+{#if MOSTRAR_SUGERENCIAS && sugerencias.length > 0 && onSeguir}
 	<!-- NEX-611: hasta tres preguntas para seguir sobre ESTA respuesta, que el modelo escribió sin ver los datos. -->
 	<div class="mt-3 flex flex-wrap items-center gap-1.5" data-testid="seguir">
 		<span class="inline-flex items-center gap-1 text-xs text-muted-foreground">
