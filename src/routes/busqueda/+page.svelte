@@ -31,9 +31,11 @@
 	import {
 		MAX_PREGUNTA,
 		MOSTRAR_INSTRUCCIONES,
+		ejemploDelMarcador,
 		limpiarPregunta,
 		nuevoEstadoDeConversacion,
 		preguntasSugeridas,
+		tabEscribeElEjemplo,
 		type Resultado
 	} from '$lib/busqueda/busqueda';
 
@@ -62,6 +64,9 @@
 	const pensando = $derived(estado.turnos.length > 0 && estado.turnos[estado.turnos.length - 1].resultado === null);
 	const enConversacion = $derived(estado.turnos.length > 0);
 	const lista = $derived(limpiarPregunta(texto));
+	const marcador = $derived(enConversacion ? 'Sigue preguntando o busca otra cosa…' : 'Por ejemplo: ¿cuántas INE vencen este año?');
+	/** Lo que Tab escribe con la caja vacía (null cuando el marcador no trae un ejemplo). */
+	const ejemplo = $derived(ejemploDelMarcador(marcador));
 	const puedeBuscar = $derived(!pensando && lista.length > 0);
 
 	function decidir() {
@@ -111,6 +116,13 @@
 	}
 
 	function alTeclear(e: KeyboardEvent) {
+		// Con la caja vacía, Tab escribe el ejemplo del marcador y el cursor se queda al final (2026-11-30).
+		if (tabEscribeElEjemplo(e, texto, ejemplo)) {
+			e.preventDefault();
+			texto = ejemplo ?? '';
+			void tick().then(() => caja?.setSelectionRange(texto.length, texto.length));
+			return;
+		}
 		if (e.key === 'Enter' && !e.shiftKey) {
 			e.preventDefault();
 			void buscar();
@@ -194,6 +206,7 @@
 	}}
 >
 	<label for="busqueda" class="sr-only">{enConversacion ? 'Tu siguiente pregunta o búsqueda' : 'Qué buscas'}</label>
+	<span id="busqueda-pista-tab" class="sr-only">Con la caja vacía, Tab escribe el ejemplo: {ejemplo}</span>
 	<div class="flex items-end gap-2">
 		<Textarea
 			id="busqueda"
@@ -205,7 +218,8 @@
 			disabled={pensando}
 			maxlength={MAX_PREGUNTA}
 			rows={1}
-			placeholder={enConversacion ? 'Sigue preguntando o busca otra cosa…' : 'Por ejemplo: ¿cuántas INE vencen este año?'}
+			placeholder={marcador}
+			aria-describedby={ejemplo ? 'busqueda-pista-tab' : undefined}
 			class="min-h-10 flex-1 bg-card"
 		/>
 		<Button type="submit" data-testid="preguntar" disabled={!puedeBuscar} class="h-10 gap-2">

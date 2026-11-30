@@ -31,11 +31,13 @@
 		MOSTRAR_RECIENTES,
 		MOSTRAR_SUGERENCIAS,
 		conversacionDe,
+		ejemploDelMarcador,
 		limpiarPregunta,
 		nuevoEstadoDeConversacion,
 		resultadoDe,
 		resumenDeTurno,
 		sugerenciasDe,
+		tabEscribeElEjemplo,
 		type EstadoDeConversacion,
 		type Reciente,
 		type Resultado
@@ -95,6 +97,9 @@
 	const enConversacion = $derived(e.turnos.length > 0);
 	const pensando = $derived(e.turnos.length > 0 && e.turnos[e.turnos.length - 1].resultado === null);
 	const lista = $derived(limpiarPregunta(pregunta));
+	const marcador = $derived(enConversacion ? 'Sigue preguntando…' : placeholder);
+	/** Lo que Tab escribe con la caja vacía (null cuando el marcador no trae un ejemplo). */
+	const ejemplo = $derived(ejemploDelMarcador(marcador));
 	const puedePreguntar = $derived(!pensando && lista.length > 0);
 
 	// Si cambia la organización de la sesión o el expediente con la conversación abierta, empieza de cero: nunca se mezclan. El ámbito se guarda en el
@@ -188,6 +193,13 @@
 	}
 
 	function alTeclear(e: KeyboardEvent) {
+		// Con la caja vacía, Tab escribe el ejemplo del marcador y el cursor se queda al final (2026-11-30).
+		if (tabEscribeElEjemplo(e, pregunta, ejemplo)) {
+			e.preventDefault();
+			pregunta = ejemplo ?? '';
+			void tick().then(() => caja?.setSelectionRange(pregunta.length, pregunta.length));
+			return;
+		}
 		if (e.key === 'Enter' && !e.shiftKey) {
 			e.preventDefault();
 			void preguntar(lista, true);
@@ -339,6 +351,7 @@
 	>
 		<div class="max-w-3xl">
 			<label for={idCaja} class="sr-only">{enConversacion ? 'Tu siguiente pregunta' : 'Tu pregunta'}</label>
+			<span id="{idCaja}-pista-tab" class="sr-only">Con la caja vacía, Tab escribe el ejemplo: {ejemplo}</span>
 			<div class="flex items-end gap-2">
 				<Textarea
 					id={idCaja}
@@ -350,7 +363,8 @@
 					disabled={pensando}
 					maxlength={MAX_PREGUNTA}
 					rows={1}
-					placeholder={enConversacion ? 'Sigue preguntando…' : placeholder}
+					placeholder={marcador}
+					aria-describedby={ejemplo ? `${idCaja}-pista-tab` : undefined}
 					class="min-h-10 flex-1 bg-card"
 				/>
 				<Button type="submit" data-testid="preguntar" disabled={!puedePreguntar} class="h-10 gap-2">

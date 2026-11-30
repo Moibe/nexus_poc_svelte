@@ -199,6 +199,31 @@ export function limpiarPregunta(texto: string): string {
 	return texto.replace(/\s+/g, ' ').trim().slice(0, MAX_PREGUNTA);
 }
 
+/**
+ * El ejemplo que trae el marcador de una caja: «Por ejemplo: ¿cuántas INE vencen este año?» → «¿Cuántas INE vencen este año?» (sin el «Por ejemplo:»
+ * y con la primera letra en mayúscula, que ya es una pregunta suelta). `null` si el marcador no trae uno («Sigue preguntando…»). Con la caja vacía,
+ * Tab lo escribe (Moibe, 2026-11-30: «oprimir Tab en el campo cuando está escrito el ejemplo lo escribe»).
+ */
+export function ejemploDelMarcador(marcador: string | null | undefined): string | null {
+	const m = /^\s*por ejemplo:\s*(\S.*?)\s*$/i.exec(marcador ?? '');
+	if (!m) return null;
+	return m[1].replace(/^([¿¡«"'(]*)(\p{Ll})/u, (_, signos: string, letra: string) => signos + letra.toUpperCase());
+}
+
+/**
+ * Si esta tecla debe escribir el ejemplo: Tab solo (sin Shift, que sigue yendo hacia atrás, ni otras teclas), sin una composición en curso, con la
+ * caja VACÍA (el marcador a la vista) y un ejemplo. Con algo escrito, Tab sale de la caja como siempre: un segundo Tab nunca deja atrapado a nadie.
+ */
+export function tabEscribeElEjemplo(
+	tecla: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey' | 'isComposing'>,
+	valor: string,
+	ejemplo: string | null
+): boolean {
+	return (
+		tecla.key === 'Tab' && !tecla.shiftKey && !tecla.altKey && !tecla.ctrlKey && !tecla.metaKey && !tecla.isComposing && valor.length === 0 && Boolean(ejemplo)
+	);
+}
+
 // ── NEX-609: lo que se guarda de cada pregunta y los ejemplos de la organización ────────────────────────────────────────────────────────
 
 /** Una de «Tus preguntas recientes» (`GET /busqueda/preguntas`). */
