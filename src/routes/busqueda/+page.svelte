@@ -15,8 +15,9 @@
 	 * La ven todos los roles que usan el producto, porque solo lee; nexus_back decide. «Preguntar» dentro de un expediente sigue siendo solo la
 	 * conversación (acotada a ese expediente).
 	 */
-	import { tick } from 'svelte';
-	import { invalidate } from '$app/navigation';
+	import { tick, untrack } from 'svelte';
+	import { goto, invalidate } from '$app/navigation';
+	import { page } from '$app/state';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
@@ -115,6 +116,31 @@
 			void buscar();
 		}
 	}
+
+	/*
+	 * Lo que llega desde el buscador de la barra de arriba (`/busqueda?q=…`, 2026-11-30): es una búsqueda NUEVA (no sigue la conversación que hubiera),
+	 * se lanza sola en las dos pestañas y el `?q=` se quita de la dirección, para que recargar la página no la repita.
+	 */
+	$effect(() => {
+		const q = page.url.searchParams.get('q');
+		if (q === null) return;
+		untrack(() => {
+			// Una navegación de verdad (reemplazando la entrada del historial), NO un `replaceState` superficial: con ese, la dirección «real» de
+			// SvelteKit seguía trayendo `?q=` y cada vez que la página recargaba sus datos (al terminar una respuesta) la búsqueda se volvía a lanzar
+			// sola, en bucle (visto en el navegador el 2026-11-30).
+			const url = new URL(page.url);
+			url.searchParams.delete('q');
+			void goto(`${url.pathname}${url.search}`, { replaceState: true, noScroll: true, keepFocus: true });
+			const t = limpiarPregunta(q);
+			if (!t) return;
+			if (estado.turnos.length || buscado) {
+				conversacion?.nuevaConversacion(false);
+				documentos?.limpiar();
+			}
+			texto = t;
+			void buscar();
+		});
+	});
 
 	/** Flechas izquierda y derecha entre las pestañas, como pide el patrón de pestañas. */
 	function alTeclearPestana(e: KeyboardEvent) {

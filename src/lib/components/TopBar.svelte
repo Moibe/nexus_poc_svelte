@@ -1,6 +1,11 @@
 <script lang="ts">
+	import { tick } from 'svelte';
+	import { slide } from 'svelte/transition';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import CornerDownLeft from '@lucide/svelte/icons/corner-down-left';
+	import Search from '@lucide/svelte/icons/search';
+	import { MAX_PREGUNTA, limpiarPregunta } from '$lib/busqueda/busqueda';
 	import logo from '$lib/assets/biblioratum-logo.png';
 	import logoOscuro from '$lib/assets/biblioratum-logo-oscuro.png';
 	import DashboardCircleIcon from '$lib/components/icons/DashboardCircleIcon.svelte';
@@ -150,14 +155,58 @@
 	];
 	const opcionesConfiguracion = $derived(TODAS_LAS_OPCIONES.filter((o) => puedeVerOpcionDelEngrane(usuario, o.id)));
 
-	/** La lupa se ve apretada en Búsqueda y en sus ejemplos; «Buscar en documentos» es otra página y tiene su propio cuadro. */
+	/** La lupa se ve apretada en Búsqueda y en sus ejemplos. */
 	const enBusqueda = $derived(page.url.pathname === '/busqueda' || page.url.pathname.startsWith('/busqueda/ejemplos'));
+
+	/*
+	 * El buscador de la barra (Moibe, 2026-11-30: «al picar la lupa, el field se extiende en la barra de arriba y desde ahí también se puede hacer la
+	 * búsqueda, como lo pide el Figma»). Picar la lupa la abre en un campo como el del Figma: el botón azul con la lupa, «Búsqueda avanzada de
+	 * documentos» y el ícono de Enter. Enter lleva a /busqueda con lo escrito (`?q=`), donde se lanza sola en las dos pestañas; vacío, solo lleva a la
+	 * página. Escape lo cierra y devuelve el foco a la lupa; salir de él vacío también lo cierra.
+	 */
+	let buscadorAbierto = $state(false);
+	let textoBuscador = $state('');
+	let campoBuscador = $state<HTMLInputElement | null>(null);
+	let botonLupa = $state<HTMLButtonElement | null>(null);
+	const sinMovimiento = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+	async function abrirBuscador() {
+		buscadorAbierto = true;
+		await tick();
+		campoBuscador?.focus();
+	}
+
+	async function cerrarBuscador(devolverFoco = false) {
+		buscadorAbierto = false;
+		textoBuscador = '';
+		if (!devolverFoco) return;
+		await tick();
+		botonLupa?.focus();
+	}
+
+	function buscarDesdeLaBarra(e: SubmitEvent) {
+		e.preventDefault();
+		const t = limpiarPregunta(textoBuscador);
+		void cerrarBuscador();
+		void goto(t ? `/busqueda?q=${encodeURIComponent(t)}` : '/busqueda');
+	}
+
+	function alSalirDelBuscador(e: FocusEvent) {
+		if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) return;
+		if (!textoBuscador.trim()) void cerrarBuscador();
+	}
+
+	function alTeclearBuscador(e: KeyboardEvent) {
+		if (e.key !== 'Escape') return;
+		e.preventDefault();
+		void cerrarBuscador(true);
+	}
 </script>
 
 <!-- En pantallas angostas (2026-11-26): hasta entonces la barra medía lo mismo en un teléfono que en el escritorio y se salía de la pantalla
      (a 390 px llegaba a 411 con un Viewer, 557 con quien administra la organización y 690 con el de plataforma), dejando fuera el menú ⋮, que es
      donde está «Cerrar sesión». Ahora, de lo más angosto a lo más ancho: bajo 640 px el logo enseña solo su ícono y no salen la lupa ni
-     Notificaciones (entonces no hacían nada; desde el 2026-11-30 la lupa lleva a Búsqueda); bajo 768 el nombre y el rol se leen arriba del menú ⋮; bajo 1024 la navegación va solo con íconos
+     Notificaciones (entonces no hacían nada; desde el 2026-11-30 la lupa abre el buscador de la barra); bajo 768 el nombre y el rol se leen arriba del menú ⋮; bajo 1024 la navegación va solo con íconos
      (su nombre queda para el lector de pantalla y al pasar el cursor). Desde 1024 la barra es la de siempre. -->
 <header class="sticky top-0 z-40 border-b border-border bg-card">
 	<div class="mx-auto flex h-16 max-w-360 items-center justify-between gap-3 px-4 sm:gap-6 sm:px-6">
@@ -192,20 +241,59 @@
 		</div>
 
 		<div class="flex min-w-0 items-center gap-2 sm:gap-3">
-			<!-- La lupa lleva a Búsqueda (Moibe, 2026-11-30: «que la lupa me lleve a Búsqueda también»), la misma página del cuadro del Módulo
-			     de uso, que es de todos los roles. Sigue sin salir bajo 640 px para no volver a apretar la barra; ahí está el cuadro. -->
-			<a
-				href="/busqueda"
-				aria-label="Búsqueda"
-				title="Búsqueda"
-				aria-current={enBusqueda ? 'page' : undefined}
-				class={[
-					'hidden size-8 shrink-0 items-center justify-center rounded-lg border border-border transition-colors hover:bg-muted sm:flex',
-					enBusqueda ? 'bg-muted' : 'bg-card'
-				]}
-			>
-				<SearchIcon />
-			</a>
+			<!-- La lupa (2026-11-30): picarla la abre en el buscador de la barra, como en el Figma; Enter busca en /busqueda (la misma página del
+			     cuadro del Módulo de uso, de todos los roles). Sigue sin salir bajo 640 px para no volver a apretar la barra; ahí está el cuadro.
+			     Abierto puede encogerse (min-w-0) antes que empujar fuera de la pantalla el menú ⋮. -->
+			{#if buscadorAbierto}
+				<form
+					role="search"
+					data-testid="buscador-barra"
+					class="hidden h-8 w-56 min-w-0 shrink items-center rounded-lg border border-border bg-card transition-[color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 sm:flex md:w-64 lg:w-72 xl:w-80"
+					onsubmit={buscarDesdeLaBarra}
+					onfocusout={alSalirDelBuscador}
+					transition:slide={{ axis: 'x', duration: sinMovimiento() ? 0 : 180 }}
+				>
+					<button
+						type="submit"
+						aria-label="Buscar"
+						data-testid="buscador-barra-buscar"
+						class="-ml-px flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-colors outline-none hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-ring/50"
+					>
+						<Search class="size-4" aria-hidden="true" />
+					</button>
+					<label for="buscador-barra-campo" class="sr-only">Búsqueda avanzada de documentos</label>
+					<input
+						id="buscador-barra-campo"
+						data-testid="buscador-barra-campo"
+						bind:this={campoBuscador}
+						bind:value={textoBuscador}
+						onkeydown={alTeclearBuscador}
+						type="text"
+						enterkeyhint="search"
+						autocomplete="off"
+						maxlength={MAX_PREGUNTA}
+						placeholder="Búsqueda avanzada de documentos"
+						class="h-full min-w-0 flex-1 bg-transparent px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+					/>
+					<CornerDownLeft class="mr-2.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+				</form>
+			{:else}
+				<button
+					type="button"
+					bind:this={botonLupa}
+					aria-label="Búsqueda"
+					title="Búsqueda"
+					aria-expanded="false"
+					data-testid="abrir-buscador-barra"
+					onclick={abrirBuscador}
+					class={[
+						'hidden size-8 shrink-0 items-center justify-center rounded-lg border border-border transition-colors hover:bg-muted sm:flex',
+						enBusqueda ? 'bg-muted' : 'bg-card'
+					]}
+				>
+					<SearchIcon />
+				</button>
+			{/if}
 			<button
 				type="button"
 				aria-label="Notificaciones"
@@ -244,9 +332,13 @@
 			<!-- El usuario de la sesión (Sprint 1, HU03). Hasta el 2026-10-07 era un
 			     nombre fijo. El rol todavía no existe en la sesión (llega con HU07),
 			     así que dice "Administrador de plataforma" o "Usuario". -->
-			<div class="flex min-w-0 items-center gap-3">
+			<!-- Con el buscador de la barra abierto, este bloque no se encoge: el que cede espacio es el campo (medido 2026-11-30 con el
+			     administrador de plataforma a 768 y 1024 px: si se encogían los dos, «Administrador de plataforma» se salía de la barra). -->
+			<div class={['flex min-w-0 items-center gap-3', buscadorAbierto && 'shrink-0']}>
 				<!-- Bajo 768 px no cabe: se lee arriba del menú ⋮. Si el espacio aprieta, el nombre se recorta en vez de empujar la barra fuera. -->
-				<div class="hidden min-w-0 max-w-60 md:block">
+				<!-- Con el buscador abierto el nombre se oculta bajo 1280 px, para dejarle lugar al campo (con el administrador de plataforma a 768 px
+				     quedaba en 70 px); al cerrarlo vuelve. -->
+				<div class={['hidden min-w-0 max-w-60', buscadorAbierto ? 'xl:block' : 'md:block']}>
 					<p class="truncate text-sm font-medium text-foreground" title={usuario?.nombre} data-testid="usuario-nombre">{usuario?.nombre ?? '—'}</p>
 					<!-- El rol y, a su lado, la empresa. Van en dos elementos aparte para que quien busque
 					     solo el rol (`usuario-rol`) siga encontrándolo sin la empresa. Un nombre largo se
