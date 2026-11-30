@@ -19,7 +19,7 @@
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 
 	import ConversacionBusqueda from '$lib/components/busqueda/ConversacionBusqueda.svelte';
-	import { preguntasSugeridas } from '$lib/busqueda/busqueda';
+	import { MOSTRAR_INSTRUCCIONES, preguntasSugeridas } from '$lib/busqueda/busqueda';
 
 	let { data } = $props();
 
@@ -32,10 +32,12 @@
 <div class="mt-2 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
 	<div>
 		<h1 class="text-2xl font-semibold text-foreground">Búsqueda</h1>
-		<p class="mt-1.5 max-w-3xl text-sm text-muted-foreground">
-			Pregunta con tus palabras sobre los datos extraídos de los documentos de tu organización, y sigue preguntando sobre la respuesta. Llega como tabla
-			y, cuando se presta, también como gráfica.
-		</p>
+		{#if MOSTRAR_INSTRUCCIONES}
+			<p class="mt-1.5 max-w-3xl text-sm text-muted-foreground">
+				Pregunta con tus palabras sobre los datos extraídos de los documentos de tu organización, y sigue preguntando sobre la respuesta. Llega como tabla
+				y, cuando se presta, también como gráfica.
+			</p>
+		{/if}
 	</div>
 	{#if data.administra}
 		<!-- Solo quien administra la organización aprueba ejemplos: el enlace dice cuántas respuestas útiles esperan revisión. -->

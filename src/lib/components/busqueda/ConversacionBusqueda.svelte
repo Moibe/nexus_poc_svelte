@@ -27,6 +27,7 @@
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import {
 		MAX_PREGUNTA,
+		MOSTRAR_INSTRUCCIONES,
 		MOSTRAR_RECIENTES,
 		MOSTRAR_SUGERENCIAS,
 		conversacionDe,
@@ -408,9 +409,12 @@
 			</div>
 		{/if}
 
-		<div class="mt-6 max-w-5xl rounded-2xl border-2 border-dashed border-border px-6 py-8" data-testid="sin-pregunta">
-			<p class="text-sm font-medium text-foreground">{MOSTRAR_SUGERENCIAS ? 'Escribe una pregunta o elige una de las sugeridas.' : 'Escribe una pregunta sobre los datos de tus documentos.'}</p>
-			<p class="mt-2 text-xs text-muted-foreground">{aviso}</p>
-		</div>
+		<!-- El recuadro de inicio, oculto por ahora: `MOSTRAR_INSTRUCCIONES`. -->
+		{#if MOSTRAR_INSTRUCCIONES}
+			<div class="mt-6 max-w-5xl rounded-2xl border-2 border-dashed border-border px-6 py-8" data-testid="sin-pregunta">
+				<p class="text-sm font-medium text-foreground">{MOSTRAR_SUGERENCIAS ? 'Escribe una pregunta o elige una de las sugeridas.' : 'Escribe una pregunta sobre los datos de tus documentos.'}</p>
+				<p class="mt-2 text-xs text-muted-foreground">{aviso}</p>
+			</div>
+		{/if}
 	{/if}
 </div>

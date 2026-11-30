@@ -26,6 +26,11 @@ export const MOSTRAR_CONSULTA_SQL = false;
  */
 export const MOSTRAR_SUGERENCIAS = false;
 export const MOSTRAR_RECIENTES = false;
+/**
+ * Las instrucciones (Moibe, 2026-11-30: «por ahora puedes quitar esas instrucciones»): el párrafo bajo el título de /busqueda y el recuadro de
+ * inicio («Escribe una pregunta…» con su aviso), también en «Preguntar» del expediente. Con `true` vuelven.
+ */
+export const MOSTRAR_INSTRUCCIONES = false;
 
 /** De dónde salió la consulta (NEX-609): el modelo, un ejemplo aprobado por la organización o una pregunta igual que ya había salido bien. */
 export type Origen = 'modelo' | 'ejemplo' | 'anterior';
