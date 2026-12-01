@@ -1,6 +1,11 @@
 <script lang="ts">
+	import { tick } from 'svelte';
+	import { slide } from 'svelte/transition';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
+	import CornerDownLeft from '@lucide/svelte/icons/corner-down-left';
+	import Search from '@lucide/svelte/icons/search';
+	import { MAX_PREGUNTA, limpiarPregunta } from '$lib/busqueda/busqueda';
 	import logo from '$lib/assets/biblioratum-logo.png';
 	import logoOscuro from '$lib/assets/biblioratum-logo-oscuro.png';
 	import DashboardCircleIcon from '$lib/components/icons/DashboardCircleIcon.svelte';
@@ -149,48 +154,151 @@
 		{ id: 'webhooks', etiqueta: 'Webhooks', icono: Webhook, alSeleccionar: () => (webhooksAbierto = true) }
 	];
 	const opcionesConfiguracion = $derived(TODAS_LAS_OPCIONES.filter((o) => puedeVerOpcionDelEngrane(usuario, o.id)));
+
+	/** La lupa se ve apretada en Búsqueda y en sus ejemplos. */
+	const enBusqueda = $derived(page.url.pathname === '/busqueda' || page.url.pathname.startsWith('/busqueda/ejemplos'));
+
+	/*
+	 * El buscador de la barra (Moibe, 2026-11-30: «al picar la lupa, el field se extiende en la barra de arriba y desde ahí también se puede hacer la
+	 * búsqueda, como lo pide el Figma»). Picar la lupa la abre en un campo como el del Figma: el botón azul con la lupa, «Búsqueda avanzada de
+	 * documentos» y el ícono de Enter. Enter lleva a /busqueda con lo escrito (`?q=`), donde se lanza sola en las dos pestañas; vacío, solo lleva a la
+	 * página. Escape lo cierra y devuelve el foco a la lupa; salir de él vacío también lo cierra.
+	 */
+	let buscadorAbierto = $state(false);
+	let textoBuscador = $state('');
+	let campoBuscador = $state<HTMLInputElement | null>(null);
+	let botonLupa = $state<HTMLButtonElement | null>(null);
+	const sinMovimiento = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+	async function abrirBuscador() {
+		buscadorAbierto = true;
+		await tick();
+		campoBuscador?.focus();
+	}
+
+	async function cerrarBuscador(devolverFoco = false) {
+		buscadorAbierto = false;
+		textoBuscador = '';
+		if (!devolverFoco) return;
+		await tick();
+		botonLupa?.focus();
+	}
+
+	function buscarDesdeLaBarra(e: SubmitEvent) {
+		e.preventDefault();
+		const t = limpiarPregunta(textoBuscador);
+		void cerrarBuscador();
+		void goto(t ? `/busqueda?q=${encodeURIComponent(t)}` : '/busqueda');
+	}
+
+	function alSalirDelBuscador(e: FocusEvent) {
+		if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) return;
+		if (!textoBuscador.trim()) void cerrarBuscador();
+	}
+
+	function alTeclearBuscador(e: KeyboardEvent) {
+		if (e.key !== 'Escape') return;
+		e.preventDefault();
+		void cerrarBuscador(true);
+	}
 </script>
 
+<!-- En pantallas angostas (2026-11-26): hasta entonces la barra medía lo mismo en un teléfono que en el escritorio y se salía de la pantalla
+     (a 390 px llegaba a 411 con un Viewer, 557 con quien administra la organización y 690 con el de plataforma), dejando fuera el menú ⋮, que es
+     donde está «Cerrar sesión». Ahora, de lo más angosto a lo más ancho: bajo 640 px el logo enseña solo su ícono y no salen la lupa ni
+     Notificaciones (entonces no hacían nada; desde el 2026-11-30 la lupa abre el buscador de la barra); bajo 768 el nombre y el rol se leen arriba del menú ⋮; bajo 1024 la navegación va solo con íconos
+     (su nombre queda para el lector de pantalla y al pasar el cursor). Desde 1024 la barra es la de siempre. -->
 <header class="sticky top-0 z-40 border-b border-border bg-card">
-	<div class="mx-auto flex h-16 max-w-360 items-center justify-between gap-6 px-6">
-		<div class="flex items-center gap-6">
-			<a href="/" class="flex items-center">
-				<!-- Dos logos y el tema decide cuál se ve (2026-11-06): el oscuro trae el texto en blanco. -->
-				<img src={logo} alt="Biblioratum by Grupo CSI" class="h-9 w-auto dark:hidden" />
-				<img src={logoOscuro} alt="Biblioratum by Grupo CSI" class="hidden h-9 w-auto dark:block" />
+	<div class="mx-auto flex h-16 max-w-360 items-center justify-between gap-3 px-4 sm:gap-6 sm:px-6">
+		<div class="flex shrink-0 items-center gap-3 sm:gap-6">
+			<a href="/" class="flex shrink-0 items-center">
+				<!-- Dos logos y el tema decide cuál se ve (2026-11-06): el oscuro trae el texto en blanco. Bajo 640 px el recuadro mide 38 px y
+				     solo deja ver el ícono (en la imagen termina a los 34 px de 36 de alto y el texto empieza a los 44). -->
+				<span class="block w-[38px] overflow-hidden sm:w-auto">
+					<img src={logo} alt="Biblioratum by Grupo CSI" class="h-9 w-auto max-w-none dark:hidden" />
+					<img src={logoOscuro} alt="Biblioratum by Grupo CSI" class="hidden h-9 w-auto max-w-none dark:block" />
+				</span>
 			</a>
 
-			<nav class="flex items-center gap-2">
+			<nav class="flex items-center gap-1 sm:gap-2">
 				{#each navItems as item (item.href)}
 					{@const active = item.href === '/' ? page.url.pathname === '/' : page.url.pathname.startsWith(item.href)}
 					<a
 						href={item.href}
+						title={item.label}
 						class={[
-							'flex items-center gap-2 rounded-lg px-3 py-2.5 text-xs font-medium transition-colors',
+							'flex items-center gap-2 rounded-lg px-2.5 py-2.5 text-xs font-medium transition-colors lg:px-3',
 							active
 								? 'bg-primary text-primary-foreground'
 								: 'text-foreground hover:bg-muted'
 						]}
 					>
 						<item.icon />
-						{item.label}
+						<span class="sr-only lg:not-sr-only">{item.label}</span>
 					</a>
 				{/each}
 			</nav>
 		</div>
 
-		<div class="flex items-center gap-3">
-			<button
-				type="button"
-				aria-label="Buscar"
-				class="flex size-8 items-center justify-center rounded-lg border border-border bg-card transition-colors hover:bg-muted"
-			>
-				<SearchIcon />
-			</button>
+		<!-- Con el buscador abierto, este lado ocupa todo el espacio libre de la barra para que el campo se estire (2026-11-30). -->
+		<div class={['flex min-w-0 items-center gap-2 sm:gap-3', buscadorAbierto && 'flex-1 justify-end']}>
+			<!-- La lupa (2026-11-30): picarla la abre en el buscador de la barra, como en el Figma; Enter busca en /busqueda (la misma página del
+			     cuadro del Módulo de uso, de todos los roles). Sigue sin salir bajo 640 px para no volver a apretar la barra; ahí está el cuadro.
+			     Abierto puede encogerse (min-w-0) antes que empujar fuera de la pantalla el menú ⋮. -->
+			{#if buscadorAbierto}
+				<form
+					role="search"
+					data-testid="buscador-barra"
+					class="hidden h-8 min-w-0 flex-1 items-center rounded-lg border border-border bg-card transition-[color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50 sm:flex"
+					onsubmit={buscarDesdeLaBarra}
+					onfocusout={alSalirDelBuscador}
+					transition:slide={{ axis: 'x', duration: sinMovimiento() ? 0 : 180 }}
+				>
+					<button
+						type="submit"
+						aria-label="Buscar"
+						data-testid="buscador-barra-buscar"
+						class="-ml-px flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground transition-colors outline-none hover:bg-primary/90 focus-visible:ring-3 focus-visible:ring-ring/50"
+					>
+						<Search class="size-4" aria-hidden="true" />
+					</button>
+					<label for="buscador-barra-campo" class="sr-only">Búsqueda avanzada de documentos</label>
+					<input
+						id="buscador-barra-campo"
+						data-testid="buscador-barra-campo"
+						bind:this={campoBuscador}
+						bind:value={textoBuscador}
+						onkeydown={alTeclearBuscador}
+						type="text"
+						enterkeyhint="search"
+						autocomplete="off"
+						maxlength={MAX_PREGUNTA}
+						placeholder="Búsqueda avanzada de documentos"
+						class="h-full min-w-0 flex-1 bg-transparent px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground"
+					/>
+					<CornerDownLeft class="mr-2.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+				</form>
+			{:else}
+				<button
+					type="button"
+					bind:this={botonLupa}
+					aria-label="Búsqueda"
+					title="Búsqueda"
+					aria-expanded="false"
+					data-testid="abrir-buscador-barra"
+					onclick={abrirBuscador}
+					class={[
+						'hidden size-8 shrink-0 items-center justify-center rounded-lg border border-border transition-colors hover:bg-muted sm:flex',
+						enBusqueda ? 'bg-muted' : 'bg-card'
+					]}
+				>
+					<SearchIcon />
+				</button>
+			{/if}
 			<button
 				type="button"
 				aria-label="Notificaciones"
-				class="flex size-8 items-center justify-center rounded-lg border border-border bg-card transition-colors hover:bg-muted"
+				class="hidden size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card transition-colors hover:bg-muted sm:flex"
 			>
 				<NotificationBellIcon />
 			</button>
@@ -205,7 +313,7 @@
 							{...props}
 							type="button"
 							aria-label="Configuración"
-							class="flex size-8 items-center justify-center rounded-lg border border-border bg-card transition-colors hover:bg-muted data-[state=open]:bg-muted"
+							class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card transition-colors hover:bg-muted data-[state=open]:bg-muted"
 						>
 							<SettingGearIcon />
 						</button>
@@ -221,13 +329,18 @@
 				</DropdownMenu.Content>
 			</DropdownMenu.Root>
 			{/if}
-			<div class="h-6 w-px bg-border"></div>
+			<div class="hidden h-6 w-px shrink-0 bg-border md:block"></div>
 			<!-- El usuario de la sesión (Sprint 1, HU03). Hasta el 2026-10-07 era un
 			     nombre fijo. El rol todavía no existe en la sesión (llega con HU07),
 			     así que dice "Administrador de plataforma" o "Usuario". -->
-			<div class="flex items-center gap-3">
-				<div>
-					<p class="text-sm font-medium text-foreground" data-testid="usuario-nombre">{usuario?.nombre ?? '—'}</p>
+			<!-- Con el buscador de la barra abierto, este bloque no se encoge: el que cede espacio es el campo (medido 2026-11-30 con el
+			     administrador de plataforma a 768 y 1024 px: si se encogían los dos, «Administrador de plataforma» se salía de la barra). -->
+			<div class={['flex min-w-0 items-center gap-3', buscadorAbierto && 'shrink-0']}>
+				<!-- Bajo 768 px no cabe: se lee arriba del menú ⋮. Si el espacio aprieta, el nombre se recorta en vez de empujar la barra fuera. -->
+				<!-- Con el buscador abierto el nombre se oculta bajo 1280 px, para dejarle lugar al campo (con el administrador de plataforma a 768 px
+				     quedaba en 70 px); al cerrarlo vuelve. -->
+				<div class={['hidden min-w-0 max-w-60', buscadorAbierto ? 'xl:block' : 'md:block']}>
+					<p class="truncate text-sm font-medium text-foreground" title={usuario?.nombre} data-testid="usuario-nombre">{usuario?.nombre ?? '—'}</p>
 					<!-- El rol y, a su lado, la empresa. Van en dos elementos aparte para que quien busque
 					     solo el rol (`usuario-rol`) siga encontrándolo sin la empresa. Un nombre largo se
 					     recorta con puntos suspensivos y se lee completo al pasar el cursor. -->
@@ -247,7 +360,7 @@
 								type="button"
 								aria-label="Más opciones"
 								data-testid="menu-usuario"
-								class="flex size-6 items-center justify-center rounded-lg bg-muted transition-colors hover:bg-border data-[state=open]:bg-border"
+								class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted transition-colors hover:bg-border data-[state=open]:bg-border md:size-6"
 							>
 								<MoreVerticalIcon />
 							</button>
@@ -257,6 +370,12 @@
 					     punteada, modo oscuro con interruptor e idioma, otra línea, y
 					     al pie la versión. -->
 					<DropdownMenu.Content align="end" class="w-60 p-2">
+						<!-- Bajo 768 px la barra no enseña quién es la persona: lo dice aquí, con su línea punteada como las demás secciones. -->
+						<div class="px-2 pt-1 pb-0.5 md:hidden" data-testid="menu-usuario-quien">
+							<p class="truncate text-sm font-medium text-foreground">{usuario?.nombre ?? '—'}</p>
+							<p class="truncate text-xs text-muted-foreground">{etiquetaDeRol}{empresa ? ` · ${empresa}` : ''}</p>
+						</div>
+						<div role="separator" class="my-1.5 border-t border-dashed border-border md:hidden"></div>
 						<DropdownMenu.Item class="gap-3 py-2.5" data-testid="mi-perfil" onSelect={() => (perfilAbierto = true)}>
 							<UserCircle class="size-4 text-muted-foreground" />
 							Mi perfil

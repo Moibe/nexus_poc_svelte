@@ -17,6 +17,8 @@
 	 * Quien no administra no ve el engrane (`TopBar.svelte`), pero la dirección se puede escribir a mano: en ese caso se dice que
 	 * esta parte es de quien administra, en vez de enseñar cuadros que llevan a pantallas que no va a poder usar.
 	 */
+	import type { Component } from 'svelte';
+	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import Cog from '@lucide/svelte/icons/cog';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import Lock from '@lucide/svelte/icons/lock';
@@ -25,7 +27,9 @@
 
 	let { data } = $props();
 
-	const SECCIONES = [
+	type Seccion = { id: string; nombre: string; href: string; icono: Component<{ class?: string }>; descripcion: string; accion?: string; pendientes?: number };
+
+	const FIJAS: Seccion[] = [
 		{
 			id: 'tipos-documentales',
 			nombre: 'Tipos documentales',
@@ -44,6 +48,25 @@
 				'Los procesos de tu organización: las reglas que comparan los datos de los documentos de un expediente y el resultado que dan.'
 		}
 	];
+
+	// «Ejemplos de búsqueda» (Moibe, 2026-11-30: en /busqueda «distrae un poco que eso esté ahí»): aprobar las respuestas útiles como ejemplo es
+	// configurar cómo responde la búsqueda de la organización. Su tarjeta dice cuántas esperan revisión.
+	const SECCIONES = $derived<Seccion[]>(
+		data.conEjemplos
+			? [
+					...FIJAS,
+					{
+						id: 'ejemplos-de-busqueda',
+						nombre: 'Ejemplos de búsqueda',
+						href: '/busqueda/ejemplos',
+						icono: BadgeCheck,
+						descripcion: 'Las respuestas de la búsqueda que a tu equipo le sirvieron: apruébalas como ejemplo para que la búsqueda de tu organización responda mejor.',
+						accion: 'Revisar',
+						pendientes: data.porRevisar
+					}
+				]
+			: FIJAS
+	);
 </script>
 
 <svelte:head><title>Biblioratum — Módulo de configuración</title></svelte:head>
@@ -69,10 +92,17 @@
 				<span class="flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-card text-primary">
 					<seccion.icono class="size-4" />
 				</span>
-				<span class="mt-4 block text-lg font-medium text-foreground">{seccion.nombre}</span>
+				<span class="mt-4 flex flex-wrap items-center gap-2 text-lg font-medium text-foreground">
+					{seccion.nombre}
+					{#if seccion.pendientes}
+						<span class="rounded-full bg-primary px-2 py-0.5 text-xs font-medium text-primary-foreground tabular-nums" data-testid="cuantas-por-revisar">
+							{seccion.pendientes} por revisar
+						</span>
+					{/if}
+				</span>
 				<span class="mt-1.5 block flex-1 text-sm text-muted-foreground">{seccion.descripcion}</span>
 				<span class="mt-4 flex items-center gap-1.5 text-sm text-primary">
-					Configurar
+					{seccion.accion ?? 'Configurar'}
 					<ArrowRight class="size-4 transition-transform group-hover:translate-x-0.5" />
 				</span>
 			</a>

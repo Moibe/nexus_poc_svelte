@@ -32,7 +32,7 @@
 	import FiltrosAvanzados from './FiltrosAvanzados.svelte';
 	import { formatearTamano } from '$lib/state/bandeja.svelte';
 	import { etiquetaDe, type DocumentoEnPipeline } from '$lib/state/pipeline.svelte';
-	import { calidadDe, textoDeAusentes } from '$lib/types/ine';
+	import { avisoDeAusentes, calidadDe } from '$lib/types/ine';
 	import { construirInforme, fechaHora, fechaHoraIso } from '$lib/documentos/informeDocumento';
 	import { usarVistaPrevia } from '$lib/hooks/usarVistaPrevia.svelte';
 	import {
@@ -55,8 +55,8 @@
 	const confianza = $derived(documento?.resultado?.confianza_promedio ?? null);
 	const calidad = $derived(calidadDe(confianza));
 	// Lo obligatorio que el extractor no trajo (`_metadata.campos_ausentes`): sin este aviso un campo que no salió
-	// simplemente no aparece, y nada lo distingue de uno que nadie pidió.
-	const textoAusentes = $derived(textoDeAusentes(documento?.resultado?._metadata?.campos_ausentes));
+	// simplemente no aparece, y nada lo distingue de uno que nadie pidió. Desde NEX-594 dice además si alguna página se leyó mal.
+	const ausentes = $derived(avisoDeAusentes(documento?.resultado?._metadata));
 
 	// La vista previa vivía aquí como un `$effect` de doce líneas hasta el
 	// 2026-09-10. Se movió a `$lib/hooks/usarVistaPrevia.svelte` cuando
@@ -380,10 +380,10 @@
 						</div>
 					{/if}
 
-					{#if textoAusentes}
+					{#if ausentes}
 						<div class="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-3" data-testid="aviso-campos-ausentes">
-							<p class="text-sm font-medium text-amber-800">Faltan campos obligatorios</p>
-							<p class="mt-1 text-xs text-amber-700">El extractor no encontró: {textoAusentes}.</p>
+							<p class="text-sm font-medium text-amber-800">{ausentes.titulo}</p>
+							<p class="mt-1 text-xs text-amber-700">{ausentes.texto}</p>
 						</div>
 					{/if}
 

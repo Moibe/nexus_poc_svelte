@@ -51,7 +51,8 @@ const VALORES_TIPO = TIPOS_DE_DATO.map((t) => t.value) as readonly string[];
  * Conviene elegir umbrales con margen, no al filo. Ver la nota de la sección 2.7
  * en nexus_back/docs/solicitudes-dba.md.
  */
-export const UMBRALES_CONFIANZA = ['50', '60', '70', '80', '90', '100'].map((v) => ({
+// 75 agregado el 2026-11-26: es el umbral por omisión (Moibe: «súbelo que su default sea 75»).
+export const UMBRALES_CONFIANZA = ['50', '60', '70', '75', '80', '90', '100'].map((v) => ({
 	value: v,
 	label: `${v}%`
 }));
@@ -71,13 +72,53 @@ export const UMBRALES_CONFIANZA = ['50', '60', '70', '80', '90', '100'].map((v) 
  * en `_limpiar_ine`. Cuando esto se guarde en base, esas dos dejan de ser código
  * fijo y pasan a ser configuración.
  */
+// Desde el 2026-11-26 SE APLICAN: nexus_back (`servicios/transformaciones.py`) las aplica al guardar cada extracción; lo leído se conserva como valor
+// crudo. `ayuda` es lo que se lee bajo el desplegable. «Conversión a mayúsculas o minúsculas» era ambigua: `cambiar_caja` (la llave de antes, que ya está
+// guardada en tipos) quedó como MAYÚSCULAS y se agregó `minusculas`. «Sin transformación» deja quitar una regla ya elegida.
 export const REGLAS_TRANSFORMACION = [
-	{ value: 'fecha_iso', label: 'Normalización de fechas a ISO 8601' },
-	{ value: 'quitar_moneda', label: 'Eliminación de símbolos de moneda' },
-	{ value: 'cambiar_caja', label: 'Conversión a mayúsculas o minúsculas' },
-	{ value: 'trim_espacios', label: 'Trim de espacios' },
-	{ value: 'valor_canonico', label: 'Variantes textuales a valor canónico' }
+	{ value: 'ninguna', label: 'Sin transformación', ayuda: 'El valor se guarda tal como lo leyó Biblioratum.' },
+	{
+		value: 'fecha_iso',
+		label: 'Normalización de fechas a ISO 8601',
+		ayuda: '«15/03/2026» o «15 de marzo de 2026» → «2026-03-15» (el día va antes que el mes). Una fecha que no se entiende se queda como vino.'
+	},
+	{ value: 'quitar_moneda', label: 'Eliminación de símbolos de moneda', ayuda: '«$ 1,234.50 MXN» → «1234.50».' },
+	{ value: 'cambiar_caja', label: 'Conversión a mayúsculas', ayuda: '«Juan Pérez» → «JUAN PÉREZ».' },
+	{ value: 'minusculas', label: 'Conversión a minúsculas', ayuda: '«JUAN@CORREO.COM» → «juan@correo.com».' },
+	{ value: 'trim_espacios', label: 'Trim de espacios', ayuda: 'Quita los espacios de las orillas y deja uno solo entre palabras.' },
+	{
+		value: 'valor_canonico',
+		label: 'Variantes textuales a valor canónico',
+		ayuda: '«masc» o «M.» → «Masculino»: lleva lo leído a uno de los valores de la lista del campo. Si no corresponde a uno solo, se queda como vino.'
+	}
 ] as const;
+
+/*
+ * Un campo de TIPO FECHA se guarda como fecha aunque no tenga regla (nexus_back `transformaciones.regla_efectiva`, 2026-11-30; Moibe: «arregla lo
+ * de la vigencia de las INE para que sea fecha»). Y si el campo es de vigencia y el documento solo trae el año o un rango de años —la INE dice
+ * «2025» o «2024-2034»—, se guarda el 31 de diciembre del último año. Esto es lo que el paso 3 dice bajo «Reglas de transformación», para que
+ * «Sin transformación» no prometa algo que ya no pasa en un campo de fecha.
+ */
+
+/** Si el nombre del campo habla de hasta cuándo vale el documento. Espejo de `transformaciones.es_de_vigencia` de nexus_back: si cambia, cambia allá. */
+export function esDeVigencia(nombre: string): boolean {
+	return /vigen|venc|expir|caduc|valid[oa]s?\s+hasta|validez/.test(
+		nombre
+			.normalize('NFD')
+			.replace(/[̀-ͯ]/g, '')
+			.toLowerCase()
+	);
+}
+
+/** Si a un campo le toca la regla de las fechas: es de tipo fecha y no tiene otra regla puesta. */
+export function tocaReglaDeFecha(tipoDato: string, regla: string): boolean {
+	return tipoDato === 'fecha' && (!regla || regla === 'ninguna' || regla === 'fecha_iso');
+}
+
+export const AYUDA_FECHA_SIN_REGLA =
+	'Por ser de tipo Fecha, se guarda como fecha aunque no elijas una regla: «15/03/2026» o «15 de marzo de 2026» → «2026-03-15». Lo que no se entiende se queda como vino.';
+export const AYUDA_FECHA_DE_VIGENCIA =
+	'Como es una vigencia, si el documento solo trae el año («2025») o un rango («2024-2034»), se guarda el 31 de diciembre del último año: «2034-12-31».';
 
 /**
  * Cardinalidad. Junto con `obligatorio` forma exactamente las cuatro
@@ -234,9 +275,9 @@ export function campoVacio(): CampoBorrador {
 		// como venga de localStorage — cambiar el default no debe reescribir la
 		// decisión que alguien ya tomó sobre un campo existente.
 		obligatorio: true,
-		// 50% viene del frame, que muestra ese valor ya seleccionado. Es un
-		// default bajo: acepta casi cualquier lectura sin mandarla a revisión.
-		umbralConfianza: '50',
+		// 75% desde el 2026-11-26 (Moibe: «súbelo que su default sea 75»), cuando «Revisar campos» empezó a usar el umbral de cada campo: el 50% del
+		// frame aceptaba casi cualquier lectura sin mandarla a revisión. Los campos ya guardados conservan el suyo.
+		umbralConfianza: '75',
 		reglaTransformacion: '',
 		cardinalidad: 'unico',
 		valoresLista: [],
@@ -391,7 +432,7 @@ function leerCampo(c: unknown): CampoBorrador | null {
 		umbralConfianza:
 			typeof d.umbralConfianza === 'string' && VALORES_UMBRAL.includes(d.umbralConfianza)
 				? d.umbralConfianza
-				: '50',
+				: '75',
 		reglaTransformacion:
 			typeof d.reglaTransformacion === 'string' && VALORES_REGLA.includes(d.reglaTransformacion)
 				? d.reglaTransformacion

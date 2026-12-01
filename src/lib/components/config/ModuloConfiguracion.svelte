@@ -65,6 +65,9 @@
 	import { ConfirmarAccion } from '$lib/components/ui/confirmar/index.js';
 	import CargarDocumentoEjemplo from './CargarDocumentoEjemplo.svelte';
 	import RecortarEjemploCampo from './RecortarEjemploCampo.svelte';
+	import EtiquetarEjemplo from './EtiquetarEjemplo.svelte';
+	import MedicionDeTipo from './MedicionDeTipo.svelte';
+	import { EstadoEtiquetado } from '$lib/etiquetado/estado.svelte';
 	import DocumentoConRecortes from './DocumentoConRecortes.svelte';
 	import RecorteGuardado from './RecorteGuardado.svelte';
 	import RecomendacionEjemplos from './RecomendacionEjemplos.svelte';
@@ -90,6 +93,7 @@
 		borrarRecorteEjemplo,
 		campoCompleto,
 		campoIntacto,
+		campoVacio,
 		activarTipoDocumental,
 		crearNuevaVersion,
 		cancelarNuevaVersion,
@@ -120,6 +124,10 @@
 		quitarValorLista,
 		sincronizarTipoGuardado,
 		valorListaDuplicado,
+		esDeVigencia,
+		tocaReglaDeFecha,
+		AYUDA_FECHA_DE_VIGENCIA,
+		AYUDA_FECHA_SIN_REGLA,
 		CARDINALIDADES,
 		REGLAS_TRANSFORMACION,
 		TIPOS_DE_DATO,
@@ -205,6 +213,8 @@
 	function confirmarQuitarDocumentoEjemplo() {
 		if (tipoEnCalibracion && documentoAQuitar) {
 			borrarDocumentoEjemplo(tipoEnCalibracion.id, documentoAQuitar);
+			// Sus etiquetas se van con él (2026-11-23): las de un documento que ya no está tampoco contarían al medir.
+			void estadoEtiquetado?.quitar(documentoAQuitar);
 			// Si la instancia borrada era la seleccionada, la selección pasa a
 			// la primera que quede (o a ninguna si ya no queda ninguna) — sin
 			// esto, la pantalla se quedaría "mirando" un id que ya no existe.
@@ -281,6 +291,12 @@
 		mostrarFormularioCampo = false;
 	}
 
+	/** «Descartar» del formulario de captura: tira lo capturado (en blanco, para que no bloquee el avance) y lo oculta. */
+	function descartarCampoEnCaptura() {
+		borrador.campoEnCaptura = campoVacio();
+		mostrarFormularioCampo = false;
+	}
+
 	// «Generar a partir de un documento» (2026-10-29): el modal que propone campos leyendo un documento de ejemplo.
 	let generarCamposAbierto = $state(false);
 	/** Los documentos del paso 1 que se le ofrecen al modal (una copia al abrirlo: no cambian mientras está abierto). */
@@ -300,6 +316,11 @@
 
 	// «Probar con documentos» (2026-11-07): el tipo cuya extracción se está probando (`null` = cerrado). Se abre desde el menú ⋮ de un tipo activo y, solo, justo
 	// después de ACTIVAR un tipo cuyos campos se generaron con documentos de ejemplo que todavía están en memoria.
+	//
+	// QUITADO por ahora (2026-11-20, Moibe: «por el momento quitemos Probar con documentos, pero recuerda que estuvo ahí»): con esto en `false` no sale en el
+	// menú ⋮ ni se abre solo al activar. La ventana (`ProbarExtraccion.svelte`), su montaje y los documentos recordados siguen igual: para volver a
+	// ponerlo basta con `true`.
+	const MOSTRAR_PROBAR_CON_DOCUMENTOS = false;
 	let pruebaDeId = $state<string | null>(null);
 	const tipoEnPrueba = $derived(pruebaDeId ? (tiposDocumentales.find((t) => t.id === pruebaDeId) ?? null) : null);
 
@@ -402,7 +423,7 @@
 			return;
 		}
 		// Si los campos se generaron con documentos de ejemplo, ahora que ya hay procesador se ofrece probar la extracción con ellos (no corre sola: pide un botón).
-		if (ejemplosDeTipo(id).length > 0) pruebaDeId = id;
+		if (MOSTRAR_PROBAR_CON_DOCUMENTOS && ejemplosDeTipo(id).length > 0) pruebaDeId = id;
 		// El Extractor (lo que este botón promete) ya quedó activo llegado
 		// aquí — un fallo sincronizando el clasificador es secundario: este
 		// tipo puede seguir cayendo en "otro" al clasificar hasta que se
@@ -610,6 +631,11 @@
 	// después.
 	const hayCampoAlAvanzar = $derived(borrador.campos.length > 0 || puedeAgregar);
 
+	/** Paso 2 con campos ya agregados y uno a medio capturar arriba: es lo único que entonces apaga «Guardar y agregar propiedades» (2026-11-26). */
+	const campoAMedias = $derived(
+		borrador.paso === 2 && borrador.campos.length > 0 && !campoIntacto(borrador.campoEnCaptura) && !puedeAgregar
+	);
+
 	/**
 	 * ¿El paso `n` está HECHO? Es lo que pinta «Listo» en el costado (2026-11-08, Moibe: «no sé por qué tiene palomita en el 2, si de verdad no tiene
 	 * campos configurados, ¿será un bug?»). Lo era: «Listo» salía con solo haber llegado al paso (`pasoMaximo`), así que ir al 2 y regresar al 1 sin
@@ -742,7 +768,11 @@
 	 *  que acordarse de agregar cada vista nueva aquí: si no, su X cierra el
 	 *  módulo entero en vez de regresar a la Biblioteca. */
 	function cerrarNivel() {
-		if (vista === 'wizard' || vista === 'calibracion') {
+		if (vista === 'calibracion') {
+			salirDeEjemploDocumental();
+			return;
+		}
+		if (vista === 'wizard') {
 			// Salir del asistente sin haber tocado nada deshace la nueva versión
 			// que abrirlo había empezado. Mientras esto fue un panel lateral,
 			// Escape y el clic fuera entraban también por aquí; de página solo
@@ -1033,6 +1063,42 @@
 	// pantalla; agregar o quitar una instancia también la actualiza — ver
 	// esos puntos para no dejarla apuntando a un id que ya no existe.
 	let documentoSeleccionadoId = $state<string | null>(null);
+
+	/**
+	 * «Ejemplo documental» etiqueta y mide (2026-11-23, Moibe: «arranca con el punto 1, la medición»): el estado de las etiquetas y las
+	 * mediciones del tipo que se está viendo. Lo comparten `MedicionDeTipo` y `EtiquetarEjemplo`.
+	 */
+	let estadoEtiquetado = $state<EstadoEtiquetado | null>(null);
+	/** Salir con etiquetas sin guardar pregunta antes (una lectura sin guardar se pagó y se perdería). */
+	let avisoSinGuardar = $state(false);
+	const documentosSinGuardar = $derived(
+		estadoEtiquetado && tipoEnCalibracion ? estadoEtiquetado.pendientes(tipoEnCalibracion.documentosEjemplo.map((d) => d.id)) : []
+	);
+
+	let guardandoTodo = $state(false);
+	async function guardarEtiquetasYSalir() {
+		if (!estadoEtiquetado) return salirDeEjemploDocumental(true);
+		guardandoTodo = true;
+		let todas = true;
+		for (const id of documentosSinGuardar) {
+			if (!(await estadoEtiquetado.guardar(id))) {
+				todas = false;
+				documentoSeleccionadoId = id;
+			}
+		}
+		guardandoTodo = false;
+		if (todas) salirDeEjemploDocumental(true);
+	}
+
+	function salirDeEjemploDocumental(forzar = false) {
+		if (!forzar && documentosSinGuardar.length > 0) {
+			avisoSinGuardar = true;
+			return;
+		}
+		avisoSinGuardar = false;
+		estadoEtiquetado = null;
+		vista = 'biblioteca';
+	}
 	const documentoSeleccionado = $derived(
 		documentoSeleccionadoId
 			? (tipoEnCalibracion?.documentosEjemplo.find((d) => d.id === documentoSeleccionadoId) ?? null)
@@ -1090,6 +1156,10 @@
 		calibrandoId = id;
 		calibracionExpandida = true;
 		vista = 'calibracion';
+		// Las etiquetas y las mediciones de ESTE tipo (2026-11-23): se leen del servidor cada vez que se abre la pantalla.
+		estadoEtiquetado = new EstadoEtiquetado(id);
+		void estadoEtiquetado.cargar();
+		avisoSinGuardar = false;
 		// Arranca en la primera instancia que haya, para no aterrizar en un
 		// selector vacío si ya existen documentos de una visita anterior.
 		documentoSeleccionadoId =
@@ -1307,14 +1377,25 @@
 								     x=44 (pl-11), tramo vertical + guion horizontal por renglón. -->
 								<ul class="mt-2">
 									{#each tipoEnCalibracion.campos as campo (campo.id)}
-										<li class="relative flex h-9.5 items-center pl-11">
+										<!-- Junto a cada campo, cómo le fue en la última medición (2026-11-23): «2/3», en rojo si falló alguna vez. -->
+										{@const medido = estadoEtiquetado?.mediciones[0]?.detalle?.campos.find((c) => c.etiqueta === campo.nombre)}
+										<li class="relative flex h-9.5 items-center gap-2 pl-11">
 											<span
 												class="absolute top-1/2 left-11 h-5.5 w-px -translate-y-1/2 bg-border"
 											></span>
 											<span class="absolute top-1/2 left-11 h-px w-[11.5px] bg-border"></span>
-											<span class="ml-[19.5px] min-w-0 truncate text-sm text-muted-foreground">
+											<span class="ml-[19.5px] min-w-0 flex-1 truncate text-sm text-muted-foreground">
 												{campo.nombre}
 											</span>
+											{#if medido && medido.total > 0}
+												<span
+													class="shrink-0 text-xs tabular-nums {medido.aciertos === medido.total ? 'text-green-700 dark:text-green-400' : 'text-red-600 dark:text-red-400'}"
+													title="Última medición: {medido.aciertos} de {medido.total} acertados"
+													data-testid="campo-medido"
+												>
+													{medido.aciertos}/{medido.total}
+												</span>
+											{/if}
 										</li>
 									{/each}
 								</ul>
@@ -1529,6 +1610,14 @@
 													· versión: {etiquetaVersion(tipo.version)}
 												{/if}
 											</span>
+											<!-- NEX-596 (2026-11-30): activar tarda de 10 a 35 segundos (crear el extractor, preparar su
+											     espacio y subir el esquema, todo afuera) y el botón solo decía que estaba en eso. Ahora
+											     se dice cuánto suele tardar, para que no parezca colgado. -->
+											{#if activandoId === tipo.id}
+												<span class="block text-xs text-muted-foreground" role="status" data-testid="activando-aviso"
+													>Preparando el extractor; suele tardar entre 10 y 40 segundos.</span
+												>
+											{/if}
 										</span>
 									</div>
 
@@ -1688,16 +1777,19 @@
 												</DropdownMenu.Item>
 											{/if}
 
-											<!-- «Probar con documentos» (2026-11-07): ver qué extrae el tipo de hasta 3 documentos, sin guardar nada. Solo un tipo activo con su procesador. -->
-											<DropdownMenu.Item
-												class="h-11.5 gap-3 px-2 whitespace-nowrap"
-												disabled={tipo.estado !== 'activo' || !tipo.procesadorId}
-												data-testid="probar-tipo"
-												onSelect={() => (pruebaDeId = tipo.id)}
-											>
-												<FlaskConical class="size-4 text-muted-foreground" />
-												<span>Probar con documentos</span>
-											</DropdownMenu.Item>
+											<!-- «Probar con documentos» (2026-11-07): ver qué extrae el tipo de hasta 3 documentos, sin guardar nada. Solo un tipo activo con su procesador.
+											     Quitado por ahora (2026-11-20): ver `MOSTRAR_PROBAR_CON_DOCUMENTOS`. -->
+											{#if MOSTRAR_PROBAR_CON_DOCUMENTOS}
+												<DropdownMenu.Item
+													class="h-11.5 gap-3 px-2 whitespace-nowrap"
+													disabled={tipo.estado !== 'activo' || !tipo.procesadorId}
+													data-testid="probar-tipo"
+													onSelect={() => (pruebaDeId = tipo.id)}
+												>
+													<FlaskConical class="size-4 text-muted-foreground" />
+													<span>Probar con documentos</span>
+												</DropdownMenu.Item>
+											{/if}
 
 											<!-- Picar el texto/ícono del renglón sigue llevando a Calibración
 											     (2026-09-02). El switch, en cambio, ya NO es decorativo
@@ -1979,14 +2071,25 @@
 				     campo. El selector de chips de abajo elige cuál instancia está
 				     activa; los campos siempre recortan sobre ESA. -->
 				<h3 class="text-xl font-semibold text-foreground">Configurar ejemplos de extracción</h3>
+				<!-- 2026-11-23: el texto de antes prometía que los ejemplos «ayudan al motor de IA a mejorar la precisión», y nada los usaba. Ahora
+				     dice lo que hacen: etiquetar y medir. Que también sirvan para entrenar es el paso siguiente, que se decide aparte. -->
 				<p class="mt-1.5 max-w-2xl text-sm text-muted-foreground">
-					Carga y etiqueta uno o más documentos de ejemplo para asociar sus valores a los campos
-					configurados. Estos ejemplos ayudan al motor de IA a mejorar la precisión y el nivel de
-					confianza durante la extracción de información.
+					Carga documentos de ejemplo y etiquétalos: Biblioratum lee cada uno y tú confirmas o corriges lo que leyó. Con ellos se mide cuántos
+					campos acierta el tipo, y si una descripción nueva lo mejora.
 				</p>
 
 				{#if tipoEnCalibracion}
-					<div class="mt-8 max-w-3xl">
+					<div class="mt-6 max-w-6xl">
+						{#if estadoEtiquetado}
+							{#if estadoEtiquetado.errorCarga}
+								<p class="mb-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200" role="alert">
+									{estadoEtiquetado.errorCarga}
+								</p>
+							{/if}
+							<div class="mb-6">
+								<MedicionDeTipo estado={estadoEtiquetado} documentos={tipoEnCalibracion.documentosEjemplo} />
+							</div>
+						{/if}
 						<!-- Selector de instancias: un chip por documento ya subido,
 						     más un "+" para agregar otro. Sin frame de Figma — no hay
 						     mockup de esta parte, se diseñó desde cero para el pedido
@@ -1997,11 +2100,11 @@
 									     campo etiquetado (recortado), de un vistazo, sin tener
 									     que seleccionar cada chip para averiguarlo (pedido
 									     explícito 2026-09-05). -->
-								{@const recortesDelDoc = tipoEnCalibracion.recortesPorDocumento[doc.id] ?? {}}
-								{@const tieneRecortes = Object.keys(recortesDelDoc).length > 0}
-								{@const todosEtiquetados =
-									tipoEnCalibracion.campos.length > 0 &&
-									tipoEnCalibracion.campos.every((c) => recortesDelDoc[c.nombre])}
+								{@const sinGuardar = !!estadoEtiquetado?.sinGuardar(doc.id)}
+								{@const tieneRecortes = false}
+								<!-- 2026-11-23: la palomita ya no cuenta RECORTES (sin valor, que nadie usaba) sino etiquetas guardadas en el servidor; el
+								     punto ámbar dice que hay algo sin guardar. -->
+								{@const todosEtiquetados = !!estadoEtiquetado?.etiquetas[doc.id] && !sinGuardar}
 								<!-- `aria-label` fijo al nombre del archivo: sin él, el
 								     nombre ACCESIBLE de este botón incluiría también el
 								     texto (aunque sea `sr-only`) de la palomita/círculo de
@@ -2036,13 +2139,14 @@
 													{#snippet child({ props })}
 														<span
 															{...props}
-															class="flex size-3.5 shrink-0 items-center justify-center rounded-full bg-amber-400"
+															class="flex size-3.5 shrink-0 items-center justify-center rounded-full bg-green-600"
+															data-testid="chip-etiquetado"
 														>
 															<Check class="size-2.5 text-white" aria-hidden="true" />
 														</span>
 													{/snippet}
 												</Tooltip.Trigger>
-												<Tooltip.Content side="top">Etiquetado al 100%</Tooltip.Content>
+												<Tooltip.Content side="top">Etiquetado</Tooltip.Content>
 											</Tooltip.Root>
 										</Tooltip.Provider>
 									{:else if tieneRecortes}
@@ -2064,6 +2168,8 @@
 												<Tooltip.Content side="top">Parcialmente etiquetado</Tooltip.Content>
 											</Tooltip.Root>
 										</Tooltip.Provider>
+									{:else if sinGuardar}
+										<span class="size-2 shrink-0 rounded-full bg-amber-500" data-testid="chip-sin-guardar" title="Sin guardar"></span>
 									{/if}
 									<span class="truncate">{doc.nombre}</span>
 								</button>
@@ -2152,263 +2258,19 @@
 								>
 									<Trash2 class="size-3.5" />
 								</button>
-								<!-- Ver el documento completo con todos sus recortes ya
-									     marcados encima (pedido explícito 2026-09-05) — sin salir
-									     de Calibración ni abrir el modal de recorte, que es de
-									     edición, no de vista. -->
-								<button
-									type="button"
-									aria-label={documentoCompletoExpandido
-										? 'Ocultar el documento completo'
-										: 'Ver el documento completo con sus recortes'}
-									aria-expanded={documentoCompletoExpandido}
-									class="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-									onclick={() => (documentoCompletoExpandido = !documentoCompletoExpandido)}
-								>
-									{#if documentoCompletoExpandido}
-										<ChevronUp class="size-4" />
-									{:else}
-										<ChevronDown class="size-4" />
-									{/if}
-								</button>
 							</div>
 
-							{#if documentoCompletoExpandido}
-								<!-- Una página a la vez, con sus recortes encima (`DocumentoConRecortes`). Con una sola página se ve como siempre. -->
+							<!-- 2026-11-23: aquí iban el documento con sus RECORTES y, por campo, las tijeras para recortarlo (solo 4 coordenadas, sin el valor:
+							     nadie los usaba). Ahora se ETIQUETA: Biblioratum lee el documento y la persona confirma, corrige o marca «no aparece» cada campo
+							     (`EtiquetarEjemplo`). Los recortes viejos siguen guardados en el tipo; ya no se enseñan. -->
+							{#if estadoEtiquetado}
 								{#key doc.id}
-									<DocumentoConRecortes
-										{doc}
-										campos={tipoEnCalibracion.campos}
-										recortes={tipoEnCalibracion.recortesPorDocumento[doc.id] ?? {}}
-									/>
+									<EtiquetarEjemplo estado={estadoEtiquetado} {doc} />
 								{/key}
 							{/if}
-
-							{#each tipoEnCalibracion.campos as campo (campo.id)}
-								{@const ejemplo = tipoEnCalibracion.recortesPorDocumento[doc.id]?.[campo.nombre]}
-								<div class="border-b border-border py-4 last:border-0">
-									<div class="flex items-center justify-between gap-4">
-										<span class="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
-											<!-- Columna fija para la palomita (pedido explícito
-											     2026-09-05): antes vivía inline antes del nombre, así
-											     que un campo CON recorte empujaba su nombre más a la
-											     derecha que uno sin recorte — los nombres no quedaban
-											     alineados entre sí. Este `span` de ancho fijo se
-											     dibuja SIEMPRE (con o sin palomita), para que el
-											     nombre arranque en la misma columna en todas las
-											     filas. -->
-											<span class="flex size-4 shrink-0 items-center justify-center">
-												{#if ejemplo}
-													<Check class="size-4 text-green-600" aria-hidden="true" />
-												{/if}
-											</span>
-											{campo.nombre}
-											{#if ejemplo && ((doc.paginas ?? 1) > 1 || paginaDeRecorte(ejemplo.recorte) > 1)}
-												<span
-													data-testid="pagina-del-recorte"
-													class="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-normal text-muted-foreground tabular-nums"
-												>
-													p. {paginaDeRecorte(ejemplo.recorte)}
-												</span>
-											{/if}
-										</span>
-										<div class="flex items-center gap-1">
-											{#if ejemplo}
-												<!-- Orden pedido el 2026-09-05: ojo, lápiz, bote (antes
-												     era lápiz, bote, chevron). Los tres con tooltip
-												     ("Ver"/"Editar"/"Eliminar") — mismos `aria-label`
-												     de siempre, que ya describen la acción sin
-												     ambigüedad, así que las pruebas que buscan por ellos
-												     no se tocaron. -->
-												<Tooltip.Provider>
-													<Tooltip.Root>
-														<Tooltip.Trigger>
-															{#snippet child({ props })}
-																<button
-																	{...props}
-																	type="button"
-																	aria-label={camposExpandidos.has(campo.nombre)
-																		? `Ocultar el recorte de ${campo.nombre}`
-																		: `Mostrar el recorte de ${campo.nombre}`}
-																	aria-expanded={camposExpandidos.has(campo.nombre)}
-																	class="flex size-8 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
-																	onclick={() => alternarExpandidoCampo(campo.nombre)}
-																>
-																	{#if camposExpandidos.has(campo.nombre)}
-																		<EyeOff class="size-4" />
-																	{:else}
-																		<Eye class="size-4" />
-																	{/if}
-																</button>
-															{/snippet}
-														</Tooltip.Trigger>
-														<Tooltip.Content side="top">Ver</Tooltip.Content>
-													</Tooltip.Root>
-												</Tooltip.Provider>
-
-												<!-- Réplica del Figma: con un recorte ya guardado, el
-												     botón deja de ser "Recortar" y pasa a ser un ícono
-												     de lápiz que reabre el mismo modal para rehacer el
-												     recorte — `guardarRecorteEjemplo` ya sobreescribe
-												     el anterior, así que "editar" y "recortar de nuevo"
-												     son la misma operación. -->
-												<Tooltip.Provider>
-													<Tooltip.Root>
-														<Tooltip.Trigger>
-															{#snippet child({ props })}
-																<button
-																	{...props}
-																	type="button"
-																	aria-label={`Editar el recorte de ${campo.nombre}`}
-																	class="flex size-8 shrink-0 items-center justify-center text-primary transition-colors hover:text-primary/70"
-																	onclick={() => {
-																		campoRecorteNombre = campo.nombre;
-																		modalRecorteAbierto = true;
-																	}}
-																>
-																	<Pencil class="size-4" />
-																</button>
-															{/snippet}
-														</Tooltip.Trigger>
-														<Tooltip.Content side="top">Editar recorte</Tooltip.Content>
-													</Tooltip.Root>
-												</Tooltip.Provider>
-
-												<!-- Basura para poder dejar el campo SIN recorte
-												     asignado EN ESTA INSTANCIA (a diferencia de "editar",
-												     esto sí pide confirmar). -->
-												<Tooltip.Provider>
-													<Tooltip.Root>
-														<Tooltip.Trigger>
-															{#snippet child({ props })}
-																<button
-																	{...props}
-																	type="button"
-																	aria-label={`Quitar el recorte de ${campo.nombre}`}
-																	class="flex size-8 shrink-0 items-center justify-center text-primary transition-colors hover:text-primary/70"
-																	onclick={() =>
-																		(recorteAQuitar = {
-																			idTipo: tipoEnCalibracion.id,
-																			idDocumento: doc.id,
-																			nombreCampo: campo.nombre
-																		})}
-																>
-																	<Trash2 class="size-4" />
-																</button>
-															{/snippet}
-														</Tooltip.Trigger>
-														<Tooltip.Content side="top">Eliminar</Tooltip.Content>
-													</Tooltip.Root>
-												</Tooltip.Provider>
-											{:else}
-												<!-- Mismo orden y mismos tres tooltips que arriba. Ojo y
-												     bote van DESHABILITADOS y grises — sin recorte
-												     todavía no hay nada que ver ni que quitar — puro
-												     relleno por simetría (pedido explícito 2026-09-05).
-												     Un botón `disabled` no dispara el hover del tooltip
-												     (mismo motivo que el "Editar" deshabilitado del menú
-												     `⋮`, arriba): el trigger real es el `<span>` que lo
-												     envuelve, no el botón mismo. -->
-												<Tooltip.Provider>
-													<Tooltip.Root>
-														<Tooltip.Trigger>
-															{#snippet child({ props })}
-																<span {...props} class="block">
-																	<button
-																		type="button"
-																		aria-label={`Aún no hay recorte que ver de ${campo.nombre}`}
-																		disabled
-																		class="flex size-8 shrink-0 items-center justify-center text-muted-foreground/50"
-																	>
-																		<Eye class="size-4" />
-																	</button>
-																</span>
-															{/snippet}
-														</Tooltip.Trigger>
-														<Tooltip.Content side="top">Ver</Tooltip.Content>
-													</Tooltip.Root>
-												</Tooltip.Provider>
-
-												<!-- Ícono, no botón con texto (cambio pedido el
-												     2026-09-05): misma concordancia visual que el
-												     lápiz de "Editar" y la basura de "Quitar" — mismo
-												     tamaño, mismo `bg-primary/10`, mismo radio. -->
-												<Tooltip.Provider>
-													<Tooltip.Root>
-														<Tooltip.Trigger>
-															{#snippet child({ props })}
-																<button
-																	{...props}
-																	type="button"
-																	aria-label={`Recortar ${campo.nombre}`}
-																	class="flex size-8 shrink-0 items-center justify-center text-primary transition-colors hover:text-primary/70"
-																	onclick={() => {
-																		campoRecorteNombre = campo.nombre;
-																		modalRecorteAbierto = true;
-																	}}
-																>
-																	<Scissors class="size-4" />
-																</button>
-															{/snippet}
-														</Tooltip.Trigger>
-														<Tooltip.Content side="top">Marcar recorte</Tooltip.Content>
-													</Tooltip.Root>
-												</Tooltip.Provider>
-
-												<!-- Basura deshabilitada, puramente de relleno (pedido
-												     explícito 2026-09-05): sin recorte todavía no hay nada
-												     que quitar, pero dejar SOLO las tijeras rompía la
-												     simetría con las filas de arriba (lápiz + basura +
-												     chevron). Mismo tamaño que las demás, en gris para que
-												     se lea inerte. -->
-												<Tooltip.Provider>
-													<Tooltip.Root>
-														<Tooltip.Trigger>
-															{#snippet child({ props })}
-																<span {...props} class="block">
-																	<button
-																		type="button"
-																		aria-label={`Aún no hay recorte que quitar de ${campo.nombre}`}
-																		disabled
-																		class="flex size-8 shrink-0 items-center justify-center text-muted-foreground/50"
-																	>
-																		<Trash2 class="size-4" />
-																	</button>
-																</span>
-															{/snippet}
-														</Tooltip.Trigger>
-														<Tooltip.Content side="top">Eliminar</Tooltip.Content>
-													</Tooltip.Root>
-												</Tooltip.Provider>
-											{/if}
-										</div>
-									</div>
-
-									{#if ejemplo && camposExpandidos.has(campo.nombre)}
-										<!-- Lo que "Guardar" del modal de recorte dejó: la región
-										     seleccionada, como imagen — nunca un texto, porque aquí
-										     no corrió ningún OCR todavía. Desde el 2026-09-25 no es
-										     una copia guardada del pedazo sino el documento mismo
-										     recortado con CSS en sus coordenadas (ver
-										     `RecorteDeDocumento.svelte`). El documento de origen ya
-										     se muestra arriba (una vez por instancia seleccionada),
-										     así que aquí no se repite su tarjeta. -->
-										<div class="mt-4 max-w-lg">
-											<p class="mb-2 text-xs font-medium text-muted-foreground">
-												Texto seleccionado{#if (doc.paginas ?? 1) > 1 || paginaDeRecorte(ejemplo.recorte) > 1} · página {paginaDeRecorte(ejemplo.recorte)}{/if}
-											</p>
-											<RecorteGuardado
-												{doc}
-												recorte={ejemplo.recorte}
-												alt={`Recorte guardado para ${campo.nombre}`}
-											/>
-										</div>
-									{/if}
-								</div>
-							{/each}
 						{:else}
 							<p class="mt-6 text-sm text-muted-foreground">
-								Agrega un documento de ejemplo para empezar a recortar sus campos.
+								Agrega un documento de ejemplo para empezar a etiquetar sus campos.
 							</p>
 						{/if}
 					</div>
@@ -2720,15 +2582,28 @@
 							     dejar listo el formulario para el siguiente. "Guardar" hace
 							     solo lo primero; lo segundo ahora es explícito, ver el botón
 							     "Agregar campo" de más abajo. -->
-							<Button
-								variant="link"
-								class="h-auto gap-1.5 p-0 text-primary"
-								disabled={!puedeAgregar}
-								onclick={guardarCampoEnCaptura}
-							>
-								<Save class="size-4" />
-								Guardar
-							</Button>
+							<!-- «Descartar» (2026-11-26, bug de Moibe): abrir el formulario era un camino sin regreso —no había cómo cerrarlo— y si se
+							     quedaba a medias (p. ej. tras «Generar a partir de un documento») apagaba «Guardar y agregar propiedades» sin decir por qué.
+							     Descarta lo capturado y vuelve a las dos tarjetas; los campos ya agregados no se tocan. -->
+							<div class="flex items-center gap-5">
+								<Button
+									variant="link"
+									class="h-auto p-0 text-muted-foreground hover:text-foreground"
+									data-testid="descartar-campo-en-captura"
+									onclick={descartarCampoEnCaptura}
+								>
+									Descartar
+								</Button>
+								<Button
+									variant="link"
+									class="h-auto gap-1.5 p-0 text-primary"
+									disabled={!puedeAgregar}
+									onclick={guardarCampoEnCaptura}
+								>
+									<Save class="size-4" />
+									Guardar
+								</Button>
+							</div>
 						</div>
 					</div>
 				{:else}
@@ -2999,6 +2874,26 @@
 													{/each}
 												</Select.Content>
 											</Select.Root>
+											<!-- Qué hará, con un ejemplo (2026-11-26: desde hoy el servidor la aplica al extraer). -->
+											{#each REGLAS_TRANSFORMACION.filter((r) => r.value === campo.reglaTransformacion) as regla (regla.value)}
+												<!-- En un campo de tipo Fecha, «Sin transformación» ya no es «tal como se leyó» (2026-11-30): se dice lo que pasa. -->
+												{#if !(regla.value === 'ninguna' && campo.tipoDato === 'fecha')}
+													<p class="text-xs text-muted-foreground" data-testid="ayuda-regla">{regla.ayuda}</p>
+												{/if}
+												{#if regla.value === 'valor_canonico' && campo.tipoDato !== 'lista'}
+													<p class="text-xs text-amber-700 dark:text-amber-300" data-testid="aviso-regla-sin-lista">
+														Este campo no es de tipo Lista: sin valores de la lista, esta regla no cambiará nada.
+													</p>
+												{/if}
+											{/each}
+											{#if tocaReglaDeFecha(campo.tipoDato, campo.reglaTransformacion)}
+												{#if campo.reglaTransformacion !== 'fecha_iso'}
+													<p class="text-xs text-muted-foreground" data-testid="ayuda-fecha">{AYUDA_FECHA_SIN_REGLA}</p>
+												{/if}
+												{#if esDeVigencia(campo.nombre)}
+													<p class="text-xs text-muted-foreground" data-testid="ayuda-vigencia">{AYUDA_FECHA_DE_VIGENCIA}</p>
+												{/if}
+											{/if}
 										</div>
 									</div>
 
@@ -3213,7 +3108,21 @@
 			<Button variant="link" class="h-auto p-0 text-green-600" onclick={regresar}>
 				Regresar
 			</Button>
-			<Button disabled={!canContinue} onclick={continuar}>{etiquetaAvance}</Button>
+			<div class="flex items-center gap-4">
+				{#if campoAMedias}
+					<!-- Junto al botón gris, que es a donde se mira (2026-11-26, bug de Moibe): con campos ya agregados, lo único que lo apaga es un
+					     campo a medio capturar en el formulario de arriba, que con la lista larga queda fuera de la vista. Se dice y se ofrece tirarlo. -->
+					<p class="text-right text-xs text-amber-700 dark:text-amber-300" data-testid="aviso-campo-a-medias">
+						Hay un campo a medio capturar.
+						<button
+							type="button"
+							class="font-medium underline underline-offset-2 hover:text-amber-900 dark:hover:text-amber-200"
+							onclick={descartarCampoEnCaptura}
+						>Descartarlo</button>
+					</p>
+				{/if}
+				<Button disabled={!canContinue} onclick={continuar}>{etiquetaAvance}</Button>
+			</div>
 		</div>
 	{:else if vista === 'calibracion'}
 		<!-- "Guardar configuración" nacía deshabilitado (cuando el lado
@@ -3226,15 +3135,17 @@
 		     mismo destino que la X, Escape y el clic fuera vía
 		     `cerrarNivel`), pero como la acción AFIRMATIVA de "ya terminé de
 		     configurar los ejemplos", en vez de la de salida. -->
+		<!-- 2026-11-23: con las etiquetas, «Guardar configuración» SÍ tiene qué empujar: guarda las de los documentos que tengan algo sin
+		     guardar y sale; si alguna no se pudo guardar, se queda para que se vea el porqué. «Cancelar» pregunta antes de perder algo. -->
 		<div class="flex items-center justify-between border-t border-border px-6 py-4">
 			<Button
 				variant="link"
 				class="h-auto p-0 text-destructive"
-				onclick={() => (vista = 'biblioteca')}
+				onclick={() => salirDeEjemploDocumental()}
 			>
 				Cancelar configuración
 			</Button>
-			<Button onclick={() => (vista = 'biblioteca')}>Guardar configuración</Button>
+			<Button disabled={guardandoTodo} data-testid="guardar-configuracion-ejemplos" onclick={guardarEtiquetasYSalir}>Guardar configuración</Button>
 		</div>
 	{/if}
 </div>
@@ -3305,10 +3216,22 @@
 <ConfirmarAccion
 	abierto={documentoAQuitar !== null}
 	titulo="¿Quitar este documento de ejemplo?"
-	mensaje={`Se quitará "${tipoEnCalibracion?.documentosEjemplo.find((d) => d.id === documentoAQuitar)?.nombre ?? ''}" junto con TODOS los recortes ya guardados sobre él, en todos los campos. Esta acción no se puede deshacer.`}
+	mensaje={`Se quitará "${tipoEnCalibracion?.documentosEjemplo.find((d) => d.id === documentoAQuitar)?.nombre ?? ''}" junto con sus etiquetas: ya no contará al medir. Esta acción no se puede deshacer.`}
 	etiquetaConfirmar="Sí, quitar"
 	onConfirmar={confirmarQuitarDocumentoEjemplo}
 	onCerrar={() => (documentoAQuitar = null)}
+/>
+
+<!-- Salir de «Ejemplo documental» con etiquetas sin guardar (2026-11-23): una lectura nueva se pagó y lo que la persona corrigió se perdería. -->
+<ConfirmarAccion
+	abierto={avisoSinGuardar}
+	titulo="¿Salir sin guardar las etiquetas?"
+	mensaje={documentosSinGuardar.length === 1
+		? `«${tipoEnCalibracion?.documentosEjemplo.find((d) => d.id === documentosSinGuardar[0])?.nombre ?? ''}» tiene etiquetas sin guardar. Si sales, se pierden (y habría que volver a leerlo).`
+		: `${documentosSinGuardar.length} documentos tienen etiquetas sin guardar. Si sales, se pierden (y habría que volver a leerlos).`}
+	etiquetaConfirmar="Salir sin guardar"
+	onConfirmar={() => salirDeEjemploDocumental(true)}
+	onCerrar={() => (avisoSinGuardar = false)}
 />
 
 <CargarDocumentoEjemplo

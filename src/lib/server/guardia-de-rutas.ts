@@ -38,8 +38,14 @@ const REGLAS: readonly Regla[] = [
 	// Administrar — solo al escribir (leer lo abre el back a quien opera en la organización: el pipeline y las pantallas de uso lo necesitan).
 	{ patron: /^\/api\/procesos(\/.*)?$/, metodos: 'escritura', exige: 'administrar' },
 	{ patron: /^\/api\/tipos-documentales(\/.*)?$/, metodos: 'escritura', exige: 'administrar' },
+	// Los ejemplos de la búsqueda (NEX-609): aprobarlos, quitarlos y descartar lo que está «Por revisar» es de quien administra
+	// (`aislamiento.exigir_administrar` en nexus_back). Preguntar y valorar lo propio no están aquí: los deja el back a cualquier rol.
+	{ patron: /^\/api\/busqueda\/ejemplos(\/.*)?$/, metodos: 'todos', exige: 'administrar' },
+	{ patron: /^\/api\/busqueda\/preguntas\/[^/]+\/descartar$/, metodos: 'todos', exige: 'administrar' },
 	// Organizar — solo al escribir.
 	{ patron: /^\/api\/expedientes(\/.*)?$/, metodos: 'escritura', exige: 'organizar' },
+	// Corregir un dato extraído (HU073, 2026-11-26): lo mismo que exige el back (`exigir_organizar`).
+	{ patron: /^\/api\/documentos\/[^/]+\/datos\/correcciones$/, metodos: 'todos', exige: 'organizar' },
 	{ patron: /^\/api\/ejecuciones(\/.*)?$/, metodos: 'escritura', exige: 'organizar' }
 ];
 
@@ -71,6 +77,15 @@ const LIMITES: readonly { patron: RegExp; metodo: string; regla: ReglaDeLimite }
 	// Los recuadros de «Generar a partir de un documento» (2026-11-12): marcar, completar y proponer campos son llamadas a Gemini (~US$0.0005 cada una).
 	// Una propuesta con 3 documentos hace 6 de golpe y cada ajuste de un recuadro, una más (tras 1.2 s quieto); 60 por minuto por persona sobra para eso.
 	{ patron: /^\/api\/procesadores\/(ubicar-campos|describir-campos?|proponer-campo)$/, metodo: 'POST', regla: { nombre: 'recuadros', usuario: 60, ip: 300 } },
+	// «Ejemplo documental» (2026-11-23): leer un ejemplo es una extracción de Document AI (~US$0.03 por página) y medir, una por cada documento
+	// etiquetado (hasta 25). Quien etiqueta lee un documento a la vez y mide de vez en cuando: 30 por minuto por persona sobra.
+	{ patron: /^\/api\/tipos-documentales\/[^/]+\/(ejemplos\/[^/]+\/leer|mediciones)$/, metodo: 'POST', regla: { nombre: 'etiquetado', usuario: 30, ip: 150 } },
+	// «Búsqueda» (NEX-607, 2026-11-23): cada pregunta es una llamada al modelo (dos si corrige) y una consulta a la base. Una persona pregunta, lee y vuelve
+	// a preguntar: 20 por minuto sobra; la IP va holgada por las oficinas que salen por una sola.
+	{ patron: /^\/api\/busqueda\/preguntar$/, metodo: 'POST', regla: { nombre: 'busqueda', usuario: 20, ip: 100 } },
+	// «Buscar en documentos» (épica 14): cada búsqueda nueva pide un vector a Google (fracciones de centavo); filtrar, ordenar o «Cargar más» repiten la
+	// petición pero el back reusa el vector. 60 por minuto por persona deja hojear con calma.
+	{ patron: /^\/api\/busqueda\/documentos$/, metodo: 'POST', regla: { nombre: 'busqueda-documentos', usuario: 60, ip: 300 } },
 	// El servidor le pega a una URL de un tercero (nexus_back ya limita por webhook; esto es el tope por persona).
 	{ patron: /^\/api\/webhooks\/[^/]+\/validar$/, metodo: 'POST', regla: { nombre: 'validar-webhook', usuario: 20, ip: 60 } },
 	// Cada reenvío es un correo.

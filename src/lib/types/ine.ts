@@ -81,7 +81,23 @@ export type MetadataExtraccion = {
 	 * es lo mismo que «no faltó nada».
 	 */
 	campos_ausentes?: string[];
+	/**
+	 * NEX-594 (2026-11-30): qué tan bien se leyó cada página. `poco_legibles` trae las páginas cuyas líneas se leyeron con
+	 * confianza promedio menor a 80 % (`baja_confianza`) o que casi no tienen texto (`sin_texto`). AUSENTE = un servidor o una
+	 * extracción de antes: no se sabe.
+	 */
+	lectura?: LecturaDelDocumento;
 };
+
+export type PaginaPocoLegible = {
+	pagina: number;
+	caracteres: number;
+	/** 0-100, o `null` si el modelo no mandó confianzas. */
+	confianza_promedio: number | null;
+	motivo: 'sin_texto' | 'baja_confianza';
+};
+
+export type LecturaDelDocumento = { paginas: number; poco_legibles: PaginaPocoLegible[] };
 
 /**
  * La respuesta completa. Los campos del documento llegan como llaves sueltas en
@@ -184,6 +200,56 @@ export function textoDeAusentes(ausentes: string[] | undefined, maximo = 6): str
 	const primeras = ausentes.slice(0, maximo).join(', ');
 	const resto = ausentes.length - maximo;
 	return resto > 0 ? `${primeras} y ${resto} más` : primeras;
+}
+
+/** «la página 2», «las páginas 2 y 5», «las páginas 2, 5 y 7». */
+function paginasEnTexto(numeros: number[]): string {
+	if (numeros.length === 1) return `la página ${numeros[0]}`;
+	return `las páginas ${numeros.slice(0, -1).join(', ')} y ${numeros[numeros.length - 1]}`;
+}
+
+/**
+ * El aviso «Faltan campos obligatorios» completo (NEX-594, 2026-11-30): qué no se encontró y, cuando el servidor lo sabe, si es
+ * cosa de la LECTURA o no. El extractor no dice por qué falta un dato; lo que sí se sabe es qué tan bien se leyó cada página:
+ *   · ninguna página mal leída: el documento se leyó bien, así que no es la imagen (puede que el dato no venga, o que el
+ *     extractor no lo reconociera);
+ *   · alguna leída con dificultad o casi sin texto: se dice cuál, porque puede que el dato esté ahí y no se haya podido leer;
+ *   · sin `lectura` (un servidor o una extracción de antes): el texto de siempre, sin suponer nada.
+ * `null` si no faltó nada.
+ */
+export function avisoDeAusentes(metadata: MetadataExtraccion | undefined | null): { titulo: string; texto: string } | null {
+	const lista = textoDeAusentes(metadata?.campos_ausentes);
+	if (!lista) return null;
+	const titulo = 'Faltan campos obligatorios';
+	const base = `El extractor no encontró: ${lista}.`;
+	const lectura = metadata?.lectura;
+	if (!lectura || !Array.isArray(lectura.poco_legibles)) return { titulo, texto: base };
+	const poco = lectura.poco_legibles;
+	if (poco.length === 0) {
+		return {
+			titulo,
+			texto: `${base} El documento se leyó bien: puede que no venga en él o que el extractor no lo haya reconocido; revísalo en el documento.`
+		};
+	}
+	if (lectura.paginas <= 1) {
+		const p = poco[0];
+		const como =
+			p.motivo === 'sin_texto'
+				? 'El documento casi no tiene texto legible'
+				: `El documento se leyó con dificultad${p.confianza_promedio !== null ? ` (confianza de lectura ${Math.round(p.confianza_promedio)} %)` : ''}`;
+		return { titulo, texto: `${base} ${como}: puede que sí venga y no se haya podido leer; conviene una copia más clara.` };
+	}
+	const baja = poco.filter((p) => p.motivo === 'baja_confianza').map((p) => p.pagina);
+	const sinTexto = poco.filter((p) => p.motivo === 'sin_texto').map((p) => p.pagina);
+	const partes: string[] = [];
+	if (baja.length) partes.push(`${paginasEnTexto(baja)} se ${baja.length === 1 ? 'leyó' : 'leyeron'} con dificultad`);
+	if (sinTexto.length) partes.push(`${paginasEnTexto(sinTexto)} casi no ${sinTexto.length === 1 ? 'tiene' : 'tienen'} texto`);
+	const frase = partes.join(' y ');
+	const esas = poco.length === 1 ? 'esa página' : 'esas páginas';
+	return {
+		titulo,
+		texto: `${base} ${frase[0].toUpperCase()}${frase.slice(1)}: si el dato venía en ${esas}, no se pudo leer; conviene una copia más clara.`
+	};
 }
 
 /**
