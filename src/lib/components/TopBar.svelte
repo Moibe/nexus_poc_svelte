@@ -142,7 +142,8 @@
 		// documental (las tres bandejas del inicio) y los expedientes—, como el módulo de configuración lo es de lo que se configura. Es
 		// la única opción que ve TODO rol. Los TIPOS de expediente se configuran: viven en el módulo de configuración.
 		{ id: 'modulo-de-uso', etiqueta: 'Módulo de uso', icono: LayoutGrid, alSeleccionar: () => goto('/uso') },
-		{ id: 'conectores', etiqueta: 'Conectores', icono: Plug, alSeleccionar: undefined },
+		// Conectores (2026-12-04): una página con las APIs de terceros de la organización, dadas de alta con su especificación OpenAPI.
+		{ id: 'conectores', etiqueta: 'Conectores', icono: Plug, alSeleccionar: () => goto('/conectores') },
 		{ id: 'auditoria-y-trazabilidad', etiqueta: 'Auditoria y trazabilidad', icono: Waypoints, alSeleccionar: undefined },
 		// Agregada el 2026-09-23. Va al final del menú, que es donde la pone la
 		// captura del diseño, y con la pieza de rompecabezas que ahí se ve —no una

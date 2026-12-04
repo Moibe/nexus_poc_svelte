@@ -39,8 +39,8 @@ export function puedeUsar(usuario: Pick<Usuario, 'esAdminPlataforma' | 'rol'> | 
  *   modulo-de-uso            → todos los roles (`puedeUsar`)
  *   las demás                → quien administra (`puedeAdministrar`: Administrador, Supervisor y administrador de plataforma)
  *
- * «Conectores» y «Auditoría y trazabilidad» todavía no tienen pantalla: quedan con quien administra hasta que se defina quién más las usa
- * (el diseño habla de Auditor y Compliance Officer para la auditoría, pero eso se decide cuando exista).
+ * «Conectores» tiene pantalla desde el 2026-12-04 (`/conectores`) y es de quien administra, igual que en nexus_back. «Auditoría y trazabilidad»
+ * todavía no: queda con quien administra hasta que se defina quién más la usa (el diseño habla de Auditor y Compliance Officer).
  *
  * «Motor de reglas» ya no es una opción del engrane (2026-11-03): se entra por «Módulo de configuración › Procesos», que solo ve quien administra.
  */

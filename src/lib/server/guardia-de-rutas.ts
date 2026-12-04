@@ -28,6 +28,8 @@ const REGLAS: readonly Regla[] = [
 	// Administrar — también al leer (nexus_back lo pide así).
 	{ patron: /^\/api\/llaves(\/.*)?$/, metodos: 'todos', exige: 'administrar' },
 	{ patron: /^\/api\/webhooks(\/.*)?$/, metodos: 'todos', exige: 'administrar' },
+	// Conectores (2026-12-04): todo es de quien administra, también leer (la especificación y cómo se autentica cada API).
+	{ patron: /^\/api\/conectores(\/.*)?$/, metodos: 'todos', exige: 'administrar' },
 	// Procesadores: activar, borrar, consultar, generar campos y el clasificador. `clasificador/asegurar` NO: lo llama el pipeline de cualquier
 	// rol que sube documentos (el back lo abre a quien opera en la organización), así que va aparte, sin exigencia.
 	{ patron: /^\/api\/procesadores\/activar$/, metodos: 'todos', exige: 'administrar' },
@@ -88,6 +90,9 @@ const LIMITES: readonly { patron: RegExp; metodo: string; regla: ReglaDeLimite }
 	{ patron: /^\/api\/busqueda\/documentos$/, metodo: 'POST', regla: { nombre: 'busqueda-documentos', usuario: 60, ip: 300 } },
 	// El servidor le pega a una URL de un tercero (nexus_back ya limita por webhook; esto es el tope por persona).
 	{ patron: /^\/api\/webhooks\/[^/]+\/validar$/, metodo: 'POST', regla: { nombre: 'validar-webhook', usuario: 20, ip: 60 } },
+	// Conectores: descargar una especificación de una URL y probar una operación son llamadas del servidor a un tercero (nexus_back topa 30 por
+	// minuto por organización; esto es el tope por persona).
+	{ patron: /^\/api\/conectores\/(analizar|[^/]+\/probar)$/, metodo: 'POST', regla: { nombre: 'conectores', usuario: 30, ip: 120 } },
 	// Cada reenvío es un correo.
 	{ patron: /^\/api\/usuarios\/[^/]+\/reenviar-invitacion$/, metodo: 'POST', regla: { nombre: 'reenviar-invitacion', usuario: 10, ip: 30 } },
 	{ patron: /^\/api\/organizaciones\/[^/]+\/usuarios\/[^/]+\/reenviar-invitacion$/, metodo: 'POST', regla: { nombre: 'reenviar-invitacion', usuario: 10, ip: 30 } },
