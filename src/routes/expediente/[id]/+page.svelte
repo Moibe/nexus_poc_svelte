@@ -77,8 +77,10 @@
 	import { tick, untrack } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
+	import FileText from '@lucide/svelte/icons/file-text';
 	import Folder from '@lucide/svelte/icons/folder';
 	import MessageSquareText from '@lucide/svelte/icons/message-square-text';
+	import Play from '@lucide/svelte/icons/play';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import Upload from '@lucide/svelte/icons/upload';
 
@@ -113,6 +115,9 @@
 	import { avisoDeSubida } from '$lib/expedientes/subida';
 
 	let { data } = $props();
+
+	/** El icono de cada pestaña (2026-12-04, Moibe: «que se vean más como pestañas… como las pestañas de un expediente»). */
+	const ICONOS = { documentos: FileText, ejecuciones: Play, preguntar: MessageSquareText };
 
 	/** La caja de «Preguntar»: al picar su pestaña, el cursor queda en ella. */
 	const ID_DE_LA_CAJA = 'pregunta-expediente';
@@ -264,10 +269,13 @@
 	<!-- Las tres pestañas (Moibe, 2026-12-04). El encabezado de arriba dice DE QUÉ expediente se trata y vale para las tres; lo que es de una sola (buscar,
 	     ordenar y subir documentos; ejecutar un proceso; preguntar) va dentro de la suya. Los tres paneles quedan montados y solo se oculta el que no se ve:
 	     cambiar de pestaña no pierde lo escrito en el buscador, el resultado de la última ejecución ni la conversación. El envoltorio con desplazamiento es para
-	     un teléfono muy angosto (a 360 px caben las tres); su relleno deja sitio al anillo de foco, que si no se recortaría. -->
+	     un teléfono muy angosto (a 360 px caben las tres); su relleno deja sitio al anillo de foco, que si no se recortaría.
+	     Tienen forma de pestaña de carpeta (Moibe, 2026-12-04: «más visual, como las pestañas de un expediente»): la elegida es más alta, del color de la
+	     hoja, con una franja azul arriba y sin raya abajo, así que se continúa con su contenido; las otras quedan detrás, en gris. -->
 	<div class="-mx-1 mt-2 -mb-1 overflow-x-auto p-1" data-testid="pestanas-expediente">
-		<div role="tablist" aria-label="Secciones del expediente" class="flex min-w-max gap-4 border-b border-border sm:gap-6">
+		<div role="tablist" aria-label="Secciones del expediente" class="flex min-w-max items-end gap-0.5 border-b border-border sm:gap-1">
 			{#each PESTANAS_DE_EXPEDIENTE as p (p.id)}
+				{@const Icono = ICONOS[p.id]}
 				<button
 					type="button"
 					role="tab"
@@ -278,11 +286,12 @@
 					data-testid="pestana-{p.id}"
 					onclick={() => elegir(p.id, true)}
 					onkeydown={alTeclearPestana}
-					class="-mb-px inline-flex items-center gap-2 rounded-t-sm border-b-2 pb-2.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 {pestana ===
+					class="-mb-px inline-flex items-center gap-1.5 rounded-t-xl border px-1.5 text-[13px] font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 sm:gap-2 sm:px-4 sm:text-sm {pestana ===
 					p.id
-						? 'border-primary text-foreground dark:border-blue-300'
-						: 'border-transparent text-muted-foreground hover:text-foreground'}"
+						? 'border-border border-b-card bg-card pt-2.5 pb-2 text-foreground shadow-[inset_0_2px_0_var(--color-primary)] dark:shadow-[inset_0_2px_0_var(--color-blue-300)]'
+						: 'border-border/70 border-b-border bg-muted/60 pt-2 pb-1.5 text-muted-foreground hover:bg-muted hover:text-foreground'}"
 				>
+					<Icono class="hidden size-4 shrink-0 sm:block {pestana === p.id ? 'text-primary dark:text-blue-300' : ''}" aria-hidden="true" />
 					{p.etiqueta}
 					<!-- Cuántas ejecuciones lleva, para saberlo sin abrir la pestaña. Los documentos ya los cuenta el encabezado («Total de archivos»). -->
 					{#if p.id === 'ejecuciones' && !data.historialFallo}
