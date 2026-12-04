@@ -22,6 +22,12 @@
 	 *     página con `archivosRepetidos`. No frena ningún proceso; solo sobra una copia.
 	 * Las dos se calculan al leer; al sacar un documento desaparecen de los demás.
 	 *
+	 * **Mismo tamaño y etiquetas alineadas (2026-12-04, Moibe: «quiero que tengan el mismo tamaño y que sus etiquetas estén alineadas para que se sepa más a
+	 * simple vista qué tienen y qué no»).** Cada renglón mide siempre lo mismo (un renglón de alto, lo largo se corta) y, si alguna tarjeta a la vista lleva
+	 * una marca, la página pide a TODAS que le dejen su renglón (`reservarTipoRepetido`, `reservarDuplicado`): la que no la lleva deja ese hueco vacío. Así
+	 * todas miden lo mismo y «Tipo», cada marca, «Detalle» y la fecha caen a la misma altura en todas. Además la tarjeta llena el alto de su renglón y
+	 * empuja «Detalle» y la fecha al fondo, por si algo llegara a medir distinto.
+	 *
 	 * **«Detalle» (2026-11-06).** Un solo botón gris y discreto (`alVerDetalle`) que abre los datos extraídos del documento, con sus pestañas PDF y JSON y su botón
 	 * «Descargar» (`DatosExtraidosModal`). Moibe: «es más cambio de opinión, quítalos y que solo sea un botón gris discreto que diga: Detalle». Hasta ese día la tarjeta
 	 * traía dos enlaces, «PDF de resultados» (que bajaba el informe de la extracción, como en las bandejas) y «Ver JSON»; antes, un «Ver PDF/JPG» que abría el archivo
@@ -45,6 +51,8 @@
 		alQuitar,
 		alVerDetalle,
 		archivoRepetido = false,
+		reservarTipoRepetido = false,
+		reservarDuplicado = false,
 		quitando = false,
 		ayudaQuitar = `Quitar «${documento.nombreOriginal}» de este expediente`,
 		testidQuitar = 'quitar-del-expediente'
@@ -56,6 +64,10 @@
 		alVerDetalle?: () => void;
 		/** El expediente trae otro archivo IDÉNTICO a este (misma huella): es un «Duplicado». Lo calcula la página (`archivosRepetidos`). */
 		archivoRepetido?: boolean;
+		/** Otra tarjeta a la vista lleva «Tipo documental repetido»: si esta no, deja su renglón vacío, para que todas queden alineadas. */
+		reservarTipoRepetido?: boolean;
+		/** Lo mismo con «Duplicado». */
+		reservarDuplicado?: boolean;
 		/** Se está quitando: el botón gira y no se puede volver a picar. */
 		quitando?: boolean;
 		/** Lo que el botón dice a un lector de pantalla: de DÓNDE se quita. */
@@ -81,14 +93,14 @@
 	data-documento-id={documento.id}
 	data-tipo-repetido={tipoRepetido}
 	data-duplicado={archivoRepetido}
-	class="w-52.5 overflow-hidden rounded-xl border-2 bg-card dark:bg-background {conMarca ? 'border-amber-300 dark:border-amber-700' : 'border-border'}"
+	class="flex w-52.5 flex-col overflow-hidden rounded-xl border-2 bg-card dark:bg-background {conMarca ? 'border-amber-300 dark:border-amber-700' : 'border-border'}"
 >
 	<div class="p-3">
 		<div class="flex items-center justify-center rounded-md border border-border bg-background p-6 dark:bg-card">
 			<span class="flex size-12 items-center justify-center"><ArchivoIlustracion /></span>
 		</div>
 	</div>
-	<div class="flex flex-col gap-1.5 px-3 pb-4">
+	<div class="flex flex-1 flex-col gap-1.5 px-3 pb-4">
 		<p class="truncate text-xs font-medium text-foreground" data-testid="documento-nombre" title={documento.nombreOriginal}>{documento.nombreOriginal}</p>
 		<p class="text-xs font-medium text-muted-foreground" data-testid="documento-detalle">{formatoDe(documento)} | {formatearTamano(documento.tamanoBytes)}</p>
 		{#if tipo}
@@ -106,21 +118,27 @@
 			</p>
 		{/if}
 		<!-- Las dos marcas, juntas si hacen falta (2026-11-06): el tipo repetido frena procesos; el duplicado es solo una copia que sobra. -->
+		<!-- Cada marca mide un renglón fijo (h-4); sin la marca pero con su renglón reservado, queda el hueco del mismo alto (2026-12-04). -->
 		{#if tipoRepetido}
-			<p class="flex items-start gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-400" data-testid="documento-tipo-repetido" title={ayudaDelTipoRepetido}>
-				<TriangleAlert class="mt-px size-3 shrink-0" />
-				<span>Tipo documental repetido</span>
+			<p class="flex h-4 items-center gap-1 text-[11px] leading-4 font-medium text-amber-700 dark:text-amber-400" data-testid="documento-tipo-repetido" title={ayudaDelTipoRepetido}>
+				<TriangleAlert class="size-3 shrink-0" />
+				<span class="truncate">Tipo documental repetido</span>
 			</p>
+		{:else if reservarTipoRepetido}
+			<div class="h-4" aria-hidden="true" data-testid="hueco-tipo-repetido"></div>
 		{/if}
 		{#if archivoRepetido}
-			<p class="flex items-start gap-1 text-[11px] font-medium text-amber-700 dark:text-amber-400" data-testid="documento-duplicado" title={ayudaDelDuplicado}>
-				<Copy class="mt-px size-3 shrink-0" />
-				<span>Duplicado</span>
+			<p class="flex h-4 items-center gap-1 text-[11px] leading-4 font-medium text-amber-700 dark:text-amber-400" data-testid="documento-duplicado" title={ayudaDelDuplicado}>
+				<Copy class="size-3 shrink-0" />
+				<span class="truncate">Duplicado</span>
 			</p>
+		{:else if reservarDuplicado}
+			<div class="h-4" aria-hidden="true" data-testid="hueco-duplicado"></div>
 		{/if}
-		<!-- «Detalle» (2026-11-06, Moibe): un solo botón gris y discreto que abre los datos extraídos (PDF y JSON, con «Descargar»). Lo ve quien vea el expediente. -->
+		<!-- «Detalle» (2026-11-06, Moibe): un solo botón gris y discreto que abre los datos extraídos (PDF y JSON, con «Descargar»). Lo ve quien vea el expediente.
+		     Desde el 2026-12-04 va al fondo de la tarjeta (`mt-auto`), junto con la fecha. -->
 		{#if alVerDetalle}
-			<div class="flex">
+			<div class="mt-auto flex">
 				<button
 					type="button"
 					class="rounded-md border border-border bg-muted/50 px-2.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"

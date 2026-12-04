@@ -224,6 +224,12 @@
 		const coinciden = q ? expediente.documentos.filter((d) => normalizar(d.nombreOriginal).includes(q)) : expediente.documentos;
 		return ordenarDocumentos(coinciden, orden);
 	});
+	/**
+	 * Si alguna tarjeta a la vista lleva una marca, TODAS le dejan su renglón (vacío en las que no la llevan): así las tarjetas miden lo mismo y cada etiqueta
+	 * queda a la misma altura en todas, y se ve de un vistazo cuáles la tienen y cuáles no (Moibe, 2026-12-04). Si ninguna la lleva, nadie reserva nada.
+	 */
+	const conTipoRepetido = $derived(visibles.some((d) => d.duplicado));
+	const conDuplicado = $derived(visibles.some((d) => conCopia.has(d.id)));
 </script>
 
 <svelte:head><title>Biblioratum — {expediente.nombre}</title></svelte:head>
@@ -362,11 +368,13 @@
 		{:else}
 			<ul class="mt-3 flex flex-wrap gap-3" data-testid="lista-documentos">
 				{#each visibles as documento (documento.id)}
-					<li>
+					<li class="flex">
 						<TarjetaDocumento
 							{documento}
 							alVerDetalle={() => (datosDe = { id: documento.id, nombre: documento.nombreOriginal, contexto: expediente.nombre, detalle: documento })}
 							archivoRepetido={conCopia.has(documento.id)}
+							reservarTipoRepetido={conTipoRepetido}
+							reservarDuplicado={conDuplicado}
 							alQuitar={data.puedeOrganizar
 								? () => {
 										aviso = null;
