@@ -13,6 +13,9 @@
 	 * siempre en el mismo sitio aunque los avisos aparezcan y desaparezcan. Solo la ve quien organiza (la página la monta con `puedeOrganizar`; Administrador,
 	 * Supervisor, Analista y Operador) y nexus_back es quien manda: contesta 403 a cualquier otro rol.
 	 *
+	 * Desde el 2026-12-04 (Moibe: las tres pestañas del expediente) va en la pestaña «Ejecuciones», arriba del historial. Los documentos quedaron en OTRA
+	 * pestaña, así que cuando no se ejecuta por tipos repetidos el aviso ya no dice «marcados abajo»: lleva a «Documentos» (`alVerDocumentos`).
+	 *
 	 * Desde el 2026-11-07 (Moibe: «quita ejecuciones de la sección aparte») esta tarjeta es lo ÚNICO que queda de Ejecuciones para correr un proceso: la pantalla
 	 * aparte ya no existe, y el historial se mudó al final del expediente (`HistorialDeEjecuciones`), adonde lleva «Ver el historial».
 	 *
@@ -45,7 +48,8 @@
 		expedienteNombre,
 		procesos,
 		procesosFallo = false,
-		huella = ''
+		huella = '',
+		alVerDocumentos
 	}: {
 		expedienteId: string;
 		expedienteNombre: string;
@@ -55,6 +59,8 @@
 		procesosFallo?: boolean;
 		/** Qué documentos tiene el expediente ahora (sus ids juntos): si cambia, lo que salió de la última ejecución ya no es de lo que hay. */
 		huella?: string;
+		/** Lleva a la pestaña «Documentos» del expediente (2026-12-04): ahí están marcados los que tienen el tipo repetido. */
+		alVerDocumentos?: () => void;
 	} = $props();
 
 	let procesoId = $state('');
@@ -207,7 +213,15 @@
 							</li>
 						{/each}
 					</ul>
-					<p class="mt-2">Quita de «{expedienteNombre}» los documentos que sobren —los que tienen el tipo repetido están marcados abajo— y vuelve a ejecutar.</p>
+					<p class="mt-2">
+						Quita de «{expedienteNombre}» los documentos que sobren y vuelve a ejecutar. Los que tienen el tipo repetido están marcados en la pestaña
+						{#if alVerDocumentos}<button
+								type="button"
+								class="rounded-sm font-medium underline underline-offset-2 outline-none hover:no-underline focus-visible:ring-3 focus-visible:ring-ring/50"
+								data-testid="ejecutar-ver-documentos"
+								onclick={alVerDocumentos}>Documentos</button
+							>{:else}«Documentos»{/if}.
+					</p>
 				{/if}
 			</div>
 		{/if}

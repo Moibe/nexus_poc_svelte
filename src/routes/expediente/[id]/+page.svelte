@@ -62,8 +62,17 @@
 	 * lenguaje natural ACOTADA a este expediente: el back fija el expediente en la conexión y todas las vistas solo traen lo suyo (sus documentos y sus datos,
 	 * sus ejecuciones con sus reglas y faltantes, lo que le falta y lo que se corrigió). Es la misma conversación de /busqueda (`ConversacionBusqueda`), con
 	 * preguntas para empezar sobre el expediente; la conversación vive en esta página, así que cerrar el panel y volver a abrirlo la conserva.
+	 *
+	 * **Tres pestañas (2026-12-04, Moibe: «me gustaría hacer una división en pestañas: en una quiero solo poder ver los expedientes, la otra tendrá las
+	 * ejecuciones y lo relacionado a eso, y la 3ra será donde podremos hacer preguntas»).** Todo lo anterior vivía en una sola página, uno debajo del otro,
+	 * y «Preguntar» en un panel lateral. Ahora el encabezado (de qué expediente se trata, cuántos archivos y sus marcas) vale para las tres y debajo van
+	 * «Documentos» (buscar, ordenar, subir y las tarjetas), «Ejecuciones» (ejecutar un proceso y el historial, que en su pestaña se enseña siempre) y
+	 * «Preguntar» (la conversación, ya sin panel). La pestaña vive en la dirección (`?pestana=`, ver `$lib/expedientes/pestanas`): recargar la conserva, y
+	 * el «Abrir» de la búsqueda que trae `?ejecucion=` cae en «Ejecuciones». Los tres paneles quedan montados: cambiar de pestaña no pierde nada.
 	 */
-	import { invalidateAll } from '$app/navigation';
+	import { tick, untrack } from 'svelte';
+	import { goto, invalidateAll } from '$app/navigation';
+	import { page } from '$app/state';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Folder from '@lucide/svelte/icons/folder';
 	import MessageSquareText from '@lucide/svelte/icons/message-square-text';
@@ -79,11 +88,9 @@
 	import OrdenarMenu from '$lib/components/expedientes/OrdenarMenu.svelte';
 	import SubirArchivosModal from '$lib/components/expedientes/SubirArchivosModal.svelte';
 	import TarjetaDocumento from '$lib/components/expedientes/TarjetaDocumento.svelte';
-	import CancelSquareIcon from '$lib/components/icons/CancelSquareIcon.svelte';
 	import SearchIcon from '$lib/components/icons/SearchIcon.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { ConfirmarAccion } from '$lib/components/ui/confirmar/index.js';
-	import * as Sheet from '$lib/components/ui/sheet/index.js';
 	import { nuevoEstadoDeConversacion, preguntasDelExpediente } from '$lib/busqueda/busqueda';
 		import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
 		import {
@@ -95,12 +102,62 @@
 		type DocumentoDeExpediente,
 		type OrdenDocumentos
 	} from '$lib/expedientes/expedientes';
+	import {
+		PESTANAS_DE_EXPEDIENTE,
+		direccionDeLaPestana,
+		pestanaConLaTecla,
+		pestanaDeLaDireccion,
+		type PestanaDeExpediente
+	} from '$lib/expedientes/pestanas';
 	import { avisoDeSubida } from '$lib/expedientes/subida';
 
 	let { data } = $props();
 
-	/** NEX-612: el panel de «Preguntar» y su conversación (vive aquí para que cerrar el panel no la pierda; si cambia el expediente, empieza de cero). */
-	let preguntando = $state(false);
+	/** La caja de «Preguntar»: al picar su pestaña, el cursor queda en ella. */
+	const ID_DE_LA_CAJA = 'pregunta-expediente';
+
+	/**
+	 * La pestaña a la vista. Empieza en la que pide la dirección y la sigue cuando la dirección cambia por fuera (el «Abrir» de un renglón de «Preguntar»
+	 * que lleva a una ejecución de este mismo expediente, o «atrás» del navegador). Elegir una la pone al instante y después la anota en la dirección con
+	 * una navegación de verdad (un `replaceState` superficial dejaría a SvelteKit con la dirección de antes; ver /busqueda): esos cambios propios no la
+	 * mueven, y la recarga periódica de datos tampoco, porque no cambia lo que la dirección pide.
+	 */
+	let pestana = $state<PestanaDeExpediente>(pestanaDeLaDireccion(page.url));
+	let pedidaPorLaDireccion = pestanaDeLaDireccion(page.url);
+	let cambiosPropios = 0;
+	$effect(() => {
+		const pedida = pestanaDeLaDireccion(page.url);
+		if (pedida === pedidaPorLaDireccion) return;
+		pedidaPorLaDireccion = pedida;
+		if (cambiosPropios === 0) untrack(() => (pestana = pedida));
+	});
+
+	/** `conClic`: se eligió picándola (o con Enter sobre ella), no moviéndose con las flechas. */
+	function elegir(p: PestanaDeExpediente, conClic = false) {
+		pestana = p;
+		const destino = direccionDeLaPestana(page.url, p);
+		if (destino !== `${page.url.pathname}${page.url.search}`) {
+			cambiosPropios++;
+			void goto(destino, { replaceState: true, noScroll: true, keepFocus: true })
+				.catch(() => undefined)
+				.finally(() => cambiosPropios--);
+		}
+		// Quien pica «Preguntar» viene a escribir: el cursor queda en la caja (en un teléfono no: abriría el teclado encima de la pantalla).
+		if (conClic && p === 'preguntar' && !matchMedia('(pointer: coarse)').matches) {
+			void tick().then(() => document.getElementById(ID_DE_LA_CAJA)?.focus({ preventScroll: true }));
+		}
+	}
+
+	/** Flechas, Inicio y Fin entre las pestañas, como pide el patrón: el foco se va con la pestaña. */
+	function alTeclearPestana(e: KeyboardEvent) {
+		const otra = pestanaConLaTecla(pestana, e.key);
+		if (!otra) return;
+		e.preventDefault();
+		elegir(otra);
+		void tick().then(() => document.getElementById(`pestana-${otra}`)?.focus());
+	}
+
+	/** NEX-612: la conversación de «Preguntar» (vive aquí; si cambia el expediente, empieza de cero). */
 	let conversacionDelExpediente = $state(nuevoEstadoDeConversacion());
 	/** Las preguntas para empezar: con la palabra de su última ejecución, «¿Por qué quedó en …?». */
 	const sugeridasDelExpediente = $derived(preguntasDelExpediente(data.historial?.ejecuciones?.[0]?.resultado?.texto ?? null));
@@ -200,7 +257,7 @@
 					>
 					<span class="shrink-0">Total de archivos</span>
 					<!-- Tipo documental repetido (2026-11-03; del expediente entero desde el 2026-11-05; con este nombre desde el 2026-11-06): documentos de un
-					     mismo tipo. El aviso de abajo dice cuáles. -->
+					     mismo tipo. Cada tarjeta lo marca. -->
 					{#if tiposRepetidos.length > 0}
 						<span class="mx-1 h-3 w-px shrink-0 bg-border" aria-hidden="true"></span>
 						<span
@@ -212,7 +269,7 @@
 							Tipo documental repetido
 						</span>
 					{/if}
-					<!-- Duplicados (2026-11-06): archivos idénticos (misma huella). El aviso de abajo dice cuáles. -->
+					<!-- Duplicados (2026-11-06): archivos idénticos (misma huella). Cada tarjeta lo marca. -->
 					{#if duplicados.length > 0}
 						<span class="mx-1 h-3 w-px shrink-0 bg-border" aria-hidden="true"></span>
 						<span
@@ -227,139 +284,175 @@
 				</div>
 			</div>
 		</div>
+	</div>
 
-		<div class="flex flex-wrap items-center gap-2">
-			{#if expediente.documentos.length > 0}
-				<div class="flex h-9 w-58.5 items-center gap-3 rounded-lg border border-border bg-background px-3">
-					<SearchIcon />
-					<input
-						type="search"
-						placeholder="Buscar documento"
-						aria-label="Buscar documento"
-						bind:value={busqueda}
-						data-testid="buscar-documento"
-						class="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
-					/>
-				</div>
-				<span class="h-9 w-px bg-border" aria-hidden="true"></span>
-				<OrdenarMenu valor={orden} opciones={OPCIONES_ORDEN_DOCUMENTOS} alCambiar={(valor) => (orden = valor)} testid="ordenar-documentos" />
-			{/if}
-			<!-- Subir archivos a ESTE expediente (2026-10-30): solo quien organiza. Va aquí y no dentro del bloque de arriba porque un expediente
-			     vacío es justo donde más hace falta. -->
-			{#if expediente.documentos.length > 0}
-				<span class="h-9.5 w-px bg-border" aria-hidden="true"></span>
-			{/if}
-			<!-- NEX-612: preguntarle a ESTE expediente, para todos los roles (solo lee). -->
-			<Button variant="outline" data-testid="preguntar-expediente" onclick={() => (preguntando = true)}>
-				<MessageSquareText class="size-4" />
-				Preguntar
-			</Button>
-			{#if data.puedeOrganizar}
-				<Button
-					data-testid="subir-archivos-expediente"
-					onclick={() => {
-						aviso = null;
-						subida = true;
-					}}
+	<!-- Las tres pestañas (Moibe, 2026-12-04). El encabezado de arriba dice DE QUÉ expediente se trata y vale para las tres; lo que es de una sola (buscar,
+	     ordenar y subir documentos; ejecutar un proceso; preguntar) va dentro de la suya. Los tres paneles quedan montados y solo se oculta el que no se ve:
+	     cambiar de pestaña no pierde lo escrito en el buscador, el resultado de la última ejecución ni la conversación. El envoltorio con desplazamiento es para
+	     un teléfono muy angosto (a 360 px caben las tres); su relleno deja sitio al anillo de foco, que si no se recortaría. -->
+	<div class="-mx-1 mt-2 -mb-1 overflow-x-auto p-1" data-testid="pestanas-expediente">
+		<div role="tablist" aria-label="Secciones del expediente" class="flex min-w-max gap-4 border-b border-border sm:gap-6">
+			{#each PESTANAS_DE_EXPEDIENTE as p (p.id)}
+				<button
+					type="button"
+					role="tab"
+					id="pestana-{p.id}"
+					aria-selected={pestana === p.id}
+					aria-controls="panel-{p.id}"
+					tabindex={pestana === p.id ? 0 : -1}
+					data-testid="pestana-{p.id}"
+					onclick={() => elegir(p.id, true)}
+					onkeydown={alTeclearPestana}
+					class="-mb-px inline-flex items-center gap-2 rounded-t-sm border-b-2 pb-2.5 text-sm font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 {pestana ===
+					p.id
+						? 'border-primary text-foreground dark:border-blue-300'
+						: 'border-transparent text-muted-foreground hover:text-foreground'}"
 				>
-					<Upload class="size-4" />
-					Subir archivos
-				</Button>
-			{/if}
+					{p.etiqueta}
+					<!-- Cuántas ejecuciones lleva, para saberlo sin abrir la pestaña. Los documentos ya los cuenta el encabezado («Total de archivos»). -->
+					{#if p.id === 'ejecuciones' && !data.historialFallo}
+						<span
+							class="rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary tabular-nums dark:text-blue-300"
+							data-testid="cuantas-ejecuciones">{data.historial.total}</span
+						>
+					{/if}
+				</button>
+			{/each}
 		</div>
 	</div>
 
-	<!-- Ejecutar un proceso sobre ESTE expediente (Moibe, 2026-11-06): el selector de proceso y Play. Solo quien organiza, y solo si hay documentos con qué decidir. -->
-	{#if data.puedeOrganizar && expediente.documentos.length > 0}
-		<EjecutarProceso
-			expedienteId={expediente.id}
-			expedienteNombre={expediente.nombre}
-			procesos={data.procesos}
-			procesosFallo={data.procesosFallo}
-			huella={huellaDeDocumentos}
-		/>
-	{/if}
+	<!-- ── Documentos: lo que el expediente reúne ── -->
+	<div role="tabpanel" id="panel-documentos" aria-labelledby="pestana-documentos" data-testid="panel-documentos" hidden={pestana !== 'documentos'}>
+		{#if expediente.documentos.length > 0 || data.puedeOrganizar}
+			<!-- En un teléfono el buscador ocupa su renglón y debajo van «Ordenar» y «Subir archivos» (la raya entre ellos solo se pinta cuando caben en uno). -->
+			<div class="mt-3 flex flex-wrap items-center gap-2">
+				{#if expediente.documentos.length > 0}
+					<div class="flex h-9 min-w-0 flex-1 basis-48 items-center gap-3 rounded-lg border border-border bg-background px-3 sm:w-58.5 sm:flex-none">
+						<SearchIcon />
+						<input
+							type="search"
+							placeholder="Buscar documento"
+							aria-label="Buscar documento"
+							bind:value={busqueda}
+							data-testid="buscar-documento"
+							class="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+						/>
+					</div>
+					<span class="hidden h-9 w-px bg-border sm:block" aria-hidden="true"></span>
+					<OrdenarMenu valor={orden} opciones={OPCIONES_ORDEN_DOCUMENTOS} alCambiar={(valor) => (orden = valor)} testid="ordenar-documentos" />
+				{/if}
+				<!-- Subir archivos a ESTE expediente (2026-10-30): solo quien organiza. Está también con el expediente vacío, que es justo donde más hace falta. -->
+				{#if data.puedeOrganizar}
+					<Button
+						class="ml-auto"
+						data-testid="subir-archivos-expediente"
+						onclick={() => {
+							aviso = null;
+							subida = true;
+						}}
+					>
+						<Upload class="size-4" />
+						Subir archivos
+					</Button>
+				{/if}
+			</div>
+		{/if}
 
-	{#if error}
-		<p class="mt-2 rounded-lg bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert" data-testid="error-expediente">{error}</p>
-	{/if}
+		{#if error}
+			<p class="mt-2 rounded-lg bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert" data-testid="error-expediente">{error}</p>
+		{/if}
 
-	{#if expediente.documentos.length === 0}
-		<div class="flex flex-col items-center gap-2 py-24 text-center" data-testid="expediente-sin-documentos">
-			<h3 class="text-2xl font-semibold text-foreground">Este expediente todavía no tiene documentos</h3>
-			{#if data.puedeOrganizar}
-				<p class="max-w-xl text-base text-muted-foreground">Sube archivos a «{expediente.nombre}» con el botón «Subir archivos»; aparecerán aquí.</p>
+		{#if expediente.documentos.length === 0}
+			<div class="flex flex-col items-center gap-2 py-24 text-center" data-testid="expediente-sin-documentos">
+				<h3 class="text-2xl font-semibold text-foreground">Este expediente todavía no tiene documentos</h3>
+				{#if data.puedeOrganizar}
+					<p class="max-w-xl text-base text-muted-foreground">Sube archivos a «{expediente.nombre}» con el botón «Subir archivos»; aparecerán aquí.</p>
+				{:else}
+					<p class="max-w-xl text-base text-muted-foreground">Cuando se agreguen documentos a «{expediente.nombre}», aparecerán aquí.</p>
+				{/if}
+			</div>
+		{:else if visibles.length === 0}
+			<p class="py-16 text-center text-sm text-muted-foreground" data-testid="documentos-sin-resultados">
+				No encontramos documentos con «{busqueda.trim()}». Revisa el nombre e intenta de nuevo.
+			</p>
+		{:else}
+			<ul class="mt-3 flex flex-wrap gap-3" data-testid="lista-documentos">
+				{#each visibles as documento (documento.id)}
+					<li>
+						<TarjetaDocumento
+							{documento}
+							alVerDetalle={() => (datosDe = { id: documento.id, nombre: documento.nombreOriginal, contexto: expediente.nombre, detalle: documento })}
+							archivoRepetido={conCopia.has(documento.id)}
+							alQuitar={data.puedeOrganizar
+								? () => {
+										aviso = null;
+										error = '';
+										aQuitar = documento;
+									}
+								: undefined}
+							quitando={quitando === documento.id}
+						/>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</div>
+
+	<!-- ── Ejecuciones: correr un proceso sobre ESTE expediente y lo que ya se le corrió ── -->
+	<div role="tabpanel" id="panel-ejecuciones" aria-labelledby="pestana-ejecuciones" data-testid="panel-ejecuciones" hidden={pestana !== 'ejecuciones'}>
+		<!-- Ejecutar (Moibe, 2026-11-06): el selector de proceso y Play. Solo quien organiza, y solo si hay documentos con qué decidir; sin ellos se dice
+		     qué falta, porque una pestaña de ejecuciones sin dónde ejecutar no se explica sola. -->
+		{#if data.puedeOrganizar}
+			{#if expediente.documentos.length > 0}
+				<EjecutarProceso
+					expedienteId={expediente.id}
+					expedienteNombre={expediente.nombre}
+					procesos={data.procesos}
+					procesosFallo={data.procesosFallo}
+					huella={huellaDeDocumentos}
+					alVerDocumentos={() => elegir('documentos')}
+				/>
 			{:else}
-				<p class="max-w-xl text-base text-muted-foreground">Cuando se agreguen documentos a «{expediente.nombre}», aparecerán aquí.</p>
+				<div class="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-border px-4 py-3" data-testid="ejecutar-sin-documentos">
+					<p class="min-w-0 flex-1 basis-64 text-sm text-muted-foreground">Para ejecutar un proceso, este expediente necesita documentos.</p>
+					<Button variant="outline" size="sm" data-testid="ejecutar-ir-a-documentos" onclick={() => elegir('documentos')}>Ir a Documentos</Button>
+				</div>
 			{/if}
-		</div>
-	{:else if visibles.length === 0}
-		<p class="py-16 text-center text-sm text-muted-foreground" data-testid="documentos-sin-resultados">
-			No encontramos documentos con «{busqueda.trim()}». Revisa el nombre e intenta de nuevo.
-		</p>
-	{:else}
-		<ul class="mt-3 flex flex-wrap gap-3" data-testid="lista-documentos">
-			{#each visibles as documento (documento.id)}
-				<li>
-					<TarjetaDocumento
-						{documento}
-						alVerDetalle={() => (datosDe = { id: documento.id, nombre: documento.nombreOriginal, contexto: expediente.nombre, detalle: documento })}
-						archivoRepetido={conCopia.has(documento.id)}
-						alQuitar={data.puedeOrganizar
-							? () => {
-									aviso = null;
-									error = '';
-									aQuitar = documento;
-								}
-							: undefined}
-						quitando={quitando === documento.id}
-					/>
-				</li>
-			{/each}
-		</ul>
-	{/if}
-
-	<!-- El historial de ejecuciones de ESTE expediente (Moibe, 2026-11-07: «quita ejecuciones de la sección aparte»), al final y para todos los roles. «Ver el historial» de
-	     la tarjeta de ejecutar lleva aquí. Sin ejecuciones no se muestra (salvo que no se haya podido leer: entonces lo dice). -->
-	{#if data.historial.total > 0 || data.historialFallo}
+		{/if}
+		<!-- El historial de ESTE expediente (Moibe, 2026-11-07), para todos los roles. En su pestaña va siempre: sin ejecuciones lo dice, en vez de dejar la
+		     pestaña en blanco. «Ver el historial» de la tarjeta de ejecutar lleva aquí. -->
 		<HistorialDeEjecuciones expedienteId={expediente.id} historial={data.historial} fallo={data.historialFallo} />
-	{/if}
-</div>
+	</div>
 
-<DatosExtraidosModal bind:documento={datosDe} puedeCorregir={data.puedeOrganizar} />
-
-<!-- NEX-612: «Preguntar»: la búsqueda en lenguaje natural acotada a este expediente. -->
-<Sheet.Root bind:open={preguntando}>
-	<Sheet.Content
-		showCloseButton={false}
-		data-testid="panel-preguntar"
-		class="flex flex-col gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none data-[side=right]:lg:w-[75%] data-[side=right]:xl:w-[65%]"
-	>
-		<div class="flex items-center gap-3 border-b-2 border-muted px-6 py-4">
-			<Sheet.Title class="flex-1 text-sm font-normal text-muted-foreground">Preguntar</Sheet.Title>
-			<Sheet.Close class="flex size-6 shrink-0 items-center justify-center text-[#475569] transition-colors hover:text-foreground dark:text-slate-400">
-				<CancelSquareIcon />
-				<span class="sr-only">Cerrar</span>
-			</Sheet.Close>
-		</div>
-		<div class="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-10">
-			<h2 class="text-lg font-medium text-foreground">Pregúntale a este expediente</h2>
-			<Sheet.Description class="mt-1 max-w-3xl text-sm">
-				Contesta solo sobre «{expediente.nombre}»: sus documentos y sus datos, los procesos que se le han ejecutado y por qué quedaron así, lo que le
-				falta y lo que se corrigió a mano.
-			</Sheet.Description>
+	<!-- ── Preguntar (NEX-612): la búsqueda en lenguaje natural acotada a este expediente, para todos los roles (solo lee) ── -->
+	<div role="tabpanel" id="panel-preguntar" aria-labelledby="pestana-preguntar" data-testid="panel-preguntar" hidden={pestana !== 'preguntar'}>
+		<section class="mt-3 rounded-lg border border-border bg-background px-4 pt-3 pb-5" data-testid="preguntar-seccion" aria-labelledby="titulo-preguntar-expediente">
+			<div class="flex items-start gap-3">
+				<span class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-primary" aria-hidden="true">
+					<MessageSquareText class="size-4" />
+				</span>
+				<div class="min-w-0">
+					<h3 id="titulo-preguntar-expediente" class="text-sm font-medium text-foreground">Pregúntale a este expediente</h3>
+					<p class="max-w-3xl text-xs text-muted-foreground">
+						Contesta solo sobre «{expediente.nombre}»: sus documentos y sus datos, los procesos que se le han ejecutado y por qué quedaron así, lo que le
+						falta y lo que se corrigió a mano.
+					</p>
+				</div>
+			</div>
 			<ConversacionBusqueda
 				bind:estado={conversacionDelExpediente}
 				organizacion={data.usuario?.tenantGuid ?? null}
 				expediente={expediente.id}
 				sugeridas={sugeridasDelExpediente}
-				idCaja="pregunta-expediente"
+				idCaja={ID_DE_LA_CAJA}
 				placeholder="Por ejemplo: ¿qué documentos le faltan?"
 				aviso="Contesta con lo que ya se guardó de este expediente: los datos extraídos de sus documentos, su historial de ejecuciones y las correcciones. Lo que no está ahí no se puede responder. Puedes seguir preguntando sobre cada respuesta."
 			/>
-		</div>
-	</Sheet.Content>
-</Sheet.Root>
+		</section>
+	</div>
+</div>
+
+<DatosExtraidosModal bind:documento={datosDe} puedeCorregir={data.puedeOrganizar} />
 
 <!-- Antes de sacar un documento del expediente: dice que el archivo NO se borra. -->
 <ConfirmarAccion

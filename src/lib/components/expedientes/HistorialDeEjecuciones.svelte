@@ -17,6 +17,10 @@
 	 * reinicia solo cuando CAMBIA lo de arriba (la ejecución más reciente o el total), que es cuando se ejecutó algo.
 	 *
 	 * NEX-612: con `?ejecucion=<id>` en la dirección (el «Abrir» de un renglón de la búsqueda), esa ejecución se abre al cargar la página.
+	 *
+	 * Desde el 2026-12-04 (Moibe: las tres pestañas del expediente) vive en la pestaña «Ejecuciones» y ahí se monta SIEMPRE: sin ejecuciones dice «Todavía no
+	 * hay ejecuciones», en vez de dejar la pestaña en blanco. Elegir otra pestaña quita `?ejecucion=` de la dirección, y si el mismo enlace vuelve a traerla,
+	 * la ejecución se abre otra vez.
 	 */
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -106,20 +110,25 @@
 	let abiertaDeLaDireccion: string | null = null;
 	$effect(() => {
 		const id = page.url.searchParams.get('ejecucion');
-		if (!id || !/^ejecucion-[0-9a-f]{32}$/.test(id) || id === abiertaDeLaDireccion) return;
+		// Sin `?ejecucion=` (se eligió otra pestaña) se olvida la que se abrió: si el mismo enlace la trae de nuevo, se vuelve a abrir.
+		if (!id) {
+			abiertaDeLaDireccion = null;
+			return;
+		}
+		if (!/^ejecucion-[0-9a-f]{32}$/.test(id) || id === abiertaDeLaDireccion) return;
 		abiertaDeLaDireccion = id;
 		untrack(() => void abrir(id));
 	});
 </script>
 
-<section id="historial-ejecuciones" class="mt-6 scroll-mt-4 rounded-lg border border-border bg-background px-4 py-3" data-testid="historial-seccion" aria-labelledby="titulo-historial-ejecuciones">
+<section id="historial-ejecuciones" class="mt-3 scroll-mt-4 rounded-lg border border-border bg-background px-4 py-3" data-testid="historial-seccion" aria-labelledby="titulo-historial-ejecuciones">
 	<div class="flex items-center gap-3">
 		<span class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-primary" aria-hidden="true">
 			<History class="size-4" />
 		</span>
 		<h3 id="titulo-historial-ejecuciones" class="text-sm font-medium text-foreground">Historial de ejecuciones</h3>
 		{#if historial.total > 0}
-			<span class="text-xs text-muted-foreground" data-testid="historial-total">{historial.total} {historial.total === 1 ? 'ejecución' : 'ejecuciones'}</span>
+			<span class="shrink-0 text-xs whitespace-nowrap text-muted-foreground" data-testid="historial-total">{historial.total} {historial.total === 1 ? 'ejecución' : 'ejecuciones'}</span>
 		{/if}
 	</div>
 
