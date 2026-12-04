@@ -5,8 +5,9 @@
 	 * Se ve el código con que respondió la API, cuánto tardó, la dirección que se llamó (con la credencial tapada si viaja en ella) y la respuesta, con
 	 * sangría si es JSON. La credencial no pasa por aquí.
 	 */
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import CircleCheck from '@lucide/svelte/icons/circle-check';
 	import CircleX from '@lucide/svelte/icons/circle-x';
 	import Copy from '@lucide/svelte/icons/copy';
@@ -44,9 +45,18 @@
 	let resultado = $state<ResultadoDePrueba | null>(null);
 	let error = $state('');
 	let copiado = $state(false);
+	/**
+	 * Tras una llamada que respondió, los parámetros se pliegan y queda a la vista el resultado (Moibe, 2026-12-04: «que al llamar se cierre la parte de los
+	 * params y solo deje la del resultado»). Plegados, se resumen en un renglón con lo que se mandó y «Editar parámetros» los vuelve a abrir. Elegir otra
+	 * operación o volver a abrir la ventana los despliega.
+	 */
+	let plegados = $state(false);
+	let cuerpo = $state<HTMLDivElement>();
 
 	const operacion = $derived(conector?.operaciones.find((o) => o.id === operacionId) ?? null);
 	const sinLlenar = $derived(operacion ? faltantes(operacion, valores) : []);
+	/** Lo que se mandó, para el renglón de los parámetros plegados: solo los que llevan valor. */
+	const enviados = $derived(operacion ? operacion.parametros.filter((p) => (valores[p.nombre] ?? '').trim()).map((p) => `${p.nombre}=${valores[p.nombre].trim()}`) : []);
 
 	// Al abrir (o al cambiar de conector): la primera operación, con sus valores de ejemplo. Solo depende de `open` y del conector.
 	$effect(() => {
@@ -58,6 +68,7 @@
 			valores = primera ? valoresIniciales(primera) : {};
 			resultado = null;
 			error = '';
+			plegados = false;
 		});
 	});
 
@@ -67,6 +78,7 @@
 		valores = op ? valoresIniciales(op) : {};
 		resultado = null;
 		error = '';
+		plegados = false;
 	}
 
 	async function llamar() {
@@ -90,6 +102,9 @@
 				return;
 			}
 			resultado = datos as ResultadoDePrueba;
+			plegados = true;
+			await tick();
+			cuerpo?.scrollTo({ top: 0 });
 			alProbar?.();
 		} catch {
 			error = 'No se pudo contactar al servidor. Revisa tu conexión e intenta de nuevo.';
@@ -147,7 +162,7 @@
 				</div>
 			</div>
 
-			<div class="min-h-0 flex-1 overflow-y-auto px-6 pt-3 pb-4">
+			<div class="min-h-0 flex-1 overflow-y-auto px-6 pt-3 pb-4" bind:this={cuerpo}>
 				{#if conector}
 					<div class="flex flex-col gap-4">
 						<div class="flex flex-col gap-2">
@@ -165,6 +180,25 @@
 						{#if operacion}
 							{#if operacion.parametros.length === 0}
 								<p class="text-sm text-muted-foreground" data-testid="sin-parametros">Esta operación no pide parámetros.</p>
+							{:else if plegados}
+								<div class="flex items-center gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2" data-testid="parametros-plegados">
+									<p class="min-w-0 flex-1 text-xs text-muted-foreground">
+										<span class="font-medium text-foreground">{operacion.parametros.length === 1 ? '1 parámetro' : `${operacion.parametros.length} parámetros`}</span>
+										{#if enviados.length}
+											<span class="mt-0.5 line-clamp-2 font-mono break-all" title={enviados.join(' · ')}>{enviados.join(' · ')}</span>
+										{:else}
+											· ninguno con valor
+										{/if}
+									</p>
+									<button
+										type="button"
+										class="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary hover:underline dark:text-blue-300"
+										data-testid="editar-parametros"
+										onclick={() => (plegados = false)}
+									>
+										Editar parámetros <ChevronDown class="size-3.5" aria-hidden="true" />
+									</button>
+								</div>
 							{:else}
 								<div class="grid gap-3 sm:grid-cols-2" data-testid="probar-parametros">
 									{#each operacion.parametros as p (p.en + p.nombre)}
