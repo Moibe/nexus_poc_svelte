@@ -10,6 +10,18 @@
 export const MAX_PREGUNTA = 500;
 
 /**
+ * ¿Lo que se va a pegar no cabe? (NEX-635 «BS-10», 2026-12-04: «una pregunta de ~1,000 caracteres se corta a la mitad sin contador, límite ni aviso».)
+ * El navegador recorta en silencio lo que se pega más allá de `maxlength`; con esto la pantalla puede decirlo. `actual` es lo que ya hay en la caja,
+ * `seleccionado` cuántos de esos caracteres reemplaza el pegado y `pegado` lo que llega.
+ */
+export function seRecortaAlPegar(actual: string, seleccionado: number, pegado: string): boolean {
+	return actual.length - Math.max(0, seleccionado) + pegado.length > MAX_PREGUNTA;
+}
+
+/** Lo que se le dice a la persona cuando lo que pegó no cupo. */
+export const AVISO_RECORTE = `Lo que pegaste era más largo: se recortó a ${MAX_PREGUNTA} caracteres. Revisa que la pregunta siga completa.`;
+
+/**
  * ¿Se le enseña a la persona la consulta SQL con la que se respondió? Por ahora NO (Moibe, 2026-11-26: «por ahora no mostrar las consultas de SQL al
  * usuario final, pero solo ocúltala porque a mí me puede ser útil»). Apagada, no salen «Ver la consulta que se usó» bajo una respuesta (en /busqueda y
  * en «Preguntar» del expediente) ni «Ver la consulta» en los Ejemplos de la organización. Solo se oculta: el servidor la sigue mandando y guardando en

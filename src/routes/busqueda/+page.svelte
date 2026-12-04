@@ -27,7 +27,9 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import {
+		AVISO_RECORTE,
 		MAX_PREGUNTA,
+		seRecortaAlPegar,
 		MOSTRAR_INSTRUCCIONES,
 		ejemploDelMarcador,
 		limpiarPregunta,
@@ -47,6 +49,15 @@
 	let documentos = $state<BusquedaEnDocumentos | null>(null);
 	let estado = $state(nuevoEstadoDeConversacion());
 	let texto = $state('');
+	/** Lo último que se pegó no cupo y se recortó (NEX-635): se dice mientras la caja siga llena. */
+	let recortado = $state(false);
+	function alPegar(e: ClipboardEvent & { currentTarget: HTMLTextAreaElement }) {
+		const caja = e.currentTarget;
+		recortado = seRecortaAlPegar(texto, caja.selectionEnd - caja.selectionStart, e.clipboardData?.getData('text') ?? '');
+	}
+	$effect(() => {
+		if (texto.length < MAX_PREGUNTA) recortado = false;
+	});
 	let caja = $state<HTMLTextAreaElement | null>(null);
 	/** Si ya se buscó algo (antes de eso, debajo de la caja no hay nada). */
 	let buscado = $state(false);
@@ -198,6 +209,7 @@
 			bind:ref={caja}
 			bind:value={texto}
 			onkeydown={alTeclear}
+			onpaste={alPegar}
 			disabled={pensando}
 			maxlength={MAX_PREGUNTA}
 			rows={1}
@@ -217,6 +229,9 @@
 	</div>
 	{#if texto.length >= MAX_PREGUNTA - 20}
 		<p class="mt-1.5 text-xs text-muted-foreground" data-testid="largo-pregunta">{texto.length} de {MAX_PREGUNTA} caracteres</p>
+	{/if}
+	{#if recortado && texto.length >= MAX_PREGUNTA}
+		<p class="mt-1 text-xs font-medium text-amber-800 dark:text-amber-300" role="status" data-testid="aviso-recorte">{AVISO_RECORTE}</p>
 	{/if}
 	{#if enConversacion}
 		<div class="mt-2 flex flex-wrap items-center justify-between gap-2">
