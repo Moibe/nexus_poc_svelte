@@ -69,14 +69,16 @@
 	 * «Documentos» (buscar, ordenar, subir y las tarjetas), «Ejecuciones» (ejecutar un proceso y el historial, que en su pestaña se enseña siempre) y
 	 * «Preguntar» (la conversación, ya sin panel). La pestaña vive en la dirección (`?pestana=`, ver `$lib/expedientes/pestanas`): recargar la conserva, y
 	 * el «Abrir» de la búsqueda que trae `?ejecucion=` cae en «Ejecuciones». Los tres paneles quedan montados: cambiar de pestaña no pierde nada.
+	 *
+	 * **Sin insignias en el encabezado (2026-12-04, Moibe: «estos indicadores ya no los pongas porque ya están abajo y quiero que solo pertenezcan a la
+	 * pestaña Documentos, no a todo»).** «Tipo documental repetido» y «Duplicados» ya no se dicen arriba, junto al nombre: quedan solo en la tarjeta de
+	 * cada documento, dentro de «Documentos». De los «tres lugares» de los párrafos de arriba hoy queda uno, la marca de la tarjeta.
 	 */
 	import { tick, untrack } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
-	import Copy from '@lucide/svelte/icons/copy';
 	import Folder from '@lucide/svelte/icons/folder';
 	import MessageSquareText from '@lucide/svelte/icons/message-square-text';
-	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import Upload from '@lucide/svelte/icons/upload';
 
@@ -98,7 +100,6 @@
 		normalizar,
 		OPCIONES_ORDEN_DOCUMENTOS,
 		ordenarDocumentos,
-		textoDeArchivoRepetido,
 		type DocumentoDeExpediente,
 		type OrdenDocumentos
 	} from '$lib/expedientes/expedientes';
@@ -163,8 +164,6 @@
 	const sugeridasDelExpediente = $derived(preguntasDelExpediente(data.historial?.ejecuciones?.[0]?.resultado?.texto ?? null));
 
 	const expediente = $derived(data.expediente);
-	/** Los tipos documentales de los que el expediente trae DOS O MÁS documentos (los marca nexus_back al leer; en el cable se llaman `duplicados`). */
-	const tiposRepetidos = $derived(expediente.duplicados);
 	/** Los archivos IDÉNTICOS (misma huella SHA-256) que el expediente trae más de una vez: los «Duplicados» (se calculan aquí, de lo que cada documento ya trae). */
 	const duplicados = $derived(archivosRepetidos(expediente.documentos));
 	/** Los documentos que tienen una copia idéntica en el expediente, para marcar su tarjeta. */
@@ -249,38 +248,14 @@
 				<h2 class="truncate text-sm font-medium text-foreground" data-testid="expediente-detalle-nombre" title={expediente.nombre}>
 					{expediente.nombre}
 				</h2>
-				<!-- `flex-wrap` (2026-11-26): con «Tipo documental repetido» y «Duplicados» a la vez, el renglón se salía a 563 px en un teléfono. -->
-				<div class="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+				<!-- Solo el total. Las insignias «Tipo documental repetido» y «Duplicados» que iban aquí se quitaron el 2026-12-04 (Moibe: «ya están abajo y
+				     quiero que solo pertenezcan a la pestaña Documentos, no a todo»): cada tarjeta lleva su marca. -->
+				<div class="flex items-center gap-1 text-xs text-muted-foreground">
 					<span
 						class="flex size-4.25 shrink-0 items-center justify-center rounded-sm bg-primary/10 text-[10px] font-medium text-primary dark:text-blue-300"
 						data-testid="total-documentos">{expediente.documentos.length}</span
 					>
 					<span class="shrink-0">Total de archivos</span>
-					<!-- Tipo documental repetido (2026-11-03; del expediente entero desde el 2026-11-05; con este nombre desde el 2026-11-06): documentos de un
-					     mismo tipo. Cada tarjeta lo marca. -->
-					{#if tiposRepetidos.length > 0}
-						<span class="mx-1 h-3 w-px shrink-0 bg-border" aria-hidden="true"></span>
-						<span
-							class="inline-flex shrink-0 items-center gap-1 rounded-sm bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-400"
-							data-testid="expediente-con-tipos-repetidos"
-							title="Trae documentos con el tipo documental repetido: {tiposRepetidos.map((d) => d.tipoNombre ?? 'un tipo eliminado').join(', ')}"
-						>
-							<TriangleAlert class="size-3" />
-							Tipo documental repetido
-						</span>
-					{/if}
-					<!-- Duplicados (2026-11-06): archivos idénticos (misma huella). Cada tarjeta lo marca. -->
-					{#if duplicados.length > 0}
-						<span class="mx-1 h-3 w-px shrink-0 bg-border" aria-hidden="true"></span>
-						<span
-							class="inline-flex shrink-0 items-center gap-1 rounded-sm bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 dark:bg-amber-950 dark:text-amber-400"
-							data-testid="expediente-con-duplicados"
-							title="Trae archivos duplicados (idénticos): {duplicados.map((g) => textoDeArchivoRepetido(g).nombre).join('; ')}"
-						>
-							<Copy class="size-3" />
-							Duplicados
-						</span>
-					{/if}
 				</div>
 			</div>
 		</div>
