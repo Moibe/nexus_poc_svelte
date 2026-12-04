@@ -8,8 +8,10 @@
 	 *
 	 * **Tipo documental (2026-11-02).** Desde que subir un archivo a un expediente lo clasifica, la tarjeta dice de qué tipo es (el de su
 	 * última extracción o, si no se extrajo, el de su última clasificación) y, al pasar el cursor, con cuánta confianza lo reconoció el
-	 * clasificador. Un documento sin tipo no lleva nada. Desde el 2026-12-04 (Moibe: «que no solo diga INE, que diga Tipo: INE») la etiqueta dice «Tipo: INE»:
-	 * sola, «INE» se confundía con el nombre del archivo o con una marca más. El nombre del tipo, sin el rótulo, va en `data-tipo-nombre`.
+	 * clasificador. Desde el 2026-12-04 (Moibe: «que no solo diga INE, que diga Tipo: INE») la etiqueta dice «Tipo: INE»: sola, «INE» se confundía con el
+	 * nombre del archivo o con una marca más. El nombre del tipo, sin el rótulo, va en `data-tipo-nombre`. Un documento SIN tipo (al subirlo no se reconoció
+	 * como ninguno de los de la organización) dice «Tipo: Sin clasificar» en gris (Moibe, el mismo día: «los que no tengan diga: Tipo: Sin clasificar»);
+	 * antes no llevaba nada y no se notaba que le faltaba.
 	 *
 	 * **Dos marcas distintas, y pueden salir las dos (2026-11-06, Moibe: «el duplicado es cuando está duplicado por ser archivo idéntico por hash,
 	 * debe de poder marcar las dos cosas»):**
@@ -93,6 +95,13 @@
 			<p class="flex min-w-0" title={ayudaDelTipo}>
 				<span class="max-w-full truncate rounded-sm border border-primary/20 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary dark:text-blue-300" data-testid="documento-tipo" data-tipo-nombre={tipo.nombre}
 					><span class="font-normal">Tipo:</span> {tipo.nombre}</span
+				>
+			</p>
+		{:else}
+			<!-- Sin tipo: la misma etiqueta en gris, para que se note que le falta (2026-12-04). -->
+			<p class="flex min-w-0" title="Al subirlo no se reconoció como ninguno de los tipos documentales de tu organización.">
+				<span class="max-w-full truncate rounded-sm border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground" data-testid="documento-sin-tipo"
+					><span class="font-normal">Tipo:</span> Sin clasificar</span
 				>
 			</p>
 		{/if}
