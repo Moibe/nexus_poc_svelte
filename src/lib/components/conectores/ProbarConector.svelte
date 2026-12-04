@@ -14,6 +14,7 @@
 	import FlaskConical from '@lucide/svelte/icons/flask-conical';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import Play from '@lucide/svelte/icons/play';
+	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 
 	import CancelSquareIcon from '$lib/components/icons/CancelSquareIcon.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -113,6 +114,19 @@
 		}
 	}
 
+	/**
+	 * Con el resultado a la vista, el botón dice «Volver a llamar» (Moibe, 2026-12-04: «que llamar cuando presentó el resultado se convierta en 'Volver a
+	 * llamar' y que eso también reabra los parámetros»): NO llama, despliega los parámetros (como «Editar parámetros») con el foco en el primero, para
+	 * cambiarlos; el botón vuelve a decir «Llamar» y el resultado anterior sigue debajo hasta la nueva llamada.
+	 */
+	const volverALlamar = $derived(plegados && resultado !== null);
+	async function reabrir() {
+		plegados = false;
+		await tick();
+		cuerpo?.scrollTo({ top: 0 });
+		cuerpo?.querySelector<HTMLElement>('[data-testid="param"]')?.focus();
+	}
+
 	async function copiar() {
 		if (!resultado?.cuerpo) return;
 		try {
@@ -194,7 +208,7 @@
 										type="button"
 										class="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary hover:underline dark:text-blue-300"
 										data-testid="editar-parametros"
-										onclick={() => (plegados = false)}
+										onclick={reabrir}
 									>
 										Editar parámetros <ChevronDown class="size-3.5" aria-hidden="true" />
 									</button>
@@ -289,9 +303,9 @@
 
 			<div class="flex shrink-0 items-center justify-end gap-2 border-t border-border px-6 py-3">
 				<Button variant="outline" onclick={() => (open = false)}>Cerrar</Button>
-				<Button class="gap-2" disabled={!operacion || llamando} onclick={llamar} data-testid="llamar-operacion">
-					{#if llamando}<LoaderCircle class="size-4 animate-spin" aria-hidden="true" />{:else}<Play class="size-4" aria-hidden="true" />{/if}
-					{llamando ? 'Llamando…' : 'Llamar'}
+				<Button class="gap-2" disabled={!operacion || llamando} onclick={volverALlamar ? reabrir : llamar} data-testid="llamar-operacion" data-modo={volverALlamar ? 'volver' : 'llamar'}>
+					{#if llamando}<LoaderCircle class="size-4 animate-spin" aria-hidden="true" />{:else if volverALlamar}<RotateCcw class="size-4" aria-hidden="true" />{:else}<Play class="size-4" aria-hidden="true" />{/if}
+					{llamando ? 'Llamando…' : volverALlamar ? 'Volver a llamar' : 'Llamar'}
 				</Button>
 			</div>
 		</DialogPrimitive.Content>
