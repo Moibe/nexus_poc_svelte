@@ -93,6 +93,9 @@ const LIMITES: readonly { patron: RegExp; metodo: string; regla: ReglaDeLimite }
 	// Conectores: descargar una especificación de una URL y probar una operación son llamadas del servidor a un tercero (nexus_back topa 30 por
 	// minuto por organización; esto es el tope por persona).
 	{ patron: /^\/api\/conectores\/(analizar|[^/]+\/probar)$/, metodo: 'POST', regla: { nombre: 'conectores', usuario: 30, ip: 120 } },
+	// «Consultar API» del lienzo (2026-12-04): cada ejemplo nuevo es una llamada a la API del tercero (con pausa tras la última tecla). nexus_back topa 120 por
+	// minuto por organización.
+	{ patron: /^\/api\/conectores\/[^/]+\/consultar$/, metodo: 'POST', regla: { nombre: 'consultas', usuario: 60, ip: 200 } },
 	// Cada reenvío es un correo.
 	{ patron: /^\/api\/usuarios\/[^/]+\/reenviar-invitacion$/, metodo: 'POST', regla: { nombre: 'reenviar-invitacion', usuario: 10, ip: 30 } },
 	{ patron: /^\/api\/organizaciones\/[^/]+\/usuarios\/[^/]+\/reenviar-invitacion$/, metodo: 'POST', regla: { nombre: 'reenviar-invitacion', usuario: 10, ip: 30 } },

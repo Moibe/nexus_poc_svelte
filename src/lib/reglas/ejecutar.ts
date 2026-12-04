@@ -22,10 +22,20 @@
  *  3. Evalúa. El Resultado dice con qué palabra termina: la de «se cumple», la de «no se cumple» o la de «faltan datos» (la corrida queda INCOMPLETA).
  *  4. Arma lo que se guarda: la palabra, la lista de valores finales (nombre, valor y de dónde salió) y la foto de cómo salió cada regla y de qué
  *     documento y campo se tomó cada dato (la evidencia), con lo que faltó.
+ *
+ * «Consultar API» (2026-12-04): antes de correr, quien ejecuta pide a nexus_back las consultas que el proceso hace con los valores REALES
+ * (`consultasPorPedir`, en vueltas: una consulta puede usar el dato de otra) y se las pasa a `correr`; el historial guarda qué se consultó, con qué
+ * parámetros, con qué código respondió la API y qué dato se tomó (`detalle.consultas`). La credencial del conector nunca pasa por aquí.
  */
 import {
+	CAMPO_ESTATUS,
 	HANDLE_DOCUMENTO,
 	NODO_CONSTANTE,
+	NODO_CONSULTA,
+	nombreDeConsulta,
+	type Consultas,
+	type DatosNodoConsulta,
+	type PedidoDeConsulta,
 	NODO_OPERADOR,
 	NODO_RESULTADO,
 	NODO_TIPO,
@@ -155,6 +165,23 @@ export type EvidenciaDeCorrida = {
 	campos: { campo: string; forma: ValoresDeCampo['forma']; valores: string[]; confianza: number | null; pagina: number | null }[];
 };
 
+/** Una consulta a una API que hizo la corrida («Consultar API», 2026-12-04): qué se pidió, qué respondió y qué dato se tomó. */
+export type ConsultaDeCorrida = {
+	id: string;
+	/** «Consulta a «Padrón SAT» #1». */
+	etiqueta: string;
+	conector: string;
+	operacion: string;
+	/** El dato que se tomó de la respuesta (la ruta, o «Código de respuesta»). */
+	campo: string;
+	parametros: Record<string, string>;
+	/** El código con que respondió la API; `null` si no se le preguntó (faltó un valor) o no respondió. */
+	estatus: number | null;
+	valor: string | null;
+	/** Por qué no hay dato, si no lo hay. */
+	motivo: string | null;
+};
+
 export type DetalleDeCorrida = {
 	reglas: ReglaDeCorrida[];
 	evidencia: EvidenciaDeCorrida[];
@@ -162,6 +189,8 @@ export type DetalleDeCorrida = {
 	condicion: Veredicto;
 	/** Lo que faltó, en palabras: un documento que el expediente no trae o un campo que el documento no tiene. */
 	faltantes: string[];
+	/** Las consultas a APIs de la corrida (solo si el proceso tiene alguna). */
+	consultas?: ConsultaDeCorrida[];
 };
 
 export type Corrida = {
@@ -226,11 +255,18 @@ function origenDe(cable: CableDeLienzo | undefined, nodos: readonly NodoDeLienzo
 		return salida ? `${salida.campo} · ${salida.tipo}` : null;
 	}
 	if (origen.type === NODO_CONSTANTE) return `Valor fijo #${numeroDeOperador(origen.id)}`;
+	if (origen.type === NODO_CONSULTA) return `${nombreDeConsulta(origen.id, origen.data)} · ${campoEnPalabras(origen.data as DatosNodoConsulta)}`;
 	if (origen.type === NODO_OPERADOR) {
 		const def = operadorDe(String((origen.data as DatosNodoOperador).operador));
 		return def ? nombreDeRegla(origen.id, origen.data as DatosNodoOperador) : null;
 	}
 	return null;
+}
+
+/** El dato que entrega una consulta, en palabras: su ruta en la respuesta, o «Código de respuesta». */
+export function campoEnPalabras(datos: Pick<DatosNodoConsulta, 'campo'>): string {
+	const campo = String(datos.campo ?? '').trim();
+	return campo === CAMPO_ESTATUS ? 'Código de respuesta' : campo || 'Respuesta completa';
 }
 
 const TEXTO_SIN_VALORES = 'Faltan valores para decidirla';
@@ -268,6 +304,9 @@ function entradasDe(n: NodoDeLienzo, cables: readonly CableDeLienzo[], nodos: re
 			}
 		} else if (origen.type === NODO_CONSTANTE) {
 			valor = String(origen.data.valor ?? '').trim() || null;
+		} else if (origen.type === NODO_CONSULTA) {
+			const c = ev.consultas[origen.id];
+			valor = c?.estado === 'listo' ? (c.valor ?? null) : ESTADO_EN_PALABRAS[c?.estado ?? 'sin_conexion'];
 		} else if (origen.type === NODO_OPERADOR) {
 			const otro = operadorDe(String((origen.data as DatosNodoOperador).operador));
 			const estado = ev.estados[origen.id] ?? 'sin_conexion';
@@ -283,11 +322,23 @@ function entradasDe(n: NodoDeLienzo, cables: readonly CableDeLienzo[], nodos: re
  * Los pares de textos REALES que los «Parecido a» del proceso necesitan medir con IA antes de correr (vacío si no hay o no aplica). Quien ejecuta los
  * mide (`POST /procesos/parecido`), arma el mapa con `parecidosMedidos` y llama a `correr` con él. Con duplicados no corre: no hay nada que medir.
  */
-export function paresPorMedir(prep: Preparacion): { a: string; b: string }[] {
+export function paresPorMedir(prep: Preparacion, consultas: Consultas = {}): { a: string; b: string }[] {
 	if (prep.duplicados.length > 0) return [];
 	const dibujo = hidratarDibujo(prep.proceso.datos);
 	const nodos = conValoresReales(dibujo.nodes, dibujo.edges, prep.documentos);
-	return evaluar(nodos, dibujo.edges, prep.tipos as unknown as TipoDocumentalGuardado[]).pendientes;
+	return evaluar(nodos, dibujo.edges, prep.tipos as unknown as TipoDocumentalGuardado[], {}, fechaDeHoy(), consultas).pendientes;
+}
+
+/**
+ * Las consultas a APIs que el proceso necesita con los valores REALES y todavía no tiene (vacío si no hay o no aplica). Se piden en VUELTAS: con las
+ * respuestas de una vuelta puede aparecer otra consulta que usa ese dato. Quien ejecuta las pide (`POST /conectores/<id>/consultar`), las suma al mapa
+ * y vuelve a llamar, hasta que no quede ninguna; luego mide los «Parecido a» (pueden comparar un dato de una consulta) y llama a `correr`.
+ */
+export function consultasPorPedir(prep: Preparacion, consultas: Consultas = {}): PedidoDeConsulta[] {
+	if (prep.duplicados.length > 0) return [];
+	const dibujo = hidratarDibujo(prep.proceso.datos);
+	const nodos = conValoresReales(dibujo.nodes, dibujo.edges, prep.documentos);
+	return evaluar(nodos, dibujo.edges, prep.tipos as unknown as TipoDocumentalGuardado[], {}, fechaDeHoy(), consultas).consultasPendientes;
 }
 
 /** El mapa que recibe `correr`: cada par con lo que dijo la IA, en el mismo orden en que se pidieron. */
@@ -303,7 +354,7 @@ export function parecidosMedidos(pares: readonly { a: string; b: string }[], med
  * Corre el proceso con los datos de `prep` y arma lo que se guarda. Si no hay con qué decidir (duplicados, sin Resultado, una regla incompleta) NO
  * corre y dice por qué: eso no es una corrida y no se guarda.
  */
-export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string = fechaDeHoy()): Salida {
+export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string = fechaDeHoy(), consultas: Consultas = {}): Salida {
 	if (prep.duplicados.length > 0) return { corre: false, motivo: { codigo: 'duplicados', mensaje: avisoDeDuplicados(prep.duplicados), duplicados: prep.duplicados } };
 
 	const dibujo = hidratarDibujo(prep.proceso.datos);
@@ -312,7 +363,7 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 	// Los tipos llegan como `{id, nombre, campos}`: es lo único que `evaluar` lee de ellos.
 	const tipos = prep.tipos as unknown as TipoDocumentalGuardado[];
 	// «Antigüedad contra hoy» se cuenta hasta el día en que se ejecuta (en México): el dibujo guardado no trae ningún hoy de ejemplo.
-	const ev = evaluar(nodos, aristas, tipos, medidos, hoy);
+	const ev = evaluar(nodos, aristas, tipos, medidos, hoy, consultas);
 
 	const nodoResultado = nodos.find((n) => n.type === NODO_RESULTADO);
 	if (!nodoResultado || !ev.resultado) {
@@ -408,12 +459,33 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 		evidencia.push({ tipoId, tipoNombre: tipo.nombre, documentoId: encontrado?.id ?? null, documentoNombre: encontrado?.nombre ?? null, origenTipo: encontrado?.origenTipo ?? null, campos });
 	}
 
+	// Las consultas a APIs: qué se pidió, qué respondió y qué dato se tomó (o por qué no hubo).
+	const consultasDeCorrida: ConsultaDeCorrida[] = nodos
+		.filter((n) => n.type === NODO_CONSULTA)
+		.map((n): ConsultaDeCorrida => {
+			const d = n.data as DatosNodoConsulta;
+			const c = ev.consultas[n.id] ?? { estado: 'sin_conexion' as const };
+			const etiqueta = nombreDeConsulta(n.id, d);
+			if (c.estado !== 'listo') faltantes.push(`${etiqueta}: ${c.motivo ?? 'no se pudo consultar'}`);
+			return {
+				id: n.id,
+				etiqueta,
+				conector: String(d.conector ?? ''),
+				operacion: String(d.operacion ?? ''),
+				campo: campoEnPalabras(d),
+				parametros: c.parametros ?? {},
+				estatus: c.respuesta?.estatus ?? null,
+				valor: c.estado === 'listo' ? recortar(c.valor ?? '') : null,
+				motivo: c.estado === 'listo' ? null : (c.motivo ?? null)
+			};
+		});
+
 	return {
 		corre: true,
 		corrida: {
 			resultado: { caso: ev.resultado.caso, texto: ev.resultado.texto },
 			valoresFinales,
-			detalle: { reglas, evidencia, condicion: ev.resultado.condicion, faltantes }
+			detalle: { reglas, evidencia, condicion: ev.resultado.condicion, faltantes, ...(consultasDeCorrida.length ? { consultas: consultasDeCorrida } : {}) }
 		}
 	};
 }

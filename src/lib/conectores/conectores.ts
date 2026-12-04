@@ -73,6 +73,21 @@ export type ResultadoDePrueba = {
 	error: string | null;
 };
 
+/**
+ * Los conectores de la organización, como el lienzo del motor de reglas se los ofrece a sus nodos «Consultar API» por contexto (2026-12-04). Se
+ * piden una vez, la primera vez que el lienzo tiene una consulta; `cargar()` vuelve a pedirlos (tras un error, o si se dio de alta uno nuevo).
+ */
+export const CLAVE_CATALOGO_CONECTORES = 'nexusdoc-conectores';
+export type CatalogoDeConectores = {
+	readonly estado: 'sin_pedir' | 'cargando' | 'listo' | 'error';
+	readonly conectores: readonly Conector[];
+	readonly mensaje: string;
+	cargar(): void;
+};
+
+/** Cómo se llama una operación en un desplegable: su resumen o, sin él, «GET /ruta». */
+export const nombreDeOperacion = (op: Pick<Operacion, 'resumen' | 'metodo' | 'ruta'>) => op.resumen?.trim() || `${op.metodo} ${op.ruta}`;
+
 export const MAX_NOMBRE_CONECTOR = 120;
 export const MAX_DESCRIPCION_CONECTOR = 500;
 

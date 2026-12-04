@@ -185,6 +185,39 @@
 					{/if}
 				</section>
 
+				<!-- «Consultar API» (2026-12-04): qué se le preguntó a cada API, con qué, qué respondió y qué dato se tomó. Solo si el proceso consulta alguna. -->
+				{#if ejecucion.detalle.consultas && ejecucion.detalle.consultas.length > 0}
+					<section class="pt-3" data-testid="ejecucion-consultas">
+						<h3 class="text-sm font-medium text-foreground">Consultas a APIs</h3>
+						{#each ejecucion.detalle.consultas as q (q.id)}
+							<div class="mt-2 rounded-lg border border-border px-3 py-2" data-testid="consulta-de-corrida" data-consulta={q.id} data-estatus={q.estatus ?? ''}>
+								<p class="text-sm font-medium text-foreground">
+									{q.conector || 'Conector'}
+									<span class="font-normal text-muted-foreground">· {q.operacion || 'operación'}</span>
+								</p>
+								<table class="mt-1 w-full table-fixed text-left text-xs">
+									<tbody>
+										{#each Object.entries(q.parametros) as [nombre, valor] (nombre)}
+											<tr class="border-t border-border first:border-0">
+												<td class="w-1/3 py-1 pr-3 align-top font-mono text-muted-foreground">{nombre}</td>
+												<td class="py-1 align-top break-words text-foreground">{valor}</td>
+											</tr>
+										{/each}
+										<tr class="border-t border-border first:border-0">
+											<td class="w-1/3 py-1 pr-3 align-top text-muted-foreground">Respondió</td>
+											<td class="py-1 align-top text-foreground" data-testid="consulta-estatus">{q.estatus ?? 'no se le preguntó'}</td>
+										</tr>
+										<tr class="border-t border-border">
+											<td class="w-1/3 py-1 pr-3 align-top text-muted-foreground">{q.campo}</td>
+											<td class="py-1 align-top break-words {q.valor === null ? 'text-muted-foreground italic' : 'font-medium text-foreground'}" data-testid="consulta-valor">{q.valor ?? q.motivo ?? 'sin dato'}</td>
+										</tr>
+									</tbody>
+								</table>
+							</div>
+						{/each}
+					</section>
+				{/if}
+
 				<!-- De qué documento y campo se tomó cada dato. -->
 				<section class="pt-3 pb-1" data-testid="ejecucion-evidencia">
 					<h3 class="text-sm font-medium text-foreground">De dónde salieron los datos</h3>

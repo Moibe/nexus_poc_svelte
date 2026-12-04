@@ -79,6 +79,7 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import CableDeProceso from '$lib/components/reglas/CableDeProceso.svelte';
 	import NodoConstante from '$lib/components/reglas/NodoConstante.svelte';
+	import NodoConsulta from '$lib/components/reglas/NodoConsulta.svelte';
 	import NodoOperador from '$lib/components/reglas/NodoOperador.svelte';
 	import NodoResultado from '$lib/components/reglas/NodoResultado.svelte';
 	import NodoTipoDocumental from '$lib/components/reglas/NodoTipoDocumental.svelte';
@@ -89,11 +90,13 @@
 		CLAVE_VEREDICTOS,
 		ID_NODO_RESULTADO,
 		MIME_CONSTANTE,
+		MIME_CONSULTA,
 		MIME_OPERADOR,
 		MIME_RESULTADO,
 		MIME_TIPO_DOCUMENTAL,
 		MIME_VALOR_FINAL,
 		NODO_CONSTANTE,
+		NODO_CONSULTA,
 		NODO_OPERADOR,
 		NODO_RESULTADO,
 		NODO_TIPO,
@@ -124,12 +127,16 @@
 		type ClaveOperador,
 		type Conexion,
 		type DatosNodoConstante,
+		type DatosNodoConsulta,
+		type PedidoDeConsulta,
+		type RespuestaDeConsulta,
 		type DatosNodoOperador,
 		type DatosNodoResultado,
 		type DatosNodoTipo,
 		type DatosNodoValorFinal,
 		type FotoDeProceso
 	} from '$lib/reglas/reglas';
+	import { CLAVE_CATALOGO_CONECTORES, type CatalogoDeConectores, type Conector } from '$lib/conectores/conectores';
 	import { avisarExito } from '$lib/state/avisos.svelte';
 	import { estadoBiblioteca, tiposDocumentales } from '$lib/state/configuracion.svelte';
 	import {
@@ -162,6 +169,7 @@
 		[NODO_TIPO]: NodoTipoDocumental,
 		[NODO_OPERADOR]: NodoOperador,
 		[NODO_CONSTANTE]: NodoConstante,
+		[NODO_CONSULTA]: NodoConsulta,
 		[NODO_VALOR_FINAL]: NodoValorFinal,
 		[NODO_RESULTADO]: NodoResultado
 	};
@@ -172,7 +180,9 @@
 	let medidos = $state<Record<string, MedidaDeParecido>>({});
 	/** «Antigüedad contra hoy» (2026-11-10): en el lienzo se prueba contra la fecha de hoy, salvo que el nodo traiga otra escrita para probar. */
 	const hoy = fechaDeHoy();
-	const evaluacion = $derived(evaluar(nodes, edges, tiposDocumentales, medidos, hoy));
+	/** «Consultar API» (2026-12-04): lo que ya respondieron las APIs a las consultas del lienzo, por `llaveDeConsulta` (ver abajo). */
+	let respuestas = $state<Record<string, RespuestaDeConsulta>>({});
+	const evaluacion = $derived(evaluar(nodes, edges, tiposDocumentales, medidos, hoy, respuestas));
 
 	// ── «Parecido a» (2026-11-10): el parecido lo mide la IA (Gemini, vía nexus_back). `evaluar` no pregunta: dice qué pares le faltan
 	// (`pendientes`) y aquí se piden, con una pausa tras la última tecla para no preguntar a cada letra. Lo medido se recuerda mientras la
@@ -229,6 +239,99 @@
 		erroresDeParecido = nuevos;
 	}
 
+	// ── «Consultar API» (2026-12-04): como «Parecido a». `evaluar` dice qué consultas le faltan (`consultasPendientes`, con los valores de ejemplo) y
+	// aquí se le preguntan a la API de verdad (por `/api/conectores/<id>/consultar`, que llama nexus_back con la credencial guardada), con una pausa tras
+	// la última tecla. Lo respondido se recuerda mientras la pantalla esté abierta; una que no se pudo preguntar (el tope, la red, el conector ya no
+	// existe) no se reintenta sola: se avisa en el nodo, con «Reintentar». Que la API conteste con un error suyo (404, 401) SÍ es una respuesta.
+	let consultando = $state<Set<string>>(new Set());
+	let erroresDeConsulta = $state<Record<string, string>>({});
+	const PAUSA_CONSULTA_MS = 900;
+	let esperaConsulta: ReturnType<typeof setTimeout> | undefined;
+	$effect(() => {
+		const faltan = evaluacion.consultasPendientes.filter((p) => !untrack(() => consultando.has(p.llave)) && !untrack(() => p.llave in erroresDeConsulta));
+		clearTimeout(esperaConsulta);
+		if (faltan.length === 0) return;
+		esperaConsulta = setTimeout(() => void consultarPendientes(faltan), PAUSA_CONSULTA_MS);
+		return () => clearTimeout(esperaConsulta);
+	});
+	async function consultarPendientes(pedidos: PedidoDeConsulta[]) {
+		consultando = new Set([...consultando, ...pedidos.map((p) => p.llave)]);
+		await Promise.all(
+			pedidos.map(async (p) => {
+				let mensaje = '';
+				try {
+					const r = await fetch(`/api/conectores/${encodeURIComponent(p.conectorId)}/consultar`, {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/json' },
+						body: JSON.stringify({ operacion: p.operacionId, parametros: p.parametros })
+					});
+					const cuerpo = await r.json().catch(() => null);
+					if (r.ok && cuerpo && typeof cuerpo.estatus === 'number') {
+						respuestas = { ...respuestas, [p.llave]: { ok: cuerpo.ok === true, estatus: cuerpo.estatus, json: cuerpo.json ?? null, error: cuerpo.error ?? null } };
+					} else {
+						mensaje = typeof cuerpo?.mensaje === 'string' ? cuerpo.mensaje : 'No se pudo consultar la API.';
+					}
+				} catch {
+					mensaje = 'No se pudo consultar la API: el servidor no respondió.';
+				}
+				if (mensaje) erroresDeConsulta = { ...erroresDeConsulta, [p.llave]: mensaje };
+				const quedan = new Set(consultando);
+				quedan.delete(p.llave);
+				consultando = quedan;
+			})
+		);
+	}
+	/** «Reintentar» del nodo: olvida el fallo (y la respuesta, si la hubo) de su consulta y la vuelve a pedir. */
+	function reintentarConsulta(llave: string) {
+		const errores = { ...erroresDeConsulta };
+		delete errores[llave];
+		erroresDeConsulta = errores;
+		const r = { ...respuestas };
+		delete r[llave];
+		respuestas = r;
+	}
+
+	// Los conectores de la organización, para el desplegable de cada consulta: se piden la primera vez que el lienzo tiene una.
+	let catalogoEstado = $state<CatalogoDeConectores['estado']>('sin_pedir');
+	let catalogoConectores = $state.raw<Conector[]>([]);
+	let catalogoMensaje = $state('');
+	async function cargarCatalogo() {
+		catalogoEstado = 'cargando';
+		try {
+			const r = await fetch('/api/conectores');
+			const cuerpo = await r.json().catch(() => null);
+			if (r.ok && Array.isArray(cuerpo?.conectores)) {
+				catalogoConectores = cuerpo.conectores as Conector[];
+				catalogoEstado = 'listo';
+				return;
+			}
+			catalogoMensaje =
+				r.status === 403
+					? 'Solo quien administra la organización puede usar sus conectores.'
+					: typeof cuerpo?.mensaje === 'string'
+						? cuerpo.mensaje
+						: 'No se pudieron leer los conectores.';
+		} catch {
+			catalogoMensaje = 'No se pudieron leer los conectores: el servidor no respondió.';
+		}
+		catalogoEstado = 'error';
+	}
+	$effect(() => {
+		if (catalogoEstado === 'sin_pedir' && nodes.some((n) => n.type === NODO_CONSULTA)) untrack(() => void cargarCatalogo());
+	});
+	setContext<CatalogoDeConectores>(CLAVE_CATALOGO_CONECTORES, {
+		get estado() {
+			return catalogoEstado;
+		},
+		get conectores() {
+			return catalogoConectores;
+		},
+		get mensaje() {
+			return catalogoMensaje;
+		},
+		cargar: () => void cargarCatalogo()
+	});
+
 	setContext(CLAVE_VEREDICTOS, {
 		get todos() {
 			return evaluacion.estados;
@@ -258,7 +361,17 @@
 		get antiguedades() {
 			return evaluacion.antiguedades;
 		},
-		hoy
+		hoy,
+		get consultas() {
+			return evaluacion.consultas;
+		},
+		get consultando() {
+			return consultando;
+		},
+		get erroresDeConsulta() {
+			return erroresDeConsulta;
+		},
+		reintentarConsulta
 	});
 
 	/** Los tipos que ya tienen su nodo. */
@@ -355,6 +468,19 @@
 		nodes = [...nodes, nuevo];
 	}
 
+	/** Una consulta a una API se puede poner las veces que haga falta, y su número tampoco se reutiliza. */
+	let consultasPuestas = 0;
+	function agregarConsulta(posicion: Posicion) {
+		consultasPuestas += 1;
+		const nuevo: Node<DatosNodoConsulta> = {
+			id: `consulta-${consultasPuestas}`,
+			type: NODO_CONSULTA,
+			position: libre(posicion),
+			data: { conectorId: '', conector: '', operacionId: '', operacion: '', parametros: [], campo: '', familia: 'texto' }
+		};
+		nodes = [...nodes, nuevo];
+	}
+
 	/** Un valor final se puede poner las veces que haga falta (cada uno es un dato de la lista de la corrida) y su número no se reutiliza. */
 	let valoresFinalesPuestos = 0;
 	function agregarValorFinal(posicion: Posicion) {
@@ -398,6 +524,10 @@
 		const posicion = alCentro();
 		if (posicion) agregarConstante(posicion);
 	}
+	function agregarConsultaAlCentro() {
+		const posicion = alCentro();
+		if (posicion) agregarConsulta(posicion);
+	}
 	function agregarValorFinalAlCentro() {
 		const posicion = alCentro();
 		if (posicion) agregarValorFinal(posicion);
@@ -409,7 +539,7 @@
 
 	function alPasarPorEncima(e: DragEvent) {
 		const tipos = e.dataTransfer?.types;
-		const cosas = [MIME_TIPO_DOCUMENTAL, MIME_OPERADOR, MIME_CONSTANTE, MIME_VALOR_FINAL, MIME_RESULTADO];
+		const cosas = [MIME_TIPO_DOCUMENTAL, MIME_OPERADOR, MIME_CONSTANTE, MIME_CONSULTA, MIME_VALOR_FINAL, MIME_RESULTADO];
 		if (!cosas.some((mime) => tipos?.includes(mime))) return;
 		e.preventDefault();
 		if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
@@ -432,6 +562,11 @@
 		if (e.dataTransfer?.getData(MIME_CONSTANTE)) {
 			e.preventDefault();
 			agregarConstante(posicion);
+			return;
+		}
+		if (e.dataTransfer?.getData(MIME_CONSULTA)) {
+			e.preventDefault();
+			agregarConsulta(posicion);
 			return;
 		}
 		if (e.dataTransfer?.getData(MIME_VALOR_FINAL)) {
@@ -597,6 +732,7 @@
 		edges = dibujo.edges;
 		operadoresPuestos = dibujo.operadoresPuestos;
 		constantesPuestas = dibujo.constantesPuestas;
+		consultasPuestas = dibujo.consultasPuestas;
 		valoresFinalesPuestos = dibujo.valoresFinalesPuestos;
 		procesoId = p.id;
 		revision = p.revision;
@@ -885,6 +1021,7 @@
 		alAgregar={agregarAlCentro}
 		alAgregarOperador={agregarOperadorAlCentro}
 		alAgregarConstante={agregarConstanteAlCentro}
+		alAgregarConsulta={agregarConsultaAlCentro}
 		alAgregarValorFinal={agregarValorFinalAlCentro}
 		alAgregarResultado={agregarResultadoAlCentro} />
 

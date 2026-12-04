@@ -1,7 +1,8 @@
 <script lang="ts">
 	/**
 	 * Lo que se puede poner en el lienzo (motor de reglas, 2026-10-20): los tipos documentales, que son las entradas del proceso, los
-	 * operadores, que son las reglas, los valores fijos y las salidas del proceso (valores finales y resultado).
+	 * operadores, que son las reglas, los valores fijos, las consultas a APIs de los conectores (2026-12-04) y las salidas del proceso (valores finales y
+	 * resultado).
 	 *
 	 * Va en MENÚS RETRAÍBLES, uno por grupo (2026-10-21): con quince operadores la lista era tan larga que la paleta pedía desplazarse
 	 * un buen rato. Son ocho menús independientes —los tipos, los cinco grupos de operadores (desde el 2026-11-10 también «Fechas»), los valores y,
@@ -23,6 +24,7 @@
 	 */
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import FileText from '@lucide/svelte/icons/file-text';
+	import Globe from '@lucide/svelte/icons/globe';
 	import Flag from '@lucide/svelte/icons/flag';
 	import GripVertical from '@lucide/svelte/icons/grip-vertical';
 	import { tick } from 'svelte';
@@ -32,6 +34,7 @@
 	import {
 		GRUPOS_DE_OPERADORES,
 		MIME_CONSTANTE,
+		MIME_CONSULTA,
 		MIME_OPERADOR,
 		MIME_RESULTADO,
 		MIME_TIPO_DOCUMENTAL,
@@ -46,6 +49,7 @@
 		alAgregar,
 		alAgregarOperador,
 		alAgregarConstante,
+		alAgregarConsulta,
 		alAgregarValorFinal,
 		alAgregarResultado
 	}: {
@@ -57,6 +61,8 @@
 		alAgregarOperador: (clave: string) => void;
 		/** Un clic en «Valor fijo»: agrega uno nuevo. */
 		alAgregarConstante: () => void;
+		/** Un clic en «Consultar API»: agrega una consulta nueva (2026-12-04). */
+		alAgregarConsulta: () => void;
 		/** El proceso ya tiene su nodo de resultado (es uno solo): su fila lo dice y al pulsarla lleva a él. */
 		hayResultado: boolean;
 		/** Un clic en «Valor final»: agrega uno nuevo. */
@@ -257,6 +263,34 @@
 								<span class="min-w-0 flex-1">
 									<span class="block truncate text-sm font-medium text-foreground">Valor fijo</span>
 									<span class="block text-xs text-muted-foreground">Un texto, un número, una fecha o un sí/no.</span>
+								</span>
+							</button>
+						</li>
+					</ul>
+				</Accordion.Content>
+			</Accordion.Item>
+
+			<!-- «Consultar API» (2026-12-04): un dato que se le pide a una API de un conector de la organización -->
+			<Accordion.Item value="conectores" class="border-border" data-testid="grupo-paleta" data-grupo="conectores">
+				{@render disparador('conectores', 'Conectores', '1', false, 2)}
+				<Accordion.Content class="px-0 pb-1 [&_p:not(:last-child)]:mb-0">
+					<p class="px-4 pb-2 text-xs text-muted-foreground">Un dato que se le pide a una API de un tercero, como el estatus de un RFC en un padrón.</p>
+					<ul class="flex flex-col gap-1.5 px-2">
+						<li>
+							<button
+								type="button"
+								draggable="true"
+								data-testid="consulta-de-paleta"
+								title="Arrástralo al lienzo o pulsa para agregarlo"
+								class="flex w-full cursor-grab items-center gap-2 rounded-lg border border-border bg-card px-2 py-2 text-left transition-colors hover:bg-muted active:cursor-grabbing"
+								ondragstart={(e) => alArrastrar(e, MIME_CONSULTA, 'consulta')}
+								onclick={alAgregarConsulta}
+							>
+								<GripVertical class="size-4 shrink-0 text-muted-foreground/60" />
+								<span class="flex size-5 shrink-0 items-center justify-center rounded bg-primary/10 text-primary" aria-hidden="true"><Globe class="size-3.5" /></span>
+								<span class="min-w-0 flex-1">
+									<span class="block truncate text-sm font-medium text-foreground">Consultar API</span>
+									<span class="block text-xs text-muted-foreground">Llama a una operación de un conector y toma un dato de la respuesta.</span>
 								</span>
 							</button>
 						</li>

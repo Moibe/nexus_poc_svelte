@@ -220,12 +220,124 @@ export type CasoDelResultado = 'si' | 'no' | 'sin';
 /** Lo que lleva el nodo «Resultado»: la palabra de cada caso, escrita por la organización («Aprobado», «Certificado»…). */
 export type DatosNodoResultado = Record<CasoDelResultado, string>;
 
+// ── «Consultar API» (2026-12-04, Moibe: «haz que el motor de reglas pueda consultar un conector») ─────────────────────────────
+//
+// Un nodo que llama a una operación de un CONECTOR de la organización (una API de un tercero dada de alta en Configuración › Conectores) con los
+// valores que le llegan por sus entradas —una por parámetro de la operación: un campo de un documento, un valor fijo, lo que calculó una regla o el
+// dato de otra consulta— y entrega UN dato de la respuesta (`campo`: una ruta con puntos, «datos.0.estatus»; `$estatus`: el código con que respondió)
+// de la clase que se diga (`familia`), para compararlo en cualquier regla como si fuera un campo. Así se valida un RFC contra un padrón, o se compara el
+// nombre que da un registro con el de la INE.
+//
+// Como «Parecido a», `evaluar` NO llama a nadie: recibe las respuestas ya pedidas (`Consultas`, por `llaveDeConsulta`) y, si a una consulta le falta la
+// suya, la deja «sin valores» y la pone en `consultasPendientes`. Quien llama la pide y vuelve a evaluar: el lienzo (con los valores de ejemplo) y la
+// ejecución (con los reales, en el servidor del front). Del conector y la operación el nodo guarda una FOTO (nombres y parámetros), así el lienzo se lee
+// aunque el conector cambie o se borre.
+
+/** Un parámetro de la operación, como lo guarda el nodo: su nombre (el del punto de entrada, `p:<nombre>`) y si es obligatorio. */
+export type ParametroDeConsulta = { nombre: string; requerido: boolean };
+
+/** Lo que lleva un nodo «Consultar API». Los ejemplos de los parámetros que llegan de un campo van en `p:<nombre>` (como `a` y `b` de un operador). */
+export type DatosNodoConsulta = {
+	conectorId: string;
+	conector: string;
+	operacionId: string;
+	operacion: string;
+	parametros: ParametroDeConsulta[];
+	campo: string;
+	familia: Familia;
+	[ejemplo: `p:${string}`]: string;
+};
+
+/** El punto de entrada de un parámetro. */
+export const handleDeParametro = (nombre: string) => `p:${nombre}`;
+/** El «dato» especial de una respuesta: el código HTTP con que respondió la API (200, 404…). */
+export const CAMPO_ESTATUS = '$estatus';
+/** Hasta cuánto se toma de un dato que es un objeto o una lista entera (se entrega como JSON). */
+export const TOPE_VALOR_DE_CONSULTA = 2000;
+
+/** Lo que respondió una API a una consulta (lo que devuelve `/conectores/<id>/consultar`, sin lo que no hace falta). */
+export type RespuestaDeConsulta = { ok: boolean; estatus: number | null; json?: unknown; error: string | null };
+/** Las respuestas ya pedidas, por `llaveDeConsulta`. */
+export type Consultas = Readonly<Record<string, RespuestaDeConsulta>>;
+/** Una consulta que falta pedir. */
+export type PedidoDeConsulta = { llave: string; conectorId: string; operacionId: string; parametros: Record<string, string> };
+
+/** La llave de una consulta: el conector, la operación y los parámetros (en orden de nombre). Dos nodos que piden lo mismo comparten respuesta. */
+export function llaveDeConsulta(conectorId: string, operacionId: string, parametros: Record<string, string>): string {
+	return JSON.stringify([conectorId, operacionId, Object.entries(parametros).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))]);
+}
+
+/**
+ * El dato que está en `ruta` dentro de una respuesta JSON, como texto: «nombre», «datos.0.estatus» o «datos[0].estatus»; vacía, la respuesta entera.
+ * Un número o un sí/no se entregan como se escriben («21.5», «true»); un objeto o una lista, como JSON (recortado). `null` si ahí no hay nada.
+ */
+export function valorEnRuta(json: unknown, ruta: string): string | null {
+	let actual: unknown = json;
+	const partes = ruta.replace(/\[(\d+)\]/g, '.$1').split('.').map((p) => p.trim()).filter(Boolean);
+	for (const parte of partes) {
+		if (Array.isArray(actual) && /^\d+$/.test(parte)) actual = actual[Number(parte)];
+		else if (actual !== null && typeof actual === 'object' && !Array.isArray(actual)) actual = (actual as Record<string, unknown>)[parte];
+		else return null;
+	}
+	if (actual === null || actual === undefined) return null;
+	if (typeof actual === 'string') return actual;
+	if (typeof actual === 'number' || typeof actual === 'boolean') return String(actual);
+	return JSON.stringify(actual).slice(0, TOPE_VALOR_DE_CONSULTA);
+}
+
+/**
+ * Las rutas de los datos sueltos (texto, número, sí/no) de una respuesta JSON, para sugerirlas en el nodo: «nombre», «datos.0.estatus». De una lista
+ * solo se mira el primer elemento; hasta `tope` rutas y 6 niveles.
+ */
+export function rutasDeRespuesta(json: unknown, tope = 40): string[] {
+	const rutas: string[] = [];
+	const recorrer = (v: unknown, prefijo: string, nivel: number) => {
+		if (rutas.length >= tope || nivel > 6) return;
+		if (Array.isArray(v)) {
+			if (v.length > 0) recorrer(v[0], prefijo ? `${prefijo}.0` : '0', nivel + 1);
+		} else if (v !== null && typeof v === 'object') {
+			for (const [k, hijo] of Object.entries(v as Record<string, unknown>)) recorrer(hijo, prefijo ? `${prefijo}.${k}` : k, nivel + 1);
+		} else if (v !== null && v !== undefined && prefijo) rutas.push(prefijo);
+	};
+	recorrer(json, '', 0);
+	return rutas.slice(0, tope);
+}
+
+/** Cómo salió un nodo «Consultar API» al evaluar: `listo` (con su dato), `sin_valores` (falta un valor, la respuesta o el dato en ella; `motivo`) o `sin_conexion`. */
+export type EvaluacionDeConsulta = {
+	estado: 'listo' | 'sin_valores' | 'sin_conexion';
+	valor?: string;
+	/** Por qué no hay dato, en palabras (cuando se sabe). */
+	motivo?: string;
+	/** La llave y los parámetros con que se pidió (o se pediría). */
+	llave?: string;
+	parametros?: Record<string, string>;
+	respuesta?: RespuestaDeConsulta;
+};
+
+/** «Consultar API #2» o, con conector, «Padrón SAT #2»: cómo se habla de un nodo de consulta en avisos y en el historial. */
+export const nombreDeConsulta = (nodoId: string, datos: { conector?: unknown } | null | undefined): string => {
+	const conector = typeof datos?.conector === 'string' ? datos.conector.trim() : '';
+	return `${conector ? `Consulta a «${conector}»` : 'Consultar API'} #${numeroDeOperador(nodoId)}`;
+};
+
+/** Los parámetros guardados en un nodo, ya limpios (lo que no se entiende se deja fuera). */
+export function parametrosDeConsulta(datos: { parametros?: unknown } | null | undefined): ParametroDeConsulta[] {
+	const crudos = Array.isArray(datos?.parametros) ? datos.parametros : [];
+	return crudos.flatMap((p): ParametroDeConsulta[] =>
+		p && typeof p === 'object' && typeof (p as { nombre?: unknown }).nombre === 'string'
+			? [{ nombre: (p as { nombre: string }).nombre, requerido: (p as { requerido?: unknown }).requerido === true }]
+			: []
+	);
+}
+
 /** Los tipos de nodo que registra el lienzo (`nodeTypes`). */
 export const NODO_TIPO = 'tipo-documental';
 export const NODO_OPERADOR = 'operador';
 export const NODO_CONSTANTE = 'constante';
 export const NODO_VALOR_FINAL = 'valor-final';
 export const NODO_RESULTADO = 'resultado-final';
+export const NODO_CONSULTA = 'consulta';
 
 /** Con qué se arrastra algo desde la paleta hasta el lienzo (`DataTransfer`). */
 export const MIME_TIPO_DOCUMENTAL = 'application/x-nexusdoc-tipo-documental';
@@ -233,6 +345,7 @@ export const MIME_OPERADOR = 'application/x-nexusdoc-operador';
 export const MIME_CONSTANTE = 'application/x-nexusdoc-constante';
 export const MIME_VALOR_FINAL = 'application/x-nexusdoc-valor-final';
 export const MIME_RESULTADO = 'application/x-nexusdoc-resultado-final';
+export const MIME_CONSULTA = 'application/x-nexusdoc-consulta';
 
 /** Los dos nodos finales reciben UN cable, por este punto, y no entregan nada. */
 export const ENTRADA_FINAL = 'a';
@@ -272,7 +385,7 @@ export const CLAVE_VEREDICTOS = 'nexusdoc-veredictos';
 export const idNodoDeTipo = (tipoId: string) => `tipo-${tipoId}`;
 
 /** El número con el que se distingue un operador, un valor fijo o un valor final de otro del mismo tipo («Igual a #2», «Valor fijo #1», «Valor final #3»). */
-export const numeroDeOperador = (nodoId: string) => nodoId.replace(/^(operador|constante|valor-final)-/, '');
+export const numeroDeOperador = (nodoId: string) => nodoId.replace(/^(operador|constante|valor-final|consulta)-/, '');
 
 /**
  * Las palabras de un resultado tal como se guardan: sin espacios de más y, si una quedó vacía o no es texto, la de siempre (`TEXTOS_DEL_RESULTADO`).
@@ -362,6 +475,7 @@ export function usosDeNodo(nodoId: string, nodes: readonly NodoMinimo[], edges: 
 		if (n.type === NODO_CONSTANTE) return `Valor fijo #${numeroDeOperador(n.id)}`;
 		if (n.type === NODO_VALOR_FINAL) return `Valor final «${nombreDeValorFinal(n.id, n.data)}»`;
 		if (n.type === NODO_RESULTADO) return 'Resultado';
+		if (n.type === NODO_CONSULTA) return nombreDeConsulta(n.id, n.data);
 		return n.id;
 	};
 	const usos: UsoDeNodo[] = [];
@@ -369,7 +483,10 @@ export function usosDeNodo(nodoId: string, nodes: readonly NodoMinimo[], edges: 
 		if (e.source !== nodoId) continue;
 		const destino = nodes.find((n) => n.id === e.target);
 		if (!destino) continue;
-		const entrada = operadorDelNodo(destino)?.entradas.find((x) => x.id === e.targetHandle)?.etiqueta ?? null;
+		const entrada =
+			destino.type === NODO_CONSULTA && e.targetHandle?.startsWith('p:')
+				? e.targetHandle.slice(2)
+				: (operadorDelNodo(destino)?.entradas.find((x) => x.id === e.targetHandle)?.etiqueta ?? null);
 		usos.push({ destino: nombreDe(destino), entrada });
 	}
 	return usos;
@@ -841,6 +958,11 @@ function fuenteDeConexion(c: Conexion, nodos: readonly NodoMinimo[], tipos: read
 		const familia = (origen.data as DatosNodoConstante).familia;
 		return { forma: 'valor', familia: esFamilia(familia) ? familia : 'texto' };
 	}
+	if (origen.type === NODO_CONSULTA) {
+		if (c.sourceHandle !== SALIDA_VALOR) return 'De una consulta solo sale su dato.';
+		const familia = (origen.data as DatosNodoConsulta).familia;
+		return { forma: 'valor', familia: esFamilia(familia) ? familia : 'texto' };
+	}
 	const def = operadorDelNodo(origen);
 	if (def) {
 		if (c.sourceHandle !== SALIDA_RESULTADO) return 'De un operador solo sale su resultado.';
@@ -921,6 +1043,44 @@ function motivoDeRechazoFinal(c: Conexion, destino: NodoMinimo, nodos: readonly 
 }
 
 /**
+ * Por qué un nodo «Consultar API» no acepta este cable; `null` si lo acepta. Cada parámetro recibe UN valor suelto (un campo, un valor fijo, lo que
+ * calculó una regla o el dato de otra consulta): se manda como texto, así que la clase no importa. Una lista, las filas de un grupo, el documento
+ * entero o el pasa / no pasa de una regla no son un valor.
+ */
+function motivoDeRechazoConsulta(
+	c: Conexion,
+	origen: NodoMinimo,
+	destino: NodoMinimo,
+	nodos: readonly NodoMinimo[],
+	aristas: readonly Conexion[],
+	tipos: readonly TipoDocumentalGuardado[]
+): string | null {
+	const parametros = parametrosDeConsulta(destino.data);
+	if (!c.targetHandle?.startsWith('p:') || !parametros.some((p) => handleDeParametro(p.nombre) === c.targetHandle)) {
+		return parametros.length
+			? 'Un campo o un valor se conecta a uno de los parámetros de la consulta.'
+			: 'Elige primero el conector y la operación de la consulta: sus parámetros son los puntos de entrada.';
+	}
+	const fuente = fuenteDeConexion(c, nodos, tipos);
+	if (typeof fuente === 'string') return fuente;
+	switch (fuente.forma) {
+		case 'documento':
+			return 'Un parámetro lleva un valor, no un documento entero: conecta uno de sus campos.';
+		case 'veredicto':
+			return 'Un parámetro lleva un valor, no el pasa / no pasa de una regla.';
+		case 'lista':
+			return 'Un parámetro lleva un solo valor y esto es una lista: pásala antes por un operador de listas.';
+		case 'filas':
+			return 'Un parámetro lleva un solo valor y un grupo trae filas: conecta una de sus columnas.';
+	}
+	if (origen.id === destino.id) return 'Una consulta no puede usar su propio dato.';
+	if ((origen.type === NODO_OPERADOR || origen.type === NODO_CONSULTA) && alcanza(destino.id, origen.id, aristas)) {
+		return 'Eso cerraría un ciclo: la consulta acabaría dependiendo de sí misma.';
+	}
+	return null;
+}
+
+/**
  * Por qué NO se acepta esta conexión; `null` si se acepta. La razón se le dice a la persona: soltar un cable y que no pase nada,
  * sin decir por qué, es lo peor de un lienzo.
  */
@@ -934,6 +1094,7 @@ export function motivoDeRechazo(
 	const destino = nodos.find((n) => n.id === c.target);
 	if (!origen || !destino) return 'No se puede conectar eso.';
 	if (destino.type === NODO_VALOR_FINAL || destino.type === NODO_RESULTADO) return motivoDeRechazoFinal(c, destino, nodos, tipos);
+	if (destino.type === NODO_CONSULTA) return motivoDeRechazoConsulta(c, origen, destino, nodos, aristas, tipos);
 	const def = operadorDelNodo(destino);
 	const entrada = def?.entradas.find((e) => e.id === c.targetHandle);
 	if (!def || !entrada) return 'Un campo, un valor o un resultado se conecta a una de las entradas de un operador.';
@@ -957,6 +1118,7 @@ export function motivoDeRechazo(
 		if (aristaOtra.source === c.source && (aristaOtra.sourceHandle ?? '') === (c.sourceHandle ?? '')) {
 			if (origen.type === NODO_TIPO) return 'Las dos entradas serían el mismo campo: no habría nada que comparar.';
 			if (origen.type === NODO_CONSTANTE) return 'Las dos entradas serían el mismo valor fijo: no habría nada que comparar.';
+			if (origen.type === NODO_CONSULTA) return 'Las dos entradas serían el mismo dato de la misma consulta: no habría nada que comparar.';
 			return 'Las dos entradas serían la misma regla: no habría nada que combinar.';
 		}
 		if (fuente.familia && suya.familia && fuente.familia !== suya.familia) {
@@ -964,8 +1126,8 @@ export function motivoDeRechazo(
 		}
 	}
 
-	// 3 · un resultado no puede acabar dependiendo de sí mismo.
-	if (origen.type === NODO_OPERADOR) {
+	// 3 · un resultado no puede acabar dependiendo de sí mismo (tampoco a través de una consulta).
+	if (origen.type === NODO_OPERADOR || origen.type === NODO_CONSULTA) {
 		if (origen.id === destino.id) return 'Una regla no puede depender de sí misma.';
 		if (alcanza(destino.id, origen.id, aristas)) return 'Eso cerraría un ciclo: una regla acabaría dependiendo de sí misma.';
 	}
@@ -1328,6 +1490,10 @@ export type Evaluacion = {
 	llavesDeParecido: Record<string, string>;
 	/** Por cada «Antigüedad contra hoy» ya decidida: con qué hoy, máximo y unidad, y cuánto tiene la fecha (o por qué no se pudo medir). */
 	antiguedades: Record<string, MedidaDeAntiguedad>;
+	/** «Consultar API» (2026-12-04): cómo salió cada nodo de consulta. */
+	consultas: Record<string, EvaluacionDeConsulta>;
+	/** Las consultas que algún nodo necesita y todavía no tienen respuesta (sin repetir): quien llama las pide y vuelve a evaluar. */
+	consultasPendientes: PedidoDeConsulta[];
 };
 
 /** Lo que el lienzo les ofrece a sus nodos por contexto (`CLAVE_VEREDICTOS`): lo evaluado para todo el grafo. */
@@ -1346,6 +1512,11 @@ export type EvaluadoDelLienzo = {
 	readonly antiguedades: Record<string, MedidaDeAntiguedad>;
 	/** La fecha de hoy con la que el lienzo prueba «Antigüedad contra hoy» mientras el nodo no traiga otra escrita. */
 	readonly hoy: string;
+	/** «Consultar API»: cómo salió cada nodo, las llaves que se están pidiendo AHORA, las que fallaron (con el porqué) y volver a pedir una. */
+	readonly consultas: Record<string, EvaluacionDeConsulta>;
+	readonly consultando: ReadonlySet<string>;
+	readonly erroresDeConsulta: Readonly<Record<string, string>>;
+	reintentarConsulta(llave: string): void;
 };
 
 /** Lo que llega a una entrada de un nodo: un campo, un valor fijo o la regla de la que viene. */
@@ -1377,7 +1548,8 @@ export function evaluar(
 	aristas: readonly Conexion[],
 	tipos: readonly TipoDocumentalGuardado[],
 	medidos: Parecidos = {},
-	hoy: string = fechaDeHoy()
+	hoy: string = fechaDeHoy(),
+	respuestas: Consultas = {}
 ): Evaluacion {
 	const estados: Record<string, Estado> = {};
 	const valores: Record<string, string> = {};
@@ -1385,6 +1557,71 @@ export function evaluar(
 	const pendientes = new Map<string, { a: string; b: string }>();
 	const llavesDeParecido: Record<string, string> = {};
 	const antiguedades: Record<string, MedidaDeAntiguedad> = {};
+	const consultas: Record<string, EvaluacionDeConsulta> = {};
+	const consultasPendientes = new Map<string, PedidoDeConsulta>();
+
+	/** Lo que entrega un nodo de consulta (y el estado que le pasa a quien lo lee), como el de una regla: `listo` con su dato o por qué no. */
+	const consultaDe = (id: string, enCurso: ReadonlySet<string>): EvaluacionDeConsulta => {
+		if (id in consultas) return consultas[id];
+		const nodo = nodos.find((n) => n.id === id);
+		if (!nodo || nodo.type !== NODO_CONSULTA) return { estado: 'sin_conexion' };
+		if (enCurso.has(id)) return { estado: 'sin_valores' };
+		const dentro = new Set(enCurso).add(id);
+		const datos = nodo.data as DatosNodoConsulta;
+		const guardar = (e: EvaluacionDeConsulta) => (consultas[id] = e);
+		if (!datos.conectorId || !datos.operacionId) return guardar({ estado: 'sin_conexion', motivo: 'Elige el conector y la operación.' });
+		const parametros: Record<string, string> = {};
+		let falta: string | null = null;
+		for (const p of parametrosDeConsulta(datos)) {
+			const handle = handleDeParametro(p.nombre);
+			const cable = aristas.find((a) => a.target === id && a.targetHandle === handle);
+			if (!cable) {
+				if (p.requerido) return guardar({ estado: 'sin_conexion', motivo: `Conecta el parámetro obligatorio «${p.nombre}».` });
+				continue;
+			}
+			const fuente = fuenteDeConexion(cable, nodos, tipos);
+			if (typeof fuente === 'string' || fuente.forma !== 'valor') return guardar({ estado: 'sin_conexion', motivo: `Lo conectado a «${p.nombre}» no es un valor.` });
+			const origen = nodos.find((n) => n.id === cable.source);
+			let valor = '';
+			if (origen?.type === NODO_CONSTANTE) valor = String((origen.data as DatosNodoConstante).valor ?? '');
+			else if (origen?.type === NODO_OPERADOR) {
+				const estado = de(origen.id, dentro);
+				if (estado === 'sin_conexion') return guardar({ estado: 'sin_conexion', motivo: `La regla conectada a «${p.nombre}» está incompleta.` });
+				valor = estado === 'listo' ? (valores[origen.id] ?? '') : '';
+			} else if (origen?.type === NODO_CONSULTA) {
+				const otra = consultaDe(origen.id, dentro);
+				if (otra.estado === 'sin_conexion') return guardar({ estado: 'sin_conexion', motivo: `La consulta conectada a «${p.nombre}» está incompleta.` });
+				valor = otra.valor ?? '';
+			} else valor = String(datos[handle as `p:${string}`] ?? '');
+			valor = valor.trim();
+			if (!valor) {
+				if (p.requerido) falta ??= p.nombre;
+				continue;
+			}
+			parametros[p.nombre] = valor;
+		}
+		if (falta !== null) return guardar({ estado: 'sin_valores', motivo: `Falta el valor de «${falta}».`, parametros });
+		const llave = llaveDeConsulta(datos.conectorId, datos.operacionId, parametros);
+		const respuesta = respuestas[llave];
+		if (!respuesta) {
+			consultasPendientes.set(llave, { llave, conectorId: datos.conectorId, operacionId: datos.operacionId, parametros });
+			return guardar({ estado: 'sin_valores', llave, parametros });
+		}
+		if (respuesta.estatus === null) return guardar({ estado: 'sin_valores', motivo: respuesta.error ?? 'La API no respondió.', llave, parametros, respuesta });
+		const campo = String(datos.campo ?? '').trim();
+		const valor = campo === CAMPO_ESTATUS ? String(respuesta.estatus) : valorEnRuta(respuesta.json, campo);
+		if (valor === null || !valor.trim()) {
+			const motivo = !respuesta.ok
+				? `La API respondió ${respuesta.estatus}${respuesta.error ? `: ${respuesta.error}` : ''}`
+				: respuesta.json === undefined || respuesta.json === null
+					? 'La respuesta no es JSON: elige «Código de respuesta» o revisa la operación.'
+					: campo
+						? `La respuesta no trae «${campo}».`
+						: 'La respuesta vino vacía.';
+			return guardar({ estado: 'sin_valores', motivo, llave, parametros, respuesta });
+		}
+		return guardar({ estado: 'listo', valor, llave, parametros, respuesta });
+	};
 
 	/** Lo que llega por una entrada: qué es, el texto de ejemplo y —si viene de otra regla— el estado de ésa. */
 	type Llega = { fuente: Fuente | null; muestra: string; estadoOrigen?: Estado };
@@ -1413,6 +1650,11 @@ export function evaluar(
 				if (origen?.type === NODO_OPERADOR) {
 					const estadoOrigen = de(origen.id, dentro);
 					return { fuente, muestra: valores[origen.id] ?? '', estadoOrigen };
+				}
+				if (origen?.type === NODO_CONSULTA) {
+					// El dato de una consulta llega como el valor de una regla: «listo» con su valor, o lo que le falte.
+					const c = consultaDe(origen.id, dentro);
+					return { fuente, muestra: c.valor ?? '', estadoOrigen: c.estado };
 				}
 				return { fuente, muestra: String(datos[e.id] ?? '') };
 			});
@@ -1463,6 +1705,7 @@ export function evaluar(
 	};
 
 	for (const n of nodos) if (operadorDelNodo(n)) de(n.id, new Set());
+	for (const n of nodos) if (n.type === NODO_CONSULTA) consultaDe(n.id, new Set());
 
 	// Los nodos finales leen lo que ya se evaluó: no entregan nada a nadie, así que no hay dependencias entre ellos.
 	const cableDe = (id: string) => aristas.find((a) => a.target === id && a.targetHandle === ENTRADA_FINAL);
@@ -1473,6 +1716,11 @@ export function evaluar(
 		const fuente = cable ? fuenteDeConexion(cable, nodos, tipos) : null;
 		if (!cable || fuente === null || typeof fuente === 'string' || fuente.forma === 'filas' || fuente.forma === 'documento') return { estado: 'sin_conexion' };
 		const origen = nodos.find((o) => o.id === cable.source);
+		if (origen?.type === NODO_CONSULTA) {
+			const c = consultas[origen.id] ?? { estado: 'sin_conexion' };
+			if (c.estado === 'sin_conexion') return { estado: 'sin_conexion' };
+			return c.estado === 'listo' ? { estado: 'listo', valor: c.valor ?? '', forma: 'valor', familia: fuente.familia } : { estado: 'sin_valores', forma: 'valor', familia: fuente.familia };
+		}
 		if (origen?.type === NODO_OPERADOR) {
 			const estado = estados[origen.id] ?? 'sin_conexion';
 			if (estado === 'sin_conexion') return { estado };
@@ -1505,7 +1753,7 @@ export function evaluar(
 		const caso: CasoDelResultado | null = condicion === 'pasa' ? 'si' : condicion === 'no_pasa' ? 'no' : condicion === 'sin_valores' ? 'sin' : null;
 		resultado = { condicion, caso, texto: caso ? textosDelResultado(nodoResultado.data)[caso] : null };
 	}
-	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades };
+	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, consultas, consultasPendientes: [...consultasPendientes.values()] };
 }
 
 // ── Guardar el dibujo y volver a abrirlo ─────────────────────────────────────
@@ -1513,9 +1761,9 @@ export function evaluar(
 /** Un nodo tal como se guarda: solo lo que el lienzo necesita (la librería le suma medidas y banderas de selección que no van). */
 export type NodoGuardado = {
 	id: string;
-	type: typeof NODO_TIPO | typeof NODO_OPERADOR | typeof NODO_CONSTANTE | typeof NODO_VALOR_FINAL | typeof NODO_RESULTADO;
+	type: typeof NODO_TIPO | typeof NODO_OPERADOR | typeof NODO_CONSTANTE | typeof NODO_VALOR_FINAL | typeof NODO_RESULTADO | typeof NODO_CONSULTA;
 	position: { x: number; y: number };
-	data: DatosNodoTipo | DatosNodoOperador | DatosNodoConstante | DatosNodoValorFinal | DatosNodoResultado;
+	data: DatosNodoTipo | DatosNodoOperador | DatosNodoConstante | DatosNodoValorFinal | DatosNodoResultado | DatosNodoConsulta;
 };
 /** Un cable tal como se guarda. */
 export type AristaGuardada = { id: string; source: string; sourceHandle: string | null; target: string; targetHandle: string | null };
@@ -1572,6 +1820,8 @@ export function serializarDibujo(nodes: readonly NodoDeLienzo[], edges: readonly
 			nodos.push({ id: n.id, type: NODO_VALOR_FINAL, position, data: { nombre: (d.nombre ?? '').trim(), a: d.a ?? '' } });
 		} else if (n.type === NODO_RESULTADO) {
 			nodos.push({ id: n.id, type: NODO_RESULTADO, position, data: textosDelResultado(n.data as Partial<DatosNodoResultado>) });
+		} else if (n.type === NODO_CONSULTA) {
+			nodos.push({ id: n.id, type: NODO_CONSULTA, position, data: datosDeConsultaLimpios(n.data) });
 		}
 	}
 	const existentes = new Set(nodos.map((n) => n.id));
@@ -1585,6 +1835,30 @@ export function serializarDibujo(nodes: readonly NodoDeLienzo[], edges: readonly
 			targetHandle: e.targetHandle ?? null
 		}));
 	return { nodos, aristas };
+}
+
+/**
+ * Lo que se guarda (y se abre) de un nodo «Consultar API», siempre con las mismas llaves y en el mismo orden (la huella no debe cambiar por abrir y
+ * guardar): la foto del conector y la operación, sus parámetros, el dato que entrega y su clase, y los ejemplos de los parámetros (solo de los que
+ * tiene la operación).
+ */
+function datosDeConsultaLimpios(datos: Record<string, unknown>): DatosNodoConsulta {
+	const texto = (v: unknown) => (typeof v === 'string' ? v : '');
+	const parametros = parametrosDeConsulta(datos);
+	const limpio: DatosNodoConsulta = {
+		conectorId: texto(datos.conectorId),
+		conector: texto(datos.conector),
+		operacionId: texto(datos.operacionId),
+		operacion: texto(datos.operacion),
+		parametros,
+		campo: texto(datos.campo).trim(),
+		familia: esFamilia(datos.familia) ? datos.familia : 'texto'
+	};
+	for (const p of parametros) {
+		const clave = handleDeParametro(p.nombre) as `p:${string}`;
+		if (typeof datos[clave] === 'string' && datos[clave]) limpio[clave] = datos[clave] as string;
+	}
+	return limpio;
 }
 
 /** Lo que identifica a un dibujo: dos lienzos con la misma huella son el mismo. */
@@ -1605,6 +1879,7 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 	operadoresPuestos: number;
 	constantesPuestas: number;
 	valoresFinalesPuestos: number;
+	consultasPuestas: number;
 } {
 	const nodes: ReturnType<typeof hidratarDibujo>['nodes'] = [];
 	for (const n of Array.isArray(guardado.nodos) ? guardado.nodos : []) {
@@ -1640,6 +1915,8 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 			nodes.push({ id: n.id, type: NODO_CONSTANTE, position, data: { familia: n.data.familia, valor: typeof n.data.valor === 'string' ? n.data.valor : '' } });
 		} else if (n.type === NODO_VALOR_FINAL) {
 			nodes.push({ id: n.id, type: NODO_VALOR_FINAL, position, data: { nombre: typeof n.data.nombre === 'string' ? n.data.nombre : '', a: typeof n.data.a === 'string' ? n.data.a : '' } });
+		} else if (n.type === NODO_CONSULTA) {
+			nodes.push({ id: n.id, type: NODO_CONSULTA, position, data: datosDeConsultaLimpios(n.data) });
 		} else if (n.type === NODO_RESULTADO && !nodes.some((o) => o.type === NODO_RESULTADO)) {
 			// Un proceso termina con UNA palabra: si lo guardado trae más de un nodo de resultado (a mano), solo se abre el primero.
 			nodes.push({ id: n.id, type: NODO_RESULTADO, position, data: textosDelResultado(n.data) });
@@ -1667,6 +1944,7 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 	let operadoresPuestos = 0;
 	let constantesPuestas = 0;
 	let valoresFinalesPuestos = 0;
+	let consultasPuestas = 0;
 	for (const n of nodes) {
 		const op = n.type === NODO_OPERADOR ? /^operador-(\d+)$/.exec(n.id) : null;
 		if (op) operadoresPuestos = Math.max(operadoresPuestos, Number(op[1]));
@@ -1674,8 +1952,10 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 		if (k) constantesPuestas = Math.max(constantesPuestas, Number(k[1]));
 		const vf = n.type === NODO_VALOR_FINAL ? /^valor-final-(\d+)$/.exec(n.id) : null;
 		if (vf) valoresFinalesPuestos = Math.max(valoresFinalesPuestos, Number(vf[1]));
+		const cq = n.type === NODO_CONSULTA ? /^consulta-(\d+)$/.exec(n.id) : null;
+		if (cq) consultasPuestas = Math.max(consultasPuestas, Number(cq[1]));
 	}
-	return { nodes, edges, operadoresPuestos, constantesPuestas, valoresFinalesPuestos };
+	return { nodes, edges, operadoresPuestos, constantesPuestas, valoresFinalesPuestos, consultasPuestas };
 }
 
 // ── Abrir, guardar y saber si hay cambios por guardar ────────────────────────
