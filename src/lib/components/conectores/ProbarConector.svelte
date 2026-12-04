@@ -111,6 +111,8 @@
 
 	const campoTexto =
 		'h-9 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50';
+	/** Los obligatorios van enmarcados en azul (Moibe, 2026-12-04: «que me enmarque en azul los obligatorios»): se ven sin leer el asterisco. */
+	const campoDe = (p: { requerido: boolean }) => (p.requerido ? campoTexto.replace('border-input', 'border-primary dark:border-blue-400') : campoTexto);
 </script>
 
 <DialogPrimitive.Root bind:open>
@@ -167,18 +169,18 @@
 								<div class="grid gap-3 sm:grid-cols-2" data-testid="probar-parametros">
 									{#each operacion.parametros as p (p.en + p.nombre)}
 										<div class="flex min-w-0 flex-col gap-1">
-											<label for="param-{p.en}-{p.nombre}" class="truncate font-mono text-xs font-medium text-foreground" title={p.nombre}>
-												{p.nombre}{p.requerido ? ' *' : ''}
+											<label for="param-{p.en}-{p.nombre}" class="truncate font-mono text-xs font-medium text-foreground" title={p.nombre} data-requerido={p.requerido}>
+												{p.nombre}{#if p.requerido}<span class="text-primary dark:text-blue-400"> *</span>{/if}
 											</label>
 											{#if p.enum && !p.lista}
-												<select id="param-{p.en}-{p.nombre}" class={campoTexto} bind:value={valores[p.nombre]} data-testid="param" data-param={p.nombre}>
+												<select id="param-{p.en}-{p.nombre}" class={campoDe(p)} bind:value={valores[p.nombre]} data-testid="param" data-param={p.nombre}>
 													{#if !p.requerido}<option value="">—</option>{/if}
 													{#each p.enum as v (comoTexto(v))}
 														<option value={comoTexto(v)}>{comoTexto(v)}</option>
 													{/each}
 												</select>
 											{:else if p.tipo === 'boolean'}
-												<select id="param-{p.en}-{p.nombre}" class={campoTexto} bind:value={valores[p.nombre]} data-testid="param" data-param={p.nombre}>
+												<select id="param-{p.en}-{p.nombre}" class={campoDe(p)} bind:value={valores[p.nombre]} data-testid="param" data-param={p.nombre}>
 													<option value="">—</option>
 													<option value="true">true</option>
 													<option value="false">false</option>
@@ -186,7 +188,7 @@
 											{:else}
 												<input
 													id="param-{p.en}-{p.nombre}"
-													class="{campoTexto} {p.tipo === 'integer' || p.tipo === 'number' ? 'tabular-nums' : ''}"
+													class="{campoDe(p)} {p.tipo === 'integer' || p.tipo === 'number' ? 'tabular-nums' : ''}"
 													inputmode={p.tipo === 'integer' || p.tipo === 'number' ? 'decimal' : undefined}
 													bind:value={valores[p.nombre]}
 													data-testid="param"
