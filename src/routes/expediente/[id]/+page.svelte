@@ -77,11 +77,11 @@
 	import { tick, untrack } from 'svelte';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
+	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Folder from '@lucide/svelte/icons/folder';
 	import MessageSquareText from '@lucide/svelte/icons/message-square-text';
 	import Play from '@lucide/svelte/icons/play';
-	import Undo2 from '@lucide/svelte/icons/undo-2';
 	import Upload from '@lucide/svelte/icons/upload';
 
 	import ConversacionBusqueda from '$lib/components/busqueda/ConversacionBusqueda.svelte';
@@ -248,7 +248,8 @@
 				data-testid="volver-a-expedientes"
 				class="flex shrink-0 items-center gap-2 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
 			>
-				<Undo2 class="size-6 text-primary dark:text-blue-400" />
+				<!-- Flecha recta (Moibe, 2026-12-04: «que la flecha de atrás sea recta, sin esa curvita»); antes era `undo-2`. -->
+				<ArrowLeft class="size-6 text-primary dark:text-blue-400" />
 				Atrás
 			</a>
 			<span class="h-4 w-px shrink-0 bg-border" aria-hidden="true"></span>
