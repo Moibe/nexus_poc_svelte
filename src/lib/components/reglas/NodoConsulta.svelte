@@ -6,7 +6,9 @@
 	 *
 	 *   · arriba se elige el conector y la operación (las que se expusieron al darlo de alta);
 	 *   · cada parámetro de la operación es una ENTRADA: se le conecta un campo (con su valor de ejemplo), un valor fijo, una regla que entrega un
-	 *     valor u otra consulta;
+	 *     valor u otra consulta. Van en dos grupos (2026-12-04, Moibe, con Open-Meteo y sus 23 parámetros: «obligatorios de no obligatorios
+	 *     separados y agrupados y replegados los no obligatorios, para que se ocupe menos espacio»): los obligatorios siempre a la vista y los
+	 *     opcionales plegados; plegados se siguen viendo los que tienen algo conectado, porque su cable necesita su punto;
 	 *   · luego, qué dato se toma: el código con que respondió la API, o un dato de la respuesta por su ruta («datos.0.estatus»); con la respuesta de
 	 *     ejemplo a la vista se sugieren las rutas que trae. Y de qué clase es (texto, número, fecha o sí/no), para saber con qué se puede comparar;
 	 *   · al pie, el dato que salió con los valores de ejemplo (el lienzo le pregunta a la API de verdad, tras una pausa) o por qué no hay.
@@ -14,6 +16,7 @@
 	 * Del conector y la operación el nodo guarda una FOTO (nombres y parámetros): si el conector se borra o cambia, el nodo lo dice y se sigue leyendo.
 	 */
 	import { Handle, Position, useEdges, useSvelteFlow, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/svelte';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import CircleDashed from '@lucide/svelte/icons/circle-dashed';
 	import Equal from '@lucide/svelte/icons/equal';
 	import Globe from '@lucide/svelte/icons/globe';
@@ -56,9 +59,20 @@
 	const parametros = $derived(parametrosDeConsulta(data));
 	const descripcionDe = (nombre: string) => operacion?.parametros.find((p) => p.nombre === nombre)?.descripcion ?? '';
 
-	// Los puntos de entrada cambian con la operación: la librería tiene que volver a medirlos para que los cables lleguen.
+	const obligatorios = $derived(parametros.filter((p) => p.requerido));
+	const opcionales = $derived(parametros.filter((p) => !p.requerido));
+	/** Los puntos de entrada que tienen un cable. */
+	const conCable = $derived(new Set(cables.current.filter((e) => e.target === id).map((e) => e.targetHandle ?? '')));
+	const opcionalesConectados = $derived(opcionales.filter((p) => conCable.has(handleDeParametro(p.nombre))));
+	/** Los opcionales empiezan plegados; plegados, se ven solo los que tienen algo conectado. */
+	let opcionalesAbiertos = $state(false);
+	const opcionalesVisibles = $derived(opcionalesAbiertos ? opcionales : opcionalesConectados);
+
+	// Los puntos de entrada cambian con la operación y al plegar o desplegar los opcionales: la librería tiene que volver a medirlos para que los
+	// cables lleguen (y el de la salida, que sube o baja con ellos).
 	$effect(() => {
-		void parametros.map((p) => p.nombre).join('|');
+		void [...obligatorios, ...opcionalesVisibles].map((p) => p.nombre).join('|');
+		void opcionalesAbiertos;
 		void tick().then(() => actualizarPuntos(id));
 	});
 
@@ -69,6 +83,7 @@
 		const sobran = cables.current.filter((e) => e.target === id && !puntos.has(e.targetHandle ?? ''));
 		if (sobran.length > 0) void deleteElements({ edges: sobran.map((e) => ({ id: e.id })) });
 		const ejemplos = Object.fromEntries(Object.entries(data).filter(([k]) => puntos.has(k)));
+		opcionalesAbiertos = false;
 		updateNodeData(
 			id,
 			{
@@ -207,24 +222,56 @@
 		{/if}
 	</div>
 
-	<!-- Un punto de entrada por parámetro -->
-	{#each parametros as p (p.nombre)}
+	<!-- Un punto de entrada por parámetro: los obligatorios a la vista y los opcionales en un grupo que empieza plegado -->
+	{#snippet renglon(p: { nombre: string; requerido: boolean })}
 		{@const punto = handleDeParametro(p.nombre)}
-		<div class="relative border-b border-border px-3 py-2.5" data-testid="parametro-consulta" data-parametro={p.nombre}>
+		<div class="relative border-b border-border px-3 py-2.5" data-testid="parametro-consulta" data-parametro={p.nombre} data-requerido={p.requerido}>
 			<Handle type="target" position={Position.Left} id={punto} />
-			<p class="truncate text-[11px] font-medium tracking-wide text-muted-foreground" title={descripcionDe(p.nombre)}>
-				<span class="font-mono normal-case">{p.nombre}</span>
-				<span class="uppercase">· {p.requerido ? 'obligatorio' : 'opcional'}</span>
-			</p>
+			<p class="truncate font-mono text-[11px] font-medium text-muted-foreground" title={descripcionDe(p.nombre)}>{p.nombre}</p>
 			<OrigenDeEntrada
 				entrada={{ id: punto, etiqueta: p.nombre, acepta: 'valor' }}
 				origen={origenDe(punto)}
 				ejemplo={String(data[punto as `p:${string}`] ?? '')}
 				alEscribir={(texto) => updateNodeData(id, { [punto]: texto })}
-				sinOrigen={p.requerido ? 'Conecta un campo, un valor fijo o una regla' : 'Opcional: conecta un campo, un valor fijo o una regla'}
+				sinOrigen="Conecta un campo, un valor fijo o una regla"
 			/>
 		</div>
-	{/each}
+	{/snippet}
+	{#if obligatorios.length}
+		<p class="border-b border-border bg-muted/30 px-3 py-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase" data-testid="consulta-obligatorios">
+			Obligatorios · {obligatorios.length}
+		</p>
+		{#each obligatorios as p (p.nombre)}
+			{@render renglon(p)}
+		{/each}
+	{/if}
+	{#if opcionales.length}
+		<button
+			type="button"
+			data-testid="consulta-opcionales"
+			data-abierto={opcionalesAbiertos}
+			data-conectados={opcionalesConectados.length}
+			aria-expanded={opcionalesAbiertos}
+			aria-controls="opcionales-{id}"
+			title={opcionalesAbiertos ? 'Plegar los opcionales' : 'Ver todos los opcionales'}
+			class="nodrag flex w-full items-center gap-1.5 border-b border-border bg-muted/30 px-3 py-1.5 text-left text-[11px] font-medium tracking-wide text-muted-foreground uppercase transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none focus-visible:ring-inset"
+			onclick={() => (opcionalesAbiertos = !opcionalesAbiertos)}
+		>
+			<ChevronRight class="size-3.5 shrink-0 transition-transform {opcionalesAbiertos ? 'rotate-90' : ''}" aria-hidden="true" />
+			<span class="flex-1">Opcionales · {opcionales.length}</span>
+			{#if !opcionalesAbiertos && opcionalesConectados.length}
+				<span class="tracking-normal normal-case" data-testid="consulta-opcionales-conectados">
+					{opcionalesConectados.length}
+					{opcionalesConectados.length === 1 ? 'conectado' : 'conectados'}
+				</span>
+			{/if}
+		</button>
+		<div id="opcionales-{id}">
+			{#each opcionalesVisibles as p (p.nombre)}
+				{@render renglon(p)}
+			{/each}
+		</div>
+	{/if}
 
 	<!-- Qué dato se toma de la respuesta y de qué clase es -->
 	{#if data.operacionId}
