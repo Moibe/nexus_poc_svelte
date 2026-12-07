@@ -40,7 +40,8 @@
 		},
 		{
 			id: 'procesos',
-			nombre: 'Procesos',
+			// «Motor de Reglas» desde el 2026-12-07 (Moibe: «cambia la palabra Procesos por Motor de Reglas»); antes «Procesos».
+			nombre: 'Motor de Reglas',
 			href: '/motor-de-reglas',
 			// El ícono que tuvo «Motor de reglas» en el menú del engrane, de donde se quitó el 2026-11-03: ahora se entra por aquí.
 			icono: Cog,
