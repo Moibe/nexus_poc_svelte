@@ -300,13 +300,7 @@
 				>
 					<Icono class="hidden size-4 shrink-0 sm:block {pestana === p.id ? 'text-primary dark:text-blue-300' : ''}" aria-hidden="true" />
 					{p.etiqueta}
-					<!-- Cuántas ejecuciones lleva, para saberlo sin abrir la pestaña. Los documentos ya los cuenta el encabezado («Total de archivos»). -->
-					{#if p.id === 'ejecuciones' && !data.historialFallo}
-						<span
-							class="rounded-md bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary tabular-nums dark:text-blue-300"
-							data-testid="cuantas-ejecuciones">{data.historial.total}</span
-						>
-					{/if}
+					<!-- Sin contador de ejecuciones en la pestaña (Moibe, 2026-12-08: «parece un pendiente»). -->
 				</button>
 			{/each}
 		</div>
