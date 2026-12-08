@@ -246,10 +246,11 @@
 			<a
 				href="/expediente"
 				data-testid="volver-a-expedientes"
-				class="flex shrink-0 items-center gap-2 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+				class="flex shrink-0 items-center gap-1 rounded-sm text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
 			>
-				<!-- Flecha recta (Moibe, 2026-12-04: «que la flecha de atrás sea recta, sin esa curvita»); antes era `undo-2`. -->
-				<ArrowLeft class="size-6 text-primary dark:text-blue-400" />
+				<!-- Flecha recta (Moibe, 2026-12-04: «que la flecha de atrás sea recta, sin esa curvita»); antes era `undo-2`. Más chica y pegada al texto
+				     (Moibe, 2026-12-08: «reduce un poco el espacio que usan la flecha y el Atrás»): antes size-6 con gap-2. -->
+				<ArrowLeft class="size-5 text-primary dark:text-blue-400" />
 				Atrás
 			</a>
 			<span class="h-4 w-px shrink-0 bg-border" aria-hidden="true"></span>
@@ -267,7 +268,7 @@
 						class="flex size-4.25 shrink-0 items-center justify-center rounded-sm bg-primary/10 text-[10px] font-medium text-primary dark:text-blue-300"
 						data-testid="total-documentos">{expediente.documentos.length}</span
 					>
-					<span class="shrink-0">Total de archivos</span>
+					<span class="shrink-0">Total de documentos</span>
 				</div>
 			</div>
 		</div>
