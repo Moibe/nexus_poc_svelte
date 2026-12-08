@@ -343,7 +343,7 @@
 						}}
 					>
 						<Upload class="size-4" />
-						Subir archivos
+						Subir documentos
 					</Button>
 				{/if}
 			</div>
@@ -357,7 +357,7 @@
 			<div class="flex flex-col items-center gap-2 py-24 text-center" data-testid="expediente-sin-documentos">
 				<h3 class="text-2xl font-semibold text-foreground">Este expediente todavía no tiene documentos</h3>
 				{#if data.puedeOrganizar}
-					<p class="max-w-xl text-base text-muted-foreground">Sube archivos a «{expediente.nombre}» con el botón «Subir archivos»; aparecerán aquí.</p>
+					<p class="max-w-xl text-base text-muted-foreground">Sube documentos a «{expediente.nombre}» con el botón «Subir documentos»; aparecerán aquí.</p>
 				{:else}
 					<p class="max-w-xl text-base text-muted-foreground">Cuando se agreguen documentos a «{expediente.nombre}», aparecerán aquí.</p>
 				{/if}
