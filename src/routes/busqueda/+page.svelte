@@ -12,6 +12,9 @@
 	 * Se abre «Respuesta»; si la respuesta no trajo nada útil (sin renglones, «no se puede responder», error, tope) y los documentos sí, la página pasa sola
 	 * a «En documentos». Si la persona ya eligió una pestaña para esa búsqueda, no se la cambia. Nada adivina cuál de las dos usar: se enseñan ambas.
 	 *
+	 * NEX-636 (Moibe, 2026-12-07): al recargar la página, la conversación vuelve de la pestaña del navegador (la guarda `ConversacionBusqueda`) y «En
+	 * documentos» se vuelve a buscar con la última pregunta; «Nueva búsqueda» la olvida.
+	 *
 	 * La ven todos los roles que usan el producto, porque solo lee; nexus_back decide. «Preguntar» dentro de un expediente sigue siendo solo la
 	 * conversación (acotada a ese expediente).
 	 */
@@ -36,6 +39,7 @@
 		nuevoEstadoDeConversacion,
 		preguntasSugeridas,
 		tabEscribeElEjemplo,
+		type EstadoDeConversacion,
 		type Resultado
 	} from '$lib/busqueda/busqueda';
 
@@ -106,6 +110,18 @@
 		if (!matchMedia('(pointer: coarse)').matches) caja?.focus({ preventScroll: true });
 		// La pregunta ya quedó en la bitácora: lo que espera revisión (y las recientes, si se enseñan) se vuelven a pedir. Si falla, no pasa nada.
 		void invalidate('busqueda:recientes').catch(() => undefined);
+	}
+
+	/** NEX-636: la conversación volvió al recargar la página: se enseñan los resultados y «En documentos» busca otra vez la última pregunta. */
+	function alRecuperar(recuperado: EstadoDeConversacion) {
+		const ultimo = recuperado.turnos[recuperado.turnos.length - 1];
+		if (!ultimo || buscado) return;
+		buscado = true;
+		pestana = 'respuesta';
+		aMano = false;
+		respuestaUtil = ultimo.resultado?.tipo === 'tabla' && ultimo.resultado.respuesta.filas.length > 0;
+		enDocumentos = null;
+		void tick().then(() => documentos?.buscar(ultimo.pregunta));
 	}
 
 	function alTerminarDocumentos(total: number) {
@@ -303,6 +319,7 @@
 			conCaja={false}
 			recientesPrimero
 			alPreguntar={alResponder}
+			{alRecuperar}
 		/>
 	</div>
 	<div role="tabpanel" id="panel-documentos" aria-labelledby="pestana-documentos" class="pt-5" hidden={pestana !== 'documentos'}>

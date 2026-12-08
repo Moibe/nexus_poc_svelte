@@ -11,6 +11,7 @@
  */
 
 import { browser } from '$app/environment';
+import { borrarConversacionesGuardadas } from '$lib/busqueda/busqueda';
 
 /**
  * Los seis tipos que ofrece el desplegable en Figma (frame 972:53474) y, desde el 2026-10-16, un séptimo que NO está en el
@@ -344,12 +345,22 @@ const CLAVES_DE_LA_PERSONA = [LLAVE, 'nexusdoc:tipos-documentales:v1', 'nexusdoc
 
 /**
  * Borra del navegador lo que dejó la persona que se va (NEX-564, auditoría de seguridad 2026-10-30): en un equipo compartido, quien entre
- * después no debe encontrar el borrador de configuración de la anterior. Se llama al cerrar sesión. No lanza nunca: un `localStorage` bloqueado
+ * después no debe encontrar el borrador de configuración de la anterior (ni, NEX-636, sus conversaciones de la búsqueda). Se llama al cerrar sesión. No lanza nunca: un `localStorage` bloqueado
  * no es un motivo para que el cierre de sesión falle.
  */
 export function limpiarDatosLocalesDeLaPersona(): void {
 	ejemplosEnMemoria.clear(); // los documentos de ejemplo de la persona que se va no se quedan en la pestaña
 	ejemplosDelPaso1 = [];
+	// NEX-636: las conversaciones de la búsqueda guardadas en la pestaña traen datos de los documentos.
+	if (browser) {
+		let pestana: Storage | null = null;
+		try {
+			pestana = window.sessionStorage;
+		} catch {
+			pestana = null;
+		}
+		borrarConversacionesGuardadas(pestana);
+	}
 	const store = almacen();
 	if (!store) return;
 	for (const clave of CLAVES_DE_LA_PERSONA) {

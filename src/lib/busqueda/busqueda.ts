@@ -476,12 +476,156 @@ export type EstadoDeConversacion = {
 	conversacion: string | null;
 	vista: 'tabla' | 'grafica';
 	valoraciones: Record<string, boolean>;
+	/** NEX-636: por qué no sirvió cada respuesta marcada «No» (solo las que eligieron un motivo). */
+	motivos: Record<string, MotivoNo>;
 	siguienteId: number;
 	ambito: string | null;
 };
 
 export function nuevoEstadoDeConversacion(): EstadoDeConversacion {
-	return { turnos: [], conversacion: null, vista: 'tabla', valoraciones: {}, siguienteId: 0, ambito: null };
+	return { turnos: [], conversacion: null, vista: 'tabla', valoraciones: {}, motivos: {}, siguienteId: 0, ambito: null };
+}
+
+// ── NEX-636: por qué no sirvió ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Las opciones de «¿Qué falló?» tras contestar «No» (Moibe, 2026-12-07: motivo opcional, con pocas opciones fijas). Fijas y no texto libre: Monitor las
+ * cuenta por organización (solo números) y un texto libre podría traer datos de personas. Los códigos son los del back (`MOTIVOS_NO`, migración 0026).
+ */
+export const MOTIVOS_NO = [
+	{ codigo: 'no_entendio', texto: 'No entendió la pregunta' },
+	{ codigo: 'dato_incorrecto', texto: 'El dato está mal' },
+	{ codigo: 'faltan_datos', texto: 'Faltan resultados' },
+	{ codigo: 'otro', texto: 'Otra cosa' }
+] as const;
+
+export type MotivoNo = (typeof MOTIVOS_NO)[number]['codigo'];
+
+export function esMotivoNo(valor: unknown): valor is MotivoNo {
+	return MOTIVOS_NO.some((m) => m.codigo === valor);
+}
+
+// ── NEX-636: la conversación sobrevive a recargar la página ─────────────────────────────────────────────────────────────────────────
+
+/**
+ * La conversación se guarda en `sessionStorage` (Moibe, 2026-12-07, la opción «guardarla en la pestaña»): sobrevive a recargar la página y se pierde al
+ * cerrar la pestaña. Trae datos de los documentos, así que la clave lleva a la persona y el ámbito (organización y expediente: otra persona u otra
+ * organización en la misma pestaña no la ven) y se borra al cerrar sesión (`borrarConversacionesGuardadas`, desde `limpiarDatosLocalesDeLaPersona`).
+ */
+export const PREFIJO_CONVERSACION_GUARDADA = 'biblioratum:busqueda:conversacion:';
+/** Si no cabe completa, se guardan solo las últimas preguntas; si ni así, nada. */
+const TURNOS_SI_NO_CABE = 3;
+
+export function claveDeConversacionGuardada(persona: string, ambito: string): string {
+	return `${PREFIJO_CONVERSACION_GUARDADA}${persona}|${ambito}`;
+}
+
+/** Lo que se guarda: las preguntas ya contestadas (la que se estaba pensando al recargar no tiene respuesta y se pierde). */
+export function conversacionParaGuardar(estado: EstadoDeConversacion, ultimos?: number): string | null {
+	const contestados = estado.turnos.filter((t) => t.resultado !== null);
+	const turnos = ultimos === undefined ? contestados : contestados.slice(-ultimos);
+	if (turnos.length === 0) return null;
+	return JSON.stringify({
+		v: 1,
+		turnos,
+		conversacion: estado.conversacion,
+		vista: estado.vista,
+		valoraciones: estado.valoraciones,
+		motivos: estado.motivos,
+		siguienteId: estado.siguienteId
+	});
+}
+
+function esTurnoGuardado(t: unknown): t is Turno {
+	const x = t as Turno | null;
+	return (
+		!!x &&
+		typeof x.id === 'number' &&
+		typeof x.pregunta === 'string' &&
+		!!x.resultado &&
+		typeof x.resultado === 'object' &&
+		typeof (x.resultado as { tipo?: unknown }).tipo === 'string'
+	);
+}
+
+/** La conversación guardada, o `null` si no hay o no se entiende (otra versión, algo a medias): entonces se empieza de cero, como antes. */
+export function conversacionGuardada(texto: string | null): Omit<EstadoDeConversacion, 'ambito'> | null {
+	if (!texto) return null;
+	let d: Record<string, unknown>;
+	try {
+		d = JSON.parse(texto);
+	} catch {
+		return null;
+	}
+	if (!d || d.v !== 1 || !Array.isArray(d.turnos) || d.turnos.length === 0 || !d.turnos.every(esTurnoGuardado)) return null;
+	const turnos = (d.turnos as Turno[]).map((t) => ({
+		...t,
+		orden: t.orden ?? null,
+		medida: typeof t.medida === 'number' ? t.medida : null,
+		abierto: t.abierto === true,
+		reinicio: t.reinicio === true
+	}));
+	const valoraciones = Object.fromEntries(
+		Object.entries((d.valoraciones as Record<string, unknown>) ?? {}).filter(([id, v]) => esIdDePregunta(id) && typeof v === 'boolean')
+	) as Record<string, boolean>;
+	const motivos = Object.fromEntries(
+		Object.entries((d.motivos as Record<string, unknown>) ?? {}).filter(([id, m]) => esIdDePregunta(id) && valoraciones[id] === false && esMotivoNo(m))
+	) as Record<string, MotivoNo>;
+	return {
+		turnos,
+		conversacion: esIdDeConversacion(d.conversacion) ? d.conversacion : null,
+		vista: d.vista === 'grafica' ? 'grafica' : 'tabla',
+		valoraciones,
+		motivos,
+		siguienteId: Math.max(typeof d.siguienteId === 'number' ? d.siguienteId : 0, ...turnos.map((t) => t.id))
+	};
+}
+
+/** Guarda la conversación en la pestaña (o la quita si no tiene nada contestado). Nunca falla: sin espacio o sin permiso, simplemente no se guarda. */
+export function guardarConversacion(almacen: Storage | null, clave: string, estado: EstadoDeConversacion): void {
+	if (!almacen) return;
+	const completa = conversacionParaGuardar(estado);
+	try {
+		if (completa === null) return almacen.removeItem(clave);
+		almacen.setItem(clave, completa);
+	} catch {
+		// No cupo (una respuesta con muchos renglones): las últimas preguntas; si ni así, nada (mejor que una guardada vieja).
+		try {
+			const corta = conversacionParaGuardar(estado, TURNOS_SI_NO_CABE);
+			if (corta === null) throw new Error('nada que guardar');
+			almacen.setItem(clave, corta);
+		} catch {
+			try {
+				almacen.removeItem(clave);
+			} catch {
+				/* sin permiso: no hay más que hacer */
+			}
+		}
+	}
+}
+
+export function leerConversacion(almacen: Storage | null, clave: string): Omit<EstadoDeConversacion, 'ambito'> | null {
+	if (!almacen) return null;
+	try {
+		return conversacionGuardada(almacen.getItem(clave));
+	} catch {
+		return null;
+	}
+}
+
+/** Al cerrar sesión: todas las conversaciones guardadas en la pestaña, de cualquier ámbito. */
+export function borrarConversacionesGuardadas(almacen: Storage | null): void {
+	if (!almacen) return;
+	try {
+		const claves: string[] = [];
+		for (let i = 0; i < almacen.length; i++) {
+			const k = almacen.key(i);
+			if (k?.startsWith(PREFIJO_CONVERSACION_GUARDADA)) claves.push(k);
+		}
+		for (const k of claves) almacen.removeItem(k);
+	} catch {
+		/* sin permiso: no hay más que hacer */
+	}
 }
 
 export function esIdDeConversacion(valor: unknown): valor is string {
@@ -550,7 +694,10 @@ export function resumenDeTurno(resultado: Resultado | null): { destacado: string
 	return { destacado: 'No se pudo responder.', texto: resultado.mensaje, tono: 'error' };
 }
 
-/** Lo que se agradece tras «¿Te sirvió?». Una respuesta que tomó algo de su conversación no se propone como ejemplo ni se reusa sola: solo «Gracias.». */
+/**
+ * Lo que se agradece tras «¿Te sirvió?». Una respuesta que tomó algo de su conversación no se propone como ejemplo ni se reusa sola: solo «Gracias.».
+ * Tras «No» sale además «¿Qué falló?» con las opciones de `MOTIVOS_NO` (NEX-636).
+ */
 export function textoDeGracias(util: boolean, usaAnteriores: boolean | undefined): string {
 	if (usaAnteriores) return 'Gracias.';
 	return util

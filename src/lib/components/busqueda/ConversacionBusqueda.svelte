@@ -11,8 +11,12 @@
 	 * también: nunca se mezclan (el back tampoco lo permite).
 	 *
 	 * Enter manda la pregunta; Shift+Enter hace un salto de línea. Mientras se piensa, la caja y el botón se apagan: una pregunta a la vez.
+	 *
+	 * NEX-636 (Moibe, 2026-12-07): la conversación se guarda en la pestaña (`sessionStorage`, por persona y ámbito) y vuelve al recargar la página; se
+	 * pierde al cerrar la pestaña o la sesión, o con «Nueva conversación». Tras «No me sirvió» se puede decir por qué (opcional).
 	 */
 	import { tick, untrack } from 'svelte';
+	import { page } from '$app/state';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import Clock from '@lucide/svelte/icons/clock';
@@ -32,8 +36,11 @@
 		MOSTRAR_INSTRUCCIONES,
 		MOSTRAR_RECIENTES,
 		MOSTRAR_SUGERENCIAS,
+		claveDeConversacionGuardada,
 		conversacionDe,
 		ejemploDelMarcador,
+		guardarConversacion,
+		leerConversacion,
 		limpiarPregunta,
 		nuevoEstadoDeConversacion,
 		resultadoDe,
@@ -41,6 +48,7 @@
 		sugerenciasDe,
 		tabEscribeElEjemplo,
 		type EstadoDeConversacion,
+		type MotivoNo,
 		type Reciente,
 		type Resultado
 	} from '$lib/busqueda/busqueda';
@@ -56,6 +64,7 @@
 		alPreguntar,
 		conCaja = true,
 		recientesPrimero = false,
+		alRecuperar,
 		estado = $bindable()
 	}: {
 		/** La organización de la sesión: si cambia, la conversación empieza de cero. */
@@ -80,6 +89,8 @@
 		conCaja?: boolean;
 		/** La última pregunta arriba y las anteriores debajo (con la caja arriba de todo, la respuesta nueva queda a la vista). */
 		recientesPrimero?: boolean;
+		/** NEX-636: la conversación volvió de la pestaña al recargar la página (/busqueda enseña entonces sus pestañas de resultados). */
+		alRecuperar?: (estado: EstadoDeConversacion) => void;
 		/**
 		 * La conversación (preguntas, respuestas, su id, la vista y lo valorado). Si la página la da con `bind:estado`, sobrevive a que este componente se
 		 * desmonte (el panel de «Preguntar» del expediente lo desmonta al cerrarse); si no, es suya.
@@ -113,6 +124,26 @@
 	const ejemplo = $derived(ejemploDelMarcador(marcador));
 	const puedePreguntar = $derived(!pensando && lista.length > 0);
 
+	// NEX-636: dónde se guarda la conversación de esta persona en este ámbito (sin sesión, no se guarda).
+	const persona = $derived((page.data as { usuario?: { guid?: string } | null }).usuario?.guid ?? null);
+	const claveGuardada = $derived(persona ? claveDeConversacionGuardada(persona, `${organizacion ?? ''}|${expediente ?? ''}`) : null);
+	function almacen(): Storage | null {
+		try {
+			return window.sessionStorage;
+		} catch {
+			return null;
+		}
+	}
+
+	/** Si no hay conversación en pantalla y la pestaña guardó una de este ámbito (se recargó la página), vuelve. */
+	function recuperar() {
+		if (!claveGuardada || e.turnos.length > 0) return;
+		const guardada = leerConversacion(almacen(), claveGuardada);
+		if (!guardada) return;
+		Object.assign(e, guardada);
+		alRecuperar?.(e);
+	}
+
 	// Si cambia la organización de la sesión o el expediente con la conversación abierta, empieza de cero: nunca se mezclan. El ámbito se guarda en el
 	// estado, así que también se nota si cambió mientras este componente no estaba montado.
 	$effect.pre(() => {
@@ -120,7 +151,13 @@
 		untrack(() => {
 			if (e.ambito !== null && ambito !== e.ambito) nuevaConversacion(false);
 			e.ambito = ambito;
+			recuperar();
 		});
+	});
+
+	// Cada cambio de la conversación (una respuesta, una valoración, el orden o la vista) se guarda; sin nada contestado, se quita.
+	$effect(() => {
+		if (claveGuardada) guardarConversacion(almacen(), claveGuardada, e);
 	});
 
 	export function nuevaConversacion(enfocar = true) {
@@ -180,7 +217,7 @@
 		alPreguntar?.(resultado);
 	}
 
-	async function valorar(id: string, util: boolean) {
+	async function valorar(id: string, util: boolean, motivo?: MotivoNo) {
 		if (valorando) return;
 		valorando = true;
 		errorValoracion = '';
@@ -188,10 +225,13 @@
 			const r = await fetch(`/api/busqueda/preguntas/${encodeURIComponent(id)}/valoracion`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ util })
+				body: JSON.stringify({ util, ...(motivo ? { motivo } : {}) })
 			});
 			if (r.ok) {
 				e.valoraciones[id] = util;
+				// NEX-636: cada valoración reemplaza el motivo (el back también): «Sí», o «No» sin motivo, lo quitan.
+				if (motivo) e.motivos[id] = motivo;
+				else delete e.motivos[id];
 			} else {
 				const cuerpo = await r.json().catch(() => null);
 				errorValoracion = typeof cuerpo?.mensaje === 'string' && cuerpo.mensaje ? cuerpo.mensaje : 'No se pudo guardar tu respuesta. Intenta de nuevo.';
@@ -253,6 +293,7 @@
 									bind:orden={turno.orden}
 									bind:medida={turno.medida}
 									valoracion={r.preguntaId ? e.valoraciones[r.preguntaId] : undefined}
+									motivo={r.preguntaId ? e.motivos[r.preguntaId] : undefined}
 									{valorando}
 									{errorValoracion}
 									onValorar={valorar}
@@ -340,6 +381,7 @@
 									bind:orden={turno.orden}
 									bind:medida={turno.medida}
 									valoracion={r.preguntaId ? e.valoraciones[r.preguntaId] : undefined}
+									motivo={r.preguntaId ? e.motivos[r.preguntaId] : undefined}
 									{valorando}
 									onValorar={valorar}
 								/>

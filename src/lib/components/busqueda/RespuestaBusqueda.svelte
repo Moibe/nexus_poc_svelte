@@ -34,6 +34,7 @@
 		formatearCelda,
 		indicesOcultos,
 		MOSTRAR_CONSULTA_SQL,
+		MOTIVOS_NO,
 		MOSTRAR_SUGERENCIAS,
 		nombreCsv,
 		notaDeOrigen,
@@ -41,6 +42,7 @@
 		ordenarFilas,
 		textoDeGracias,
 		textoDeRenglones,
+		type MotivoNo,
 		type Orden,
 		type Respuesta
 	} from '$lib/busqueda/busqueda';
@@ -53,6 +55,7 @@
 		orden = $bindable(null),
 		medida = $bindable(null),
 		valoracion,
+		motivo,
 		valorando = false,
 		errorValoracion = '',
 		onValorar,
@@ -68,9 +71,11 @@
 		medida?: number | null;
 		/** «¿Te sirvió?»: lo que contestó quien mira (sin contestar: undefined). */
 		valoracion?: boolean;
+		/** NEX-636: por qué no sirvió, si lo dijo (solo con «No»). */
+		motivo?: MotivoNo;
 		valorando?: boolean;
 		errorValoracion?: string;
-		onValorar?: (id: string, util: boolean) => void;
+		onValorar?: (id: string, util: boolean, motivo?: MotivoNo) => void;
 		/** NEX-611: las preguntas para seguir (solo en la última pregunta de la conversación). */
 		sugerencias?: string[];
 		onSeguir?: (texto: string) => void;
@@ -299,6 +304,28 @@
 			<span class="text-xs text-red-700 dark:text-red-400" role="alert" data-testid="error-valoracion">{errorValoracion}</span>
 		{/if}
 	</div>
+	{#if valoracion === false}
+		<!-- NEX-636: por qué no sirvió, opcional y con opciones fijas (Monitor las cuenta). Picar la elegida otra vez la quita. -->
+		<div class="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-labelledby="que-fallo-{id}" data-testid="que-fallo">
+			<span id="que-fallo-{id}" class="text-xs text-muted-foreground">¿Qué falló? (opcional)</span>
+			{#each MOTIVOS_NO as m (m.codigo)}
+				<button
+					type="button"
+					aria-pressed={motivo === m.codigo}
+					disabled={valorando}
+					data-testid="motivo-no"
+					data-motivo={m.codigo}
+					onclick={() => onValorar(id, false, motivo === m.codigo ? undefined : m.codigo)}
+					class="rounded-full border px-2.5 py-1 text-xs transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 {motivo ===
+					m.codigo
+						? 'border-foreground/40 bg-muted text-foreground'
+						: 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'}"
+				>
+					{m.texto}
+				</button>
+			{/each}
+		</div>
+	{/if}
 {/if}
 {#if MOSTRAR_SUGERENCIAS && sugerencias.length > 0 && onSeguir}
 	<!-- NEX-611: hasta tres preguntas para seguir sobre ESTA respuesta, que el modelo escribió sin ver los datos. -->
