@@ -1515,6 +1515,16 @@ async function ejecutarPasada(): Promise<void> {
 			);
 			// Lo demás que se haya cambiado (ya con el nombre de antes, si el tipo existía) se vuelve a mandar en la siguiente pasada.
 			hayFallo = false;
+		} else if (r.status === 409 && r.cuerpo?.codigo === 'tipo_activo') {
+			// NEX-640 «BS-15» (2026-12-08): el servidor no deja cambiar la definición de un tipo ACTIVO. Esta pantalla no ofrece editarlo (se desactiva o se
+			// crea versión nueva), así que solo llega aquí un cambio que no debía, como un borrador viejo del asistente que apunta a un tipo que ya se
+			// activó. (Si otra persona lo activó mientras tanto, la revisión ya no coincide y el servidor contesta antes `conflicto`, la rama de abajo.)
+			// Se carga lo que tiene el servidor, para no dejar en pantalla una definición que nadie va a usar, y se dice por qué.
+			if (await adoptarDelServidor(id)) {
+				if (esta !== generacion) return;
+				hayFallo = false;
+			}
+			avisar(`«${nombre}» está activo`, textoDe(r, 'Un tipo documental activo no se puede editar: desactívalo o crea una versión nueva.'));
 		} else if (r.status === 409 && previo) {
 			// Otra persona lo guardó antes: se carga SU versión y lo que se había cambiado aquí se pierde (se avisa).
 			if (await adoptarDelServidor(id)) {
