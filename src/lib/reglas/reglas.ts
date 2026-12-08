@@ -547,6 +547,7 @@ export type ClaveOperador =
 	| 'todos'
 	| 'unicos'
 	| 'existe'
+	| 'tiene_valor'
 	| 'y'
 	| 'o'
 	| 'no'
@@ -807,6 +808,22 @@ export const OPERADORES: readonly DefOperador[] = [
 		textoPasa: 'Pasa: el expediente trae el documento',
 		textoNoPasa: 'No pasa: el expediente no trae el documento'
 	},
+	{
+		// «Tiene valor» (NEX-643 «BS-18», Moibe, 2026-12-08: «agrega el operador Tiene valor»). Antes no había cómo pedir «este campo viene lleno»: en el
+		// reporte de Alexis, RF-10 usaba «Distinto de» contra un valor fijo vacío y salía «Sin datos», porque una comparación con un lado vacío no se
+		// decide. Aquí lo vacío ES la respuesta: no pasa (también si el expediente no trae el documento). Solo da «Sin valores» si el dato viene de otra
+		// regla o de una consulta que todavía no lo tiene. Se decide en `evaluarTieneValor`.
+		clave: 'tiene_valor',
+		etiqueta: 'Tiene valor',
+		simbolo: '◉',
+		grupo: 'documento',
+		salida: 'veredicto',
+		descripcion: 'Pasa si el dato viene lleno; no pasa si viene vacío.',
+		entradas: [{ id: 'a', etiqueta: 'Dato', acepta: 'valor' }],
+		familias: TODAS,
+		textoPasa: 'Pasa: el dato tiene valor',
+		textoNoPasa: 'No pasa: el dato viene vacío'
+	},
 	{ clave: 'y', etiqueta: 'Y', simbolo: 'Y', grupo: 'logico', salida: 'veredicto', descripcion: 'Pasa si las dos reglas conectadas pasan.', entradas: REGLAS_AB, familias: [], textoPasa: 'Pasa: las dos reglas pasan', textoNoPasa: 'No pasa: alguna regla no pasa' },
 	{ clave: 'o', etiqueta: 'O', simbolo: 'O', grupo: 'logico', salida: 'veredicto', descripcion: 'Pasa si al menos una de las reglas pasa.', entradas: REGLAS_AB, familias: [], textoPasa: 'Pasa: alguna regla pasa', textoNoPasa: 'No pasa: ninguna regla pasa' },
 	{
@@ -980,6 +997,7 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 			: `«${def.etiqueta}» revisa un documento entero, no un campo ni una regla: conecta el punto «Documento» de un tipo documental.`;
 	}
 	if (fuente.forma === 'documento') {
+		if (def.clave === 'tiene_valor') return '«Tiene valor» revisa un campo, no un documento entero: para saber si el expediente lo trae, usa «Existe documento».';
 		return acepta === 'veredicto'
 			? `«${def.etiqueta}» combina resultados de otras reglas, no documentos: conecta antes el documento a «Existe documento».`
 			: acepta === 'lista'
@@ -1426,6 +1444,11 @@ export function evaluarExistencia(ejemplo: string): Veredicto {
 	return hay === null ? 'sin_valores' : hay ? 'pasa' : 'no_pasa';
 }
 
+/** «Tiene valor» (NEX-643): pasa si el dato trae algo que no sean espacios. Vacío no es «sin valores»: es justo lo que la regla pregunta. */
+export function evaluarTieneValor(dato: string): Veredicto {
+	return dato.trim() ? 'pasa' : 'no_pasa';
+}
+
 /** Los elementos de una lista de ejemplo: uno por renglón, sin renglones vacíos. */
 export const lineasDeEjemplo = (texto: string): string[] =>
 	texto
@@ -1693,6 +1716,8 @@ export function evaluar(
 			} else if (def.clave === 'entre') {
 				const familia = (llegan[0].fuente as Fuente).familia;
 				estado = familia ? evaluarEntre(familia, llegan[0].muestra, llegan[1].muestra, llegan[2].muestra) : 'sin_conexion';
+			} else if (def.clave === 'tiene_valor') {
+				estado = evaluarTieneValor(llegan[0].muestra);
 			} else if (def.clave === 'antiguedad') {
 				const r = evaluarAntiguedad(llegan[0].muestra, maximoDeAntiguedad(datos), unidadDeAntiguedad(datos), typeof datos.hoy === 'string' ? datos.hoy : hoy);
 				estado = r.estado;

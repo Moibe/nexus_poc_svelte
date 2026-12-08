@@ -72,7 +72,9 @@
 	const estado = $derived<Estado>(evaluado.todos[id] ?? 'sin_conexion');
 	const valorDeSalida = $derived(evaluado.valores[id]);
 	const esLogico = $derived(def?.grupo === 'logico');
-	const esDocumento = $derived(def?.grupo === 'documento');
+	// «Existe documento» recibe el documento entero. «Tiene valor» (NEX-643) es del mismo grupo de la paleta pero recibe un dato: no es «de documento».
+	const esDocumento = $derived(def?.entradas.some((e) => e.acepta === 'documento') ?? false);
+	const esTieneValor = $derived(def?.clave === 'tiene_valor');
 	const entregaValor = $derived(def?.salida === 'valor');
 
 	// «Parecido a» (2026-11-10): el mínimo vive en el nodo; el porcentaje lo mide la IA y llega por el contexto del lienzo.
@@ -142,6 +144,8 @@
 			case 'sin_valores': {
 				if (esLogico) return 'Falta el veredicto de alguna regla';
 				if (esDocumento) return 'Elige si el expediente de ejemplo trae el documento';
+				// Vacío ya es «No pasa»: aquí solo se llega si el dato viene de una regla o una consulta que todavía no lo tiene.
+				if (esTieneValor) return 'Todavía no llega el dato de lo conectado';
 				if (esParecido && midiendoElPar) return 'Midiendo el parecido con IA…';
 				if (esParecido && errorDelPar) return errorDelPar;
 				if (esAntiguedad) return hoyDeEjemplo.trim() ? 'Escribe una fecha de ejemplo' : 'Escribe la fecha de hoy con la que quieres probar';
@@ -155,6 +159,7 @@
 				if (esLogico) return def.entradas.length === 1 ? 'Conecta una regla' : 'Conecta una regla a cada entrada';
 				if (def.grupo === 'lista') return def.entradas.length === 1 ? 'Conecta una lista' : 'Conecta una lista y un valor';
 				if (esAntiguedad) return 'Conecta un campo de fecha o un valor fijo';
+				if (esTieneValor) return 'Conecta el campo que debe venir lleno';
 				return 'Conecta un campo o un valor fijo a cada entrada';
 		}
 	});
