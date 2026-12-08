@@ -91,6 +91,8 @@
 	import HistorialDeEjecuciones from '$lib/components/expedientes/HistorialDeEjecuciones.svelte';
 	import OrdenarMenu from '$lib/components/expedientes/OrdenarMenu.svelte';
 	import SubirArchivosModal from '$lib/components/expedientes/SubirArchivosModal.svelte';
+	import AlternarVista from '$lib/components/expedientes/AlternarVista.svelte';
+	import TablaDocumentosExpediente from '$lib/components/expedientes/TablaDocumentosExpediente.svelte';
 	import TarjetaDocumento from '$lib/components/expedientes/TarjetaDocumento.svelte';
 	import SearchIcon from '$lib/components/icons/SearchIcon.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -99,11 +101,13 @@
 		import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
 		import {
 		archivosRepetidos,
+		COOKIE_VISTA_DOCUMENTOS,
 		normalizar,
 		OPCIONES_ORDEN_DOCUMENTOS,
 		ordenarDocumentos,
 		type DocumentoDeExpediente,
-		type OrdenDocumentos
+		type OrdenDocumentos,
+		type VistaExpedientes
 	} from '$lib/expedientes/expedientes';
 	import {
 		PESTANAS_DE_EXPEDIENTE,
@@ -178,6 +182,24 @@
 
 	let busqueda = $state('');
 	let orden = $state<OrdenDocumentos>('recientes');
+	/**
+	 * Lista o mosaico de los documentos (Moibe, 2026-12-08: «en expedientes también quiero vista de lista, no solo de mosaico»). Mientras no se elija en
+	 * esta visita manda la cookie que leyó el servidor; al elegir se guarda un año, solo bajo `/expediente` (la del listado de expedientes es otra).
+	 */
+	let vistaElegida = $state<VistaExpedientes | null>(null);
+	const vistaDocumentos = $derived(vistaElegida ?? data.vistaDocumentos);
+	function elegirVista(nueva: VistaExpedientes) {
+		vistaElegida = nueva;
+		document.cookie = `${COOKIE_VISTA_DOCUMENTOS}=${nueva}; path=/expediente; max-age=31536000; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}`;
+	}
+	function verDetalle(documento: DocumentoDeExpediente) {
+		datosDe = { id: documento.id, nombre: documento.nombreOriginal, contexto: expediente.nombre, detalle: documento };
+	}
+	function pedirQuitar(documento: DocumentoDeExpediente) {
+		aviso = null;
+		error = '';
+		aQuitar = documento;
+	}
 	let subida = $state(false);
 	/** El documento cuyo detalle (datos extraídos: PDF y JSON) se está viendo (2026-11-06). */
 	let datosDe = $state<{ id: string; nombre: string; contexto?: string; detalle?: DocumentoDeExpediente } | null>(null);
@@ -339,6 +361,7 @@
 					</div>
 					<span class="hidden h-9 w-px bg-border sm:block" aria-hidden="true"></span>
 					<OrdenarMenu valor={orden} opciones={OPCIONES_ORDEN_DOCUMENTOS} alCambiar={(valor) => (orden = valor)} testid="ordenar-documentos" />
+					<AlternarVista valor={vistaDocumentos} alCambiar={elegirVista} />
 				{/if}
 			</div>
 		{/if}
@@ -360,23 +383,25 @@
 			<p class="py-16 text-center text-sm text-muted-foreground" data-testid="documentos-sin-resultados">
 				No encontramos documentos con «{busqueda.trim()}». Revisa el nombre e intenta de nuevo.
 			</p>
+		{:else if vistaDocumentos === 'lista'}
+			<TablaDocumentosExpediente
+				documentos={visibles}
+				{conCopia}
+				alVerDetalle={verDetalle}
+				alQuitar={data.puedeOrganizar ? pedirQuitar : undefined}
+				{quitando}
+			/>
 		{:else}
 			<ul class="mt-3 flex flex-wrap gap-3" data-testid="lista-documentos">
 				{#each visibles as documento (documento.id)}
 					<li class="flex">
 						<TarjetaDocumento
 							{documento}
-							alVerDetalle={() => (datosDe = { id: documento.id, nombre: documento.nombreOriginal, contexto: expediente.nombre, detalle: documento })}
+							alVerDetalle={() => verDetalle(documento)}
 							archivoRepetido={conCopia.has(documento.id)}
 							reservarTipoRepetido={conTipoRepetido}
 							reservarDuplicado={conDuplicado}
-							alQuitar={data.puedeOrganizar
-								? () => {
-										aviso = null;
-										error = '';
-										aQuitar = documento;
-									}
-								: undefined}
+							alQuitar={data.puedeOrganizar ? () => pedirQuitar(documento) : undefined}
 							quitando={quitando === documento.id}
 						/>
 					</li>

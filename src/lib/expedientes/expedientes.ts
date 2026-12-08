@@ -172,6 +172,16 @@ export function vistaDe(valor: string | null | undefined): VistaExpedientes {
 	return valor === 'mosaico' ? 'mosaico' : 'lista';
 }
 
+/**
+ * Lo mismo para los documentos de UN expediente abierto (Moibe, 2026-12-08: «en expedientes también quiero vista de lista, no solo de mosaico»). Cookie
+ * aparte de la del listado: cada pantalla recuerda la suya. Aquí la de siempre es el MOSAICO (las tarjetas), así que sin cookie sigue igual que antes.
+ */
+export const COOKIE_VISTA_DOCUMENTOS = 'exp_docs_vista';
+
+export function vistaDeDocumentos(valor: string | null | undefined): VistaExpedientes {
+	return valor === 'lista' ? 'lista' : 'mosaico';
+}
+
 // -------------------------------------------------------------------------------------------------------------------------- el orden
 
 export type OrdenExpedientes =

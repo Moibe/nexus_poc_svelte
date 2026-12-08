@@ -22,7 +22,7 @@
 import { error } from '@sveltejs/kit';
 
 import type { ProcesoOfrecido } from '$lib/ejecuciones/ejecuciones';
-import type { DuplicadoDeTipo, ExpedienteConDocumentos } from '$lib/expedientes/expedientes';
+import { COOKIE_VISTA_DOCUMENTOS, vistaDeDocumentos, type DuplicadoDeTipo, type ExpedienteConDocumentos } from '$lib/expedientes/expedientes';
 import { leerHistorialDeExpediente, leerProcesosOfrecidos } from '$lib/server/ejecuciones';
 import { leerDeNexus, listaDe } from '$lib/server/expediente';
 import { tenantDe } from '$lib/server/nexus';
@@ -55,6 +55,8 @@ export const load: PageServerLoad = async ({ cookies, locals, params, url }) => 
 		procesos: ofrecidos.procesos,
 		procesosFallo: ofrecidos.fallo,
 		historial: leido.historial,
-		historialFallo: leido.fallo
+		historialFallo: leido.fallo,
+		// Lista o mosaico de los documentos (2026-12-08): se lee aquí, así la página llega pintada en la que se eligió, sin destello de la otra.
+		vistaDocumentos: vistaDeDocumentos(cookies.get(COOKIE_VISTA_DOCUMENTOS))
 	};
 };
