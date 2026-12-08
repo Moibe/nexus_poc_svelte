@@ -97,9 +97,25 @@
 	class="flex w-52.5 flex-col overflow-hidden rounded-xl border-2 bg-card dark:bg-background {conMarca ? 'border-amber-300 dark:border-amber-700' : 'border-border'}"
 >
 	<div class="p-3">
-		<div class="flex items-center justify-center rounded-md border border-border bg-background p-6 dark:bg-card">
-			<span class="flex size-12 items-center justify-center"><ArchivoIlustracion /></span>
-		</div>
+		<!-- La ilustración abre lo mismo que «Detalle» (Moibe, 2026-12-08: «oprimir detalle o el icono de archivo nos deben llevar al mismo lugar»). Fuera del
+		     orden del tabulador: con el teclado ya se llega por «Detalle», y dos paradas iguales por tarjeta estorban. -->
+		{#if alVerDetalle}
+			<button
+				type="button"
+				tabindex="-1"
+				class="flex w-full cursor-pointer items-center justify-center rounded-md border border-border bg-background p-6 transition-colors hover:border-primary/40 hover:bg-muted/40 dark:bg-card dark:hover:border-blue-300/40"
+				onclick={alVerDetalle}
+				aria-label="Ver el detalle de «{documento.nombreOriginal}»"
+				title="Ver el detalle"
+				data-testid="detalle-documento-icono"
+			>
+				<span class="flex size-12 items-center justify-center"><ArchivoIlustracion /></span>
+			</button>
+		{:else}
+			<div class="flex items-center justify-center rounded-md border border-border bg-background p-6 dark:bg-card">
+				<span class="flex size-12 items-center justify-center"><ArchivoIlustracion /></span>
+			</div>
+		{/if}
 	</div>
 	<div class="flex flex-1 flex-col gap-1.5 px-3 pb-4">
 		<p class="truncate text-xs font-medium text-foreground" data-testid="documento-nombre" title={documento.nombreOriginal}>{documento.nombreOriginal}</p>
