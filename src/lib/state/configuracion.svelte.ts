@@ -351,6 +351,9 @@ const CLAVES_DE_LA_PERSONA = [LLAVE, 'nexusdoc:tipos-documentales:v1', 'nexusdoc
 export function limpiarDatosLocalesDeLaPersona(): void {
 	ejemplosEnMemoria.clear(); // los documentos de ejemplo de la persona que se va no se quedan en la pestaña
 	ejemplosDelPaso1 = [];
+	// NEX-639: lo que la persona que se va dejó esperando para activarse no se activa a nombre de la que entre (el que ya está en curso termina).
+	colaDeActivacion.enEspera.splice(0, colaDeActivacion.enEspera.length);
+	alTerminarActivacion.clear();
 	// NEX-636: las conversaciones de la búsqueda guardadas en la pestaña traen datos de los documentos.
 	if (browser) {
 		let pestana: Storage | null = null;
@@ -2042,6 +2045,73 @@ export async function desactivarTipoDocumental(id: string): Promise<{ ok: boolea
 	tipo.versionEnEdicion = null;
 	guardarBiblioteca();
 	return sincronizarClasificador();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Activar varios seguidos: una cola (NEX-639 «BS-14», 2026-12-08)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Activar un tipo tarda de 10 a 40 segundos, y hasta hoy, mientras uno se activaba, los botones «Activar» de los demás quedaban
+ * deshabilitados: quien picaba cinco seguidos activaba el primero, los clics en los otros se perdían sin decir nada, y se
+ * quedaban en borrador (lo encontró Alexis al configurar la demo, OBS-01 del reporte del 7-dic). Ahora el que se pica mientras
+ * otro se activa ESPERA su turno, a la vista («En espera…»), y se activan uno por uno, en el orden en que se picaron.
+ *
+ * Uno por uno y no en paralelo a propósito: cada activación termina sincronizando el clasificador con los tipos activos que tiene
+ * el servidor, y dos sincronizaciones al mismo tiempo podrían terminar al revés (la que lleva la lista vieja al último, con un
+ * tipo ya activo fuera del clasificador). En fila, la última sincronización siempre lleva a todos.
+ *
+ * Vive aquí, en el módulo, y no en la pantalla: si la persona se va a otra sección mientras esperan, los que estaban en espera se
+ * siguen activando (antes de esto, salir los habría perdido igual que el clic). Se vacía al cerrar sesión.
+ */
+export const colaDeActivacion = $state<{ enCurso: string | null; enEspera: string[] }>({ enCurso: null, enEspera: [] });
+
+type ResultadoDeActivacion = Awaited<ReturnType<typeof activarTipoDocumental>>;
+const alTerminarActivacion = new Map<string, (r: ResultadoDeActivacion) => void>();
+let atendiendoCola = false;
+
+/**
+ * Pide activar un tipo: si no hay otro activándose arranca ya; si lo hay, espera su turno. Pedir dos veces el mismo no lo duplica.
+ * `alTerminar` recibe lo mismo que `activarTipoDocumental` (la pantalla lo usa para decir qué falló y de cuál).
+ */
+export function pedirActivacion(id: string, alTerminar?: (r: ResultadoDeActivacion) => void): void {
+	if (colaDeActivacion.enCurso === id || colaDeActivacion.enEspera.includes(id)) return;
+	if (alTerminar) alTerminarActivacion.set(id, alTerminar);
+	colaDeActivacion.enEspera.push(id);
+	if (!atendiendoCola) void atenderColaDeActivacion();
+}
+
+/** Saca un tipo de la espera (se borró, o se abrió para editarlo). El que ya se está activando no se puede detener. */
+export function quitarDeLaColaDeActivacion(id: string): void {
+	const i = colaDeActivacion.enEspera.indexOf(id);
+	if (i !== -1) colaDeActivacion.enEspera.splice(i, 1);
+	alTerminarActivacion.delete(id);
+}
+
+async function atenderColaDeActivacion(): Promise<void> {
+	atendiendoCola = true;
+	try {
+		while (colaDeActivacion.enEspera.length > 0) {
+			const id = colaDeActivacion.enEspera.shift() as string;
+			const alTerminar = alTerminarActivacion.get(id);
+			alTerminarActivacion.delete(id);
+			// Mientras esperaba lo pudieron borrar, o activar desde otra pestaña: entonces ya no hay nada que hacer con él.
+			const tipo = tiposDocumentales.find((t) => t.id === id);
+			if (!tipo || tipo.estado !== 'borrador') continue;
+			colaDeActivacion.enCurso = id;
+			let r: ResultadoDeActivacion;
+			try {
+				r = await activarTipoDocumental(id);
+			} catch {
+				r = { ok: false, mensaje: 'No se pudo completar la activación. Intenta de nuevo.' };
+			}
+			colaDeActivacion.enCurso = null;
+			alTerminar?.(r);
+		}
+	} finally {
+		colaDeActivacion.enCurso = null;
+		atendiendoCola = false;
+	}
 }
 
 /**

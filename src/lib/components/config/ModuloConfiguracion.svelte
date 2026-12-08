@@ -94,7 +94,9 @@
 		campoCompleto,
 		campoIntacto,
 		campoVacio,
-		activarTipoDocumental,
+		colaDeActivacion,
+		pedirActivacion,
+		quitarDeLaColaDeActivacion,
 		crearNuevaVersion,
 		cancelarNuevaVersion,
 		desactivarTipoDocumental,
@@ -162,10 +164,12 @@
 	// borrador ya trae `idGuardado` puesto en los dos casos. El único momento en
 	// que se distinguen es al ENTRAR, que es donde se marca.
 	let altaEnCurso = $state(false);
-	// La activación en vuelo (id del tipo) y su error, si lo hubo. Vive aquí y
-	// no en el state global porque es efímero de esta pantalla: un spinner y un
-	// letrero, no datos del modelo.
-	let activandoId = $state<string | null>(null);
+	// La activación en vuelo (id del tipo). Desde NEX-639 (2026-12-08) vive en el módulo, con la cola de los que esperan su turno
+	// (`colaDeActivacion`): así sigue aunque la persona salga de esta pantalla. Aquí solo se lee.
+	const activandoId = $derived(colaDeActivacion.enCurso);
+	// Lo que salió mal en la tanda de activaciones en curso (NEX-639): con varios en fila, el aviso tiene que decir CUÁL falló, y no
+	// quedarse solo con el último. Se vacía al empezar una tanda nueva.
+	let problemasDeActivacion = $state<{ nombre: string; titulo: string; mensaje: string }[]>([]);
 	// El aviso rojo lo comparten activar y eliminar — son la misma clase de
 	// evento ("una acción sobre el modelo falló") y un solo letrero evita tener
 	// dos bloques de markup casi idénticos. El título SÍ cambia según cuál de
@@ -370,6 +374,7 @@
 		// intento anterior (de activar o de eliminar) se quedaba pegado en
 		// pantalla aunque este intento nuevo terminara bien.
 		errorActivacion = '';
+		quitarDeLaColaDeActivacion(objetivo.id); // si esperaba su turno para activarse, ya no
 		eliminandoId = objetivo.id;
 		const r = await eliminarTipoDocumental(objetivo.id);
 		eliminandoId = null;
@@ -408,18 +413,38 @@
 	// entera de esta vista, igual que en Procesos y API Keys el 2026-11-03.
 	const tiposEnBiblioteca = $derived(tiposDocumentales.filter((t) => t.estado !== 'archivado'));
 
-	async function activar(id: string) {
-		// Un solo vuelo a la vez: activar dos tipos en paralelo funcionaría,
-		// pero complica leer qué falló; y el guardia real contra duplicados
-		// vive en el back (busca por displayName antes de crear).
-		if (activandoId) return;
-		errorActivacion = '';
-		activandoId = id;
-		const r = await activarTipoDocumental(id);
-		activandoId = null;
+	/** Pone en el aviso rojo lo que salió mal en la tanda: uno solo, con su título; varios, uno por renglón y con su nombre. */
+	function anotarProblemaDeActivacion(nombre: string, titulo: string, mensaje: string) {
+		problemasDeActivacion.push({ nombre, titulo, mensaje });
+		if (problemasDeActivacion.length === 1) {
+			tituloError = titulo;
+			errorActivacion = mensaje;
+		} else {
+			tituloError = `Hubo problemas con ${problemasDeActivacion.length} modelos.`;
+			errorActivacion = problemasDeActivacion.map((p) => `${p.titulo} ${p.mensaje}`).join('\n');
+		}
+	}
+
+	/**
+	 * «Activar» de la tarjeta. Hasta el 2026-12-08 había un solo vuelo a la vez y los demás botones se deshabilitaban mientras tanto, así que
+	 * picar varios seguidos dejaba activo solo al primero (NEX-639 «BS-14»). Ahora el que se pica mientras otro se activa espera su turno
+	 * («En espera…») y se activan en fila (ver `colaDeActivacion`). El guardia real contra duplicados sigue en el back (busca por displayName antes
+	 * de crear).
+	 */
+	function activar(id: string) {
+		const nombre = tiposDocumentales.find((t) => t.id === id)?.nombre ?? 'el modelo';
+		// Una tanda nueva (no había nada activándose ni esperando) empieza sin el aviso de la anterior.
+		if (!colaDeActivacion.enCurso && colaDeActivacion.enEspera.length === 0) {
+			problemasDeActivacion = [];
+			tituloError = '';
+			errorActivacion = '';
+		}
+		pedirActivacion(id, (r) => alTerminarDeActivar(id, nombre, r));
+	}
+
+	function alTerminarDeActivar(id: string, nombre: string, r: { ok: boolean; mensaje: string; avisoClasificador?: string }) {
 		if (!r.ok) {
-			tituloError = 'No se pudo activar el modelo.';
-			errorActivacion = r.mensaje;
+			anotarProblemaDeActivacion(nombre, `No se pudo activar «${nombre}».`, r.mensaje);
 			return;
 		}
 		// Si los campos se generaron con documentos de ejemplo, ahora que ya hay procesador se ofrece probar la extracción con ellos (no corre sola: pide un botón).
@@ -429,8 +454,7 @@
 		// tipo puede seguir cayendo en "otro" al clasificar hasta que se
 		// reintente, pero la activación en sí no fue mentira.
 		if (r.avisoClasificador) {
-			tituloError = 'El modelo se activó, pero el clasificador no se pudo actualizar.';
-			errorActivacion = r.avisoClasificador;
+			anotarProblemaDeActivacion(nombre, `«${nombre}» se activó, pero el clasificador no se pudo actualizar.`, r.avisoClasificador);
 		}
 	}
 
@@ -859,6 +883,8 @@
 		// basta con negar 'activo' — un 'archivado' tampoco debe poder abrirse,
 		// aunque hoy nunca llegue aquí (no se lista en ningún lado clicable).
 		if (tipo?.estado !== 'borrador') return;
+		// Si esperaba su turno para activarse (NEX-639), abrirlo para editarlo lo saca de la espera: se activaría con lo que se esté editando.
+		quitarDeLaColaDeActivacion(id);
 		if (cargarTipoDocumental(id)) {
 			avisoExito = false;
 			tituloError = '';
@@ -1669,12 +1695,21 @@
 											<LoaderCircle class="size-4 animate-spin" />
 											Validando configuración...
 										</Button>
+									{:else if colaDeActivacion.enEspera.includes(tipo.id)}
+										<!-- NEX-639 (2026-12-08): picado mientras otro se activaba; se activa cuando le toque. -->
+										<Button
+											size="sm"
+											variant="outline"
+											disabled
+											data-testid="en-cola-tipo"
+											title="Se activará en cuanto termine el que se está activando."
+											class="h-9.5 shrink-0 px-4">En espera…</Button
+										>
 									{:else}
 										<Button
 											size="sm"
 											data-testid="activar-tipo"
 											class="h-9.5 shrink-0 px-4"
-											disabled={activandoId !== null}
 											onclick={() => activar(tipo.id)}>Activar</Button
 										>
 									{/if}
@@ -3090,7 +3125,7 @@
 				<BadgeAlert class="size-5 shrink-0 fill-red-500 text-white" />
 				<div class="min-w-0">
 					<p class="text-sm font-semibold text-red-700 dark:text-red-300">{tituloError}</p>
-					<p class="mt-1 max-w-2xl text-xs text-red-700 dark:text-red-300">{errorActivacion}</p>
+					<p class="mt-1 max-w-2xl text-xs whitespace-pre-line text-red-700 dark:text-red-300">{errorActivacion}</p>
 				</div>
 			</div>
 		{/if}
