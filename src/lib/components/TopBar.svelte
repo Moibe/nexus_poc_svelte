@@ -71,7 +71,6 @@
 	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import Plug from '@lucide/svelte/icons/plug';
-	import Waypoints from '@lucide/svelte/icons/waypoints';
 	import Puzzle from '@lucide/svelte/icons/puzzle';
 	import Webhook from '@lucide/svelte/icons/webhook';
 
@@ -144,7 +143,8 @@
 		{ id: 'modulo-de-uso', etiqueta: 'Módulo de uso', icono: LayoutGrid, alSeleccionar: () => goto('/uso') },
 		// Conectores (2026-12-04): una página con las APIs de terceros de la organización, dadas de alta con su especificación OpenAPI.
 		{ id: 'conectores', etiqueta: 'Conectores', icono: Plug, alSeleccionar: () => goto('/conectores') },
-		{ id: 'auditoria-y-trazabilidad', etiqueta: 'Auditoria y trazabilidad', icono: Waypoints, alSeleccionar: undefined },
+		// «Auditoría y trazabilidad» quitada del menú por ahora (Moibe, 2026-12-08: «ya que no está en uso»): no tenía pantalla. Para volverla, regresar
+		// esta línea (y el import de `Waypoints`): { id: 'auditoria-y-trazabilidad', etiqueta: 'Auditoria y trazabilidad', icono: Waypoints, alSeleccionar: undefined },
 		// Agregada el 2026-09-23. Va al final del menú, que es donde la pone la
 		// captura del diseño, y con la pieza de rompecabezas que ahí se ve —no una
 		// llave, aunque semánticamente pegaría más.
