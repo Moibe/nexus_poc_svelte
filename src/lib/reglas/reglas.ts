@@ -1159,8 +1159,17 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
 const dosCifras = (n: number | string) => String(n).padStart(2, '0');
 
 /** `2020-03-15`, `15/03/2020` y «15 de marzo de 2020» son la misma fecha. `null` si no se reconoce. */
+/**
+ * La hora al final de una fecha (ya en minúsculas), con su zona si la trae: «T12:00», « 12:00:05», « 12:00 h», « 3:15 p.m.», « 12:00 hrs»,
+ * «Z», «-06:00», « (UTC-06:00)», « UTC-6», « GMT+1». La misma que entiende el back (`transformaciones._HORA_AL_FINAL`).
+ */
+const HORA_AL_FINAL =
+	/[t ]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?: ?(?:[ap]\.? ?m\.?|hrs?\.?|h\.?))?(?: ?(?:z|\(? ?(?:utc|gmt)? ?[+-]\d{1,2}(?::?\d{2})? ?\)?|\(? ?(?:utc|gmt) ?\)?))?$/;
+
 function aFecha(s: string): string | null {
-	const t = textoLimpio(s);
+	// INC-01 (reporte de Alexis del 3-dic): «29/04/2023 12:00 h (UTC-06:00)» no se entendía y «Entre» lo daba fuera de rango. Se queda el día como
+	// lo dice el documento: la hora y la zona no cuentan.
+	const t = textoLimpio(s).replace(HORA_AL_FINAL, '').trim();
 	let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t);
 	if (m) return `${m[1]}-${dosCifras(m[2])}-${dosCifras(m[3])}`;
 	m = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(t);
