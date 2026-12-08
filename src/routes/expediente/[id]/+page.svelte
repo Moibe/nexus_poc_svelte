@@ -315,7 +315,8 @@
 	<!-- ── Documentos: lo que el expediente reúne ── -->
 	<div role="tabpanel" id="panel-documentos" aria-labelledby="pestana-documentos" data-testid="panel-documentos" hidden={pestana !== 'documentos'}>
 		{#if expediente.documentos.length > 0 || data.puedeOrganizar}
-			<!-- En un teléfono el buscador ocupa su renglón y debajo van «Ordenar» y «Subir archivos» (la raya entre ellos solo se pinta cuando caben en uno). -->
+			<!-- Buscador, «Subir documentos» a su lado (Moibe, 2026-12-08: «pásalo a la izquierda, a lado de buscar documentos»), raya y «Ordenar».
+			     En un teléfono el buscador ocupa su renglón y debajo van los botones (la raya solo se pinta cuando caben en uno). -->
 			<div class="mt-3 flex flex-wrap items-center gap-2">
 				{#if expediente.documentos.length > 0}
 					<div class="flex h-9 min-w-0 flex-1 basis-48 items-center gap-3 rounded-lg border border-border bg-background px-3 sm:w-58.5 sm:flex-none">
@@ -329,13 +330,10 @@
 							class="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
 						/>
 					</div>
-					<span class="hidden h-9 w-px bg-border sm:block" aria-hidden="true"></span>
-					<OrdenarMenu valor={orden} opciones={OPCIONES_ORDEN_DOCUMENTOS} alCambiar={(valor) => (orden = valor)} testid="ordenar-documentos" />
 				{/if}
-				<!-- Subir archivos a ESTE expediente (2026-10-30): solo quien organiza. Está también con el expediente vacío, que es justo donde más hace falta. -->
+				<!-- Subir documentos a ESTE expediente (2026-10-30): solo quien organiza. Está también con el expediente vacío, que es justo donde más hace falta. -->
 				{#if data.puedeOrganizar}
 					<Button
-						class="ml-auto"
 						data-testid="subir-archivos-expediente"
 						onclick={() => {
 							aviso = null;
@@ -345,6 +343,10 @@
 						<Upload class="size-4" />
 						Subir documentos
 					</Button>
+				{/if}
+				{#if expediente.documentos.length > 0}
+					<span class="hidden h-9 w-px bg-border sm:block" aria-hidden="true"></span>
+					<OrdenarMenu valor={orden} opciones={OPCIONES_ORDEN_DOCUMENTOS} alCambiar={(valor) => (orden = valor)} testid="ordenar-documentos" />
 				{/if}
 			</div>
 		{/if}
