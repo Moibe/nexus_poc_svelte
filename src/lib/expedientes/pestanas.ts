@@ -2,8 +2,8 @@
  * Las tres pestañas de un expediente abierto (2026-12-04, Moibe: «me gustaría hacer una división en pestañas: en una quiero solo poder ver los
  * expedientes, la otra tendrá las ejecuciones y lo relacionado a eso, y la 3ra será donde podremos hacer preguntas»).
  *
- * - **Documentos**: los archivos del expediente, con su buscador, «Ordenar» y «Subir archivos».
- * - **Ejecuciones**: ejecutar un proceso sobre el expediente y su historial.
+ * - **Documentos**: los archivos del expediente, con «Subir documentos», su buscador y «Ordenar».
+ * - **Procesos** (id `ejecuciones`; se llamaba «Ejecuciones» hasta el 2026-12-08): ejecutar un proceso sobre el expediente y su historial.
  * - **Preguntar**: la búsqueda en lenguaje natural acotada a este expediente (NEX-612), que antes abría un panel lateral.
  *
  * La pestaña vive en la dirección (`?pestana=ejecuciones`), así que recargar la página o compartir el enlace la conserva. «Documentos» es la de
@@ -17,7 +17,8 @@ export type PestanaDeExpediente = 'documentos' | 'ejecuciones' | 'preguntar';
 
 export const PESTANAS_DE_EXPEDIENTE: { id: PestanaDeExpediente; etiqueta: string }[] = [
 	{ id: 'documentos', etiqueta: 'Documentos' },
-	{ id: 'ejecuciones', etiqueta: 'Ejecuciones' },
+	// Se lee «Procesos» (Moibe, 2026-12-08); el id y `?pestana=ejecuciones` no cambian, así los enlaces que ya existen siguen abriéndola.
+	{ id: 'ejecuciones', etiqueta: 'Procesos' },
 	{ id: 'preguntar', etiqueta: 'Preguntar' }
 ];
 
