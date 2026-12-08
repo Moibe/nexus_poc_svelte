@@ -20,6 +20,8 @@
 	 * extraer» y lo que leyó la extracción nueva), y lo que NO se pudo conservar sale como aviso al final, con su motivo (`avisoDeCorreccionesSinTrasladar`).
 	 */
 	import { Dialog as DialogPrimitive } from 'bits-ui';
+	import { invalidateAll } from '$app/navigation';
+	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import Download from '@lucide/svelte/icons/download';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import ScanText from '@lucide/svelte/icons/scan-text';
@@ -32,7 +34,7 @@
 	import { avisarExito } from '$lib/state/avisos.svelte';
 	import { descargarBlob, descargarPdf, sinExtension } from '$lib/documentos/descargar';
 	import { construirInformeDeDatos, revisionDeCampos, type Campo, type Datos } from '$lib/expedientes/datosExtraidos';
-	import { fechaCorta, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
+	import { fechaCorta, textoDeVerificacion, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 
 	/**
 	 * `contexto` es de dónde se abrió, para la migaja de arriba («Archivos procesados» por omisión) y, si viene, el expediente que sale en el informe. `detalle` es el documento
@@ -98,6 +100,50 @@
 		if (fallidos === 0) cerrar();
 	}
 
+	/**
+	 * «Marcar como verificado» (0027, Moibe, 2026-12-08): guarda lo escrito y da por verificado el documento en su extracción vigente. Si algún campo pedía
+	 * revisión queda «Verificado»; si nada la pedía, «Verificado sin solicitud». La página se pone al día para que la columna «Verificación» lo diga.
+	 */
+	let verificando = $state(false);
+	let errorVerificar = $state('');
+	/** La verificación vigente, según lo que trajo la página (y lo que contestó el servidor al verificar aquí). */
+	let verificacion = $state<VerificacionDeDocumento | null>(null);
+	const textoVerificacion = $derived(textoDeVerificacion(verificacion));
+	async function marcarVerificado() {
+		if (!documento || verificando || guardandoTodo) return;
+		errorVerificar = '';
+		verificando = true;
+		try {
+			if (corregir && cambiosSinGuardar > 0) {
+				const { fallidos } = await corregir.guardarTodo();
+				if (fallidos > 0) {
+					errorVerificar = 'Primero corrige lo que no se pudo guardar.';
+					return;
+				}
+			}
+			const r = await fetch(`/api/documentos/${encodeURIComponent(documento.id)}/datos/verificacion`, { method: 'POST' });
+			const cuerpo = await r.json().catch(() => null);
+			if (!r.ok || !cuerpo) {
+				errorVerificar = cuerpo?.mensaje ?? cuerpo?.message ?? cuerpo?.detail ?? 'No se pudo marcar como verificado. Intenta de nuevo.';
+				return;
+			}
+			verificacion = cuerpo as VerificacionDeDocumento;
+			avisarExito(
+				'Documento verificado',
+				verificacion.estado === 'verificado_sin_solicitud'
+					? `«${documento.nombre}» quedó como verificado sin solicitud: ningún campo pedía verificación.`
+					: `«${documento.nombre}» quedó como verificado.`
+			);
+			corregidosEnLaSesion = 0;
+			cerrar();
+			await invalidateAll();
+		} catch {
+			errorVerificar = 'No se pudo contactar al servidor. Revisa tu conexión e intenta de nuevo.';
+		} finally {
+			verificando = false;
+		}
+	}
+
 	function descartarYCerrar() {
 		corregir?.descartarTodo();
 		preguntarAlCerrar = false;
@@ -150,6 +196,8 @@
 		cambiosSinGuardar = 0;
 		preguntarAlCerrar = false;
 		corregidosEnLaSesion = 0;
+		errorVerificar = '';
+		verificacion = doc?.detalle?.verificacion ?? null;
 		if (!doc) return;
 		let vigente = true;
 		fetch(`/api/documentos/${encodeURIComponent(doc.id)}/datos`)
@@ -267,6 +315,18 @@
 				{#if errorDescarga}
 					<p class="mt-2 text-xs text-destructive" role="alert" data-testid="error-descarga-datos">{errorDescarga}</p>
 				{/if}
+				{#if vista === 'revisar' && (textoVerificacion || errorVerificar)}
+					<div class="mt-2 flex flex-col gap-1 text-xs">
+						{#if textoVerificacion && verificacion?.estado !== 'requiere_verificacion'}
+							<p class="flex items-center gap-1 text-emerald-700 dark:text-emerald-300" data-testid="ya-verificado">
+								<BadgeCheck class="size-3.5 shrink-0" aria-hidden="true" />{textoVerificacion.etiqueta}. {textoVerificacion.ayuda}
+							</p>
+						{/if}
+						{#if errorVerificar}
+							<p class="text-destructive" role="alert" data-testid="error-verificar">{errorVerificar}</p>
+						{/if}
+					</div>
+				{/if}
 			</div>
 
 			<!-- Abajo, «Descargar» baja lo que se está viendo (PDF o JSON), como en el detalle de las bandejas. -->
@@ -288,7 +348,20 @@
 						{/if}
 						<Button type="button" variant="link" class="h-9.5 px-4 dark:text-blue-300" data-testid="cerrar-revisar" onclick={pedirCerrar}>Cerrar</Button>
 					{/if}
-					<Button type="button" class="h-9.5 gap-2 px-4" data-testid="guardar-y-cerrar" disabled={guardandoTodo} onclick={guardarYCerrar}>
+					<!-- Da por verificado el documento entero (guarda antes lo escrito). Con campos sin corregir, quien lo pulsa los da por buenos. -->
+					<Button
+						type="button"
+						variant="outline"
+						class="h-9.5 gap-2 px-4"
+						data-testid="marcar-verificado"
+						disabled={verificando || guardandoTodo}
+						title={porRevisar > 0 ? `Da por buenos los ${porRevisar === 1 ? 'datos; 1 campo pide' : `datos; ${porRevisar} campos piden`} revisión` : 'Ningún campo pide revisión: quedará como verificado sin solicitud'}
+						onclick={marcarVerificado}
+					>
+						{#if verificando}<LoaderCircle class="size-4 animate-spin" />{:else}<BadgeCheck class="size-4" />{/if}
+						Marcar como verificado
+					</Button>
+					<Button type="button" class="h-9.5 gap-2 px-4" data-testid="guardar-y-cerrar" disabled={guardandoTodo || verificando} onclick={guardarYCerrar}>
 						{#if guardandoTodo}<LoaderCircle class="size-4 animate-spin" />{/if}
 						Guardar y cerrar
 					</Button>

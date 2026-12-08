@@ -47,7 +47,54 @@ export type DocumentoDeExpediente = {
 	 * pruebas de los dos lados por una palabra): lo que cambió son los textos, y «Duplicado» ahora dice otra cosa (ver `archivosRepetidos`).
 	 */
 	duplicado?: boolean;
+	/** Solo al ver UN expediente: la columna «Verificación» (0027, Moibe, 2026-12-08). `null` si no tiene datos extraídos; falta en un servidor anterior. */
+	verificacion?: VerificacionDeDocumento | null;
 };
+
+/**
+ * La verificación de un documento, como la calcula nexus_back al leer el expediente (Moibe, 2026-12-08: «ya sea que requiere verificación, ya fue
+ * verificado, o verificado sin petición de verificación»). Un campo PIDE verificación si vino sin valor o con confianza menor a su umbral (75 si no tiene),
+ * igual que en «Revisar campos».
+ *  - `requiere_verificacion`: hay campos que la piden y nadie la ha dado (`pendientes` dice cuántos);
+ *  - `verificado`: alguien lo verificó y la extracción lo pedía, o se corrigió todo lo que lo pedía (`porCorrecciones`);
+ *  - `verificado_sin_solicitud`: nada lo pedía y alguien lo verificó igual;
+ *  - `sin_pendientes`: nada lo pide y nadie lo ha verificado.
+ * Volver a extraer el documento lo deja sin verificar.
+ */
+export type EstadoDeVerificacion = 'requiere_verificacion' | 'verificado' | 'verificado_sin_solicitud' | 'sin_pendientes';
+
+export type VerificacionDeDocumento = {
+	estado: EstadoDeVerificacion;
+	/** Cuántos campos siguen pidiendo revisión sin corregir. */
+	pendientes: number;
+	/** Cuántos la pidieron en esta extracción, abiertos o ya corregidos. */
+	solicitados: number;
+	verificadoEn: string | null;
+	verificadoPorNombre: string | null;
+	porCorrecciones: boolean;
+};
+
+/** Lo que dice la columna, y su ayuda al pasar el cursor. */
+export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefined): { etiqueta: string; ayuda: string } | null {
+	if (!v) return null;
+	const quien = (pre: string) => [v.verificadoPorNombre && `${pre} ${v.verificadoPorNombre}`, v.verificadoEn && `el ${fechaCorta(v.verificadoEn)}`].filter(Boolean).join(' ');
+	const campos = (n: number) => (n === 1 ? '1 campo' : `${n} campos`);
+	switch (v.estado) {
+		case 'requiere_verificacion':
+			return { etiqueta: 'Requiere verificación', ayuda: `${campos(v.pendientes)} sin valor o con confianza menor a su umbral. Revísalos en Detalle › Revisar campos.` };
+		case 'verificado':
+			return {
+				etiqueta: 'Verificado',
+				ayuda: v.porCorrecciones
+					? `Se corrigió todo lo que pedía revisión. Corregido ${quien('por')}.`.replace(' .', '.')
+					: `Pedía verificación (${campos(v.solicitados)}). Verificado ${quien('por')}.`.replace(' .', '.')
+			};
+		case 'verificado_sin_solicitud':
+			return { etiqueta: 'Verificado sin solicitud', ayuda: `Nada pedía verificación y se verificó igual. Verificado ${quien('por')}.`.replace(' .', '.') };
+		default:
+			return null;
+	}
+}
 
 /** Un tipo documental del que un expediente trae DOS O MÁS documentos, con esos documentos (nexus_back lo llama `duplicados`; en pantalla, «tipo documental repetido»). */
 export type DuplicadoDeTipo = { tipoId: string; tipoNombre: string | null; documentos: { id: string; nombre: string | null }[] };
