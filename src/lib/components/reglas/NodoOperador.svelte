@@ -4,8 +4,10 @@
 	 * (`OPERADORES`):
 	 *
 	 *   · de COMPARACIÓN (igual, distinto, contiene, parecido, mayor, menor y sus «o igual», entre): sus entradas reciben VALORES: un campo de
-	 *     un documento, un valor fijo, o el número que entrega `Cantidad`, `Suma` o `Días entre fechas`. Dan pasa / no pasa. «Entre» tiene tres
-	 *     (Valor, Desde, Hasta).
+	 *     un documento, un valor fijo, o el número que entrega `Cantidad`, `Suma`, `Días entre fechas` o una cuenta. Dan pasa / no pasa. «Entre»
+	 *     tiene tres (Valor, Desde, Hasta).
+	 *   · CUENTAS (NEX-647, 2026-12-10: Sumar, Restar, Multiplicar, Dividir y «Porcentaje de»): reciben dos números y entregan el que sale, para que
+	 *     lo compare otra regla o entre a otra cuenta. Si no hay número (una entrada que no lo es, dividir entre cero) lo dicen.
 	 *   · de FECHAS: «Antigüedad contra hoy» (2026-11-10) recibe una fecha; su máximo y su unidad («3 meses») se eligen en el nodo, y el «hoy» con
 	 *     que se prueba también se escribe ahí (al ejecutar, es el día de la ejecución). «Días entre fechas» (NEX-645, 2026-12-10) recibe dos
 	 *     («Desde» y «Hasta») y no da pasa / no pasa: entrega el número de días que hay de una a otra, para que otra regla lo compare. «Fechas con
@@ -54,6 +56,7 @@
 		reglasRepetidas,
 		tipoDeRegla,
 		textoDeAntiguedad,
+		textoDeCuenta,
 		textoDeDiasEntre,
 		textoDeParecido,
 		textoDeTolerancia,
@@ -142,6 +145,18 @@
 		} else toleranciaEscrita = String(tolerancia);
 	}
 
+	// Las cuentas (NEX-647: Sumar, Restar, Multiplicar, Dividir, Porcentaje de): no tienen nada propio que configurar. Lo que dieron —o por qué no se
+	// pudo calcular: una entrada que no es número, dividir entre cero— llega por el contexto.
+	const esCuenta = $derived(def?.grupo === 'calculo');
+	const medidaDeCuenta = $derived(evaluado.cuentas?.[id]);
+	/** ¿Alguna entrada viene de otra regla que todavía no tiene su número? Entonces no hay nada que escribir aquí: falta lo de aquélla. */
+	const esperaOtraRegla = $derived(
+		(def?.entradas ?? []).some((e) => {
+			const o = origenDe(e.id);
+			return o?.clase === 'regla' && o.estado !== 'listo';
+		})
+	);
+
 	// «Igual a» (NEX-579): la casilla «Ignorar mayúsculas, acentos, guiones y espacios» vive en el nodo y se guarda con la regla.
 	const esIgual = $derived(def?.clave === 'igual');
 	const ignorar = $derived(ignoraEscritura(data));
@@ -173,9 +188,15 @@
 			case 'listo':
 				// «Días entre fechas» dice su número con la unidad y, si sale 0 o negativo, por qué («Hasta» es anterior a «Desde»).
 				if (esDiasEntre && medidaDeDias) return textoDeDiasEntre(medidaDeDias);
+				if (esCuenta && medidaDeCuenta) return textoDeCuenta(def.clave, medidaDeCuenta);
 				return `Resultado: ${valorDeSalida ?? ''}`;
 			case 'sin_valores': {
 				if (esLogico) return 'Falta el veredicto de alguna regla';
+				// Una cuenta sin número dice por qué: una entrada que no es número, dividir entre cero, o que lo de otra regla todavía no llega.
+				if (esCuenta) {
+					if (medidaDeCuenta?.motivo) return textoDeCuenta(def.clave, medidaDeCuenta);
+					return esperaOtraRegla ? 'Todavía no llega el número de la regla conectada' : 'Escribe un número de ejemplo en cada entrada';
+				}
 				// Con las dos fechas puestas y sin número, es que una no se entiende (o no existe, como el 31 de abril): se dice cuál.
 				if (esDiasEntre) return medidaDeDias?.motivo ? textoDeDiasEntre(medidaDeDias) : 'Escribe una fecha de ejemplo en cada entrada';
 				if (esTolerancia) return 'Escribe una fecha de ejemplo en cada entrada';
@@ -196,6 +217,7 @@
 				if (def.grupo === 'lista') return def.entradas.length === 1 ? 'Conecta una lista' : 'Conecta una lista y un valor';
 				if (esAntiguedad) return 'Conecta un campo de fecha o un valor fijo';
 				if (esDiasEntre || esTolerancia) return 'Conecta un campo de fecha o un valor fijo a cada entrada';
+				if (esCuenta) return 'Conecta un número a cada entrada: un campo, un valor fijo u otra cuenta';
 				if (esTieneValor) return 'Conecta el campo que debe venir lleno';
 				return 'Conecta un campo o un valor fijo a cada entrada';
 		}
@@ -427,7 +449,7 @@
 				type="source"
 				position={Position.Right}
 				id={SALIDA_RESULTADO}
-				title={entregaValor ? 'El número que calculó: conéctalo a una comparación' : 'Resultado de la regla: conéctalo a un operador lógico (Y, O, No o Implica)'}
+				title={entregaValor ? 'El número que calculó: conéctalo a una comparación o a una cuenta' : 'Resultado de la regla: conéctalo a un operador lógico (Y, O, No o Implica)'}
 			/>
 		</div>
 	</div>

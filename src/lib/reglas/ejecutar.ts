@@ -56,6 +56,7 @@ import {
 	operadorDe,
 	salidaDeCampo,
 	textoDeAntiguedad,
+	textoDeCuenta,
 	textoDeDiasEntre,
 	textoDeParecido,
 	textoDeTolerancia,
@@ -413,6 +414,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 		const dias = ev.diasEntre[n.id];
 		// «Fechas con tolerancia» (NEX-646) ya decidida: cuántos días hay entre sus dos fechas y con qué tolerancia (o cuál no se entiende).
 		const tolerancia = ev.tolerancias[n.id];
+		// Una cuenta (NEX-647) con sus dos números: lo que dio o, si no pudo, por qué (una entrada que no es número, dividir entre cero).
+		const cuenta = ev.cuentas[n.id];
 		const entradas = [
 			...entradasDe(n, aristas, nodos, tipos, ev),
 			// «Antigüedad contra hoy»: su máximo y el hoy de la ejecución no llegan por cable, pero también se compararon.
@@ -444,6 +447,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 			// «Días entre fechas» lo dice con su unidad («Resultado: 12 días») y, cuando no hay número, con el porqué («la fecha de «Desde» no se entiende»).
 			texto: dias
 				? textoDeDiasEntre(dias)
+				: cuenta
+					? textoDeCuenta(def.clave, cuenta)
 				: tolerancia && (estado === 'pasa' || estado === 'no_pasa')
 					? textoDeTolerancia(estado, tolerancia)
 				: estado === 'pasa'

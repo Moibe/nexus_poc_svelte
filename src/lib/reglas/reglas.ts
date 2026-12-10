@@ -9,7 +9,8 @@
  * conexión viaja un CAMPO (no el documento entero) y su tipo de dato decide qué se puede comparar.
  *
  * Por un cable puede viajar:
- *   · un VALOR: un campo suelto, un valor fijo escrito en el lienzo, o el número que entrega una regla (`Cantidad`, `Suma`, `Días entre fechas`);
+ *   · un VALOR: un campo suelto, un valor fijo escrito en el lienzo, o el número que entrega una regla (`Cantidad`, `Suma`, `Días entre fechas`,
+ *     las cuentas);
  *   · una LISTA de valores: un campo «1 a N» o una columna de un grupo que se repite;
  *   · las FILAS de un grupo que se repite (solo para contarlas);
  *   · un VEREDICTO (pasa / no pasa): lo que entrega una comparación, una pregunta por un documento o un operador lógico;
@@ -17,7 +18,9 @@
  *     expediente lo trae (`Existe documento`).
  *
  * Los operadores de COMPARACIÓN (igual, distinto, contiene, parecido, mayor, mayor o igual, menor, menor o igual) reciben dos valores y dan un
- * veredicto; «Entre» (2026-11-10) recibe TRES —el valor y sus dos límites— y es el único con una tercera entrada (`c`). Los de FECHAS:
+ * veredicto; «Entre» (2026-11-10) recibe TRES —el valor y sus dos límites— y es el único con una tercera entrada (`c`). Las CUENTAS (NEX-647,
+ * 2026-12-10: sumar, restar, multiplicar, dividir y «Porcentaje de») reciben dos números y entregan el que sale, para compararlo o seguir
+ * calculando. Los de FECHAS:
  * «Antigüedad contra hoy» (2026-11-10) recibe UNA fecha y la mide contra el día de hoy con el máximo de su nodo («3 meses»), y «Días entre
  * fechas» (NEX-645, 2026-12-10) recibe DOS y entrega cuántos días hay de la primera a la segunda: un número que otra regla compara, y «Fechas con
  * tolerancia» (NEX-646, 2026-12-10) recibe DOS y pasa si coinciden o se llevan, como máximo, los días de tolerancia de su nodo. Los de LISTAS
@@ -581,6 +584,11 @@ export type ClaveOperador =
 	| 'antiguedad'
 	| 'dias_entre'
 	| 'fechas_tolerancia'
+	| 'sumar'
+	| 'restar'
+	| 'multiplicar'
+	| 'dividir'
+	| 'porcentaje'
 	| 'cantidad'
 	| 'suma'
 	| 'alguno'
@@ -606,7 +614,7 @@ export type DefOperador = {
 	descripcionEnNodo?: string;
 	/** Lo que se dibuja en el nodo y en la paleta (si el operador no tiene ícono propio, ver `SimboloDeOperador.svelte`). */
 	simbolo: string;
-	grupo: 'comparacion' | 'fecha' | 'lista' | 'documento' | 'logico';
+	grupo: 'comparacion' | 'calculo' | 'fecha' | 'lista' | 'documento' | 'logico';
 	/** Lo que entrega: un pasa / no pasa, o un VALOR (un número) que otra regla puede comparar. */
 	salida: 'veredicto' | 'valor';
 	entradas: readonly { id: Entrada; etiqueta: string; acepta: Acepta }[];
@@ -639,6 +647,8 @@ const SI_ENTONCES = [
 	{ id: 'a', etiqueta: 'Si (condición)', acepta: 'veredicto' },
 	{ id: 'b', etiqueta: 'Entonces (debe pasar)', acepta: 'veredicto' }
 ] as const;
+/** Lo que dicen en el nodo todas las cuentas (NEX-647) después de su operación: su número no decide nada por sí mismo. */
+const CONECTA_LA_CUENTA = 'Conecta su resultado a una comparación o a otra cuenta.';
 
 /** Los operadores que ofrece la paleta, en el orden en que se muestran. */
 export const OPERADORES: readonly DefOperador[] = [
@@ -811,6 +821,91 @@ export const OPERADORES: readonly DefOperador[] = [
 		textoPasa: 'Pasa: las fechas coinciden dentro de la tolerancia',
 		textoNoPasa: 'No pasa: las fechas difieren más que la tolerancia'
 	},
+	// Las CUENTAS (NEX-647 «BS-22», Moibe, 2026-12-10: «ahora sigue con BS-22»). En el reporte de Alexis las reglas RF-14 y RF-16 de Fianzas no se
+	// podían armar: el motor no sabía operar dos campos entre sí (sumar, restar, sacar un porcentaje) para comparar lo que sale; «Suma» solo suma los
+	// valores de UNA lista. Cada una recibe dos números (un campo de número o de moneda, un valor fijo de número o lo que entregó otra regla) y no
+	// decide nada: ENTREGA su resultado, como «Días entre fechas», para que lo compare otra regla, entre a otra cuenta o quede en un «Valor final».
+	// Así se arman «Activo total − Pasivo total = Capital contable» o «el capital debe ser al menos el 10 % del monto». Se calculan en `evaluarCuenta`.
+	{
+		clave: 'sumar',
+		etiqueta: 'Sumar',
+		simbolo: '+',
+		grupo: 'calculo',
+		salida: 'valor',
+		descripcion: 'Suma dos números.',
+		descripcionEnNodo: `Suma los dos números. ${CONECTA_LA_CUENTA}`,
+		entradas: [
+			{ id: 'a', etiqueta: 'Valor', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Más', acepta: 'valor' }
+		],
+		familias: ['numero'],
+		textoPasa: '',
+		textoNoPasa: ''
+	},
+	{
+		clave: 'restar',
+		etiqueta: 'Restar',
+		simbolo: '−',
+		grupo: 'calculo',
+		salida: 'valor',
+		descripcion: 'Resta un número a otro.',
+		descripcionEnNodo: `Le resta el segundo número al primero. ${CONECTA_LA_CUENTA}`,
+		entradas: [
+			{ id: 'a', etiqueta: 'Valor', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Menos', acepta: 'valor' }
+		],
+		familias: ['numero'],
+		textoPasa: '',
+		textoNoPasa: ''
+	},
+	{
+		clave: 'multiplicar',
+		etiqueta: 'Multiplicar',
+		simbolo: '×',
+		grupo: 'calculo',
+		salida: 'valor',
+		descripcion: 'Multiplica dos números.',
+		descripcionEnNodo: `Multiplica los dos números. ${CONECTA_LA_CUENTA}`,
+		entradas: [
+			{ id: 'a', etiqueta: 'Valor', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Por', acepta: 'valor' }
+		],
+		familias: ['numero'],
+		textoPasa: '',
+		textoNoPasa: ''
+	},
+	{
+		clave: 'dividir',
+		etiqueta: 'Dividir',
+		simbolo: '÷',
+		grupo: 'calculo',
+		salida: 'valor',
+		descripcion: 'Divide un número entre otro.',
+		descripcionEnNodo: `Divide el primer número entre el segundo. ${CONECTA_LA_CUENTA}`,
+		entradas: [
+			{ id: 'a', etiqueta: 'Valor', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Dividido entre', acepta: 'valor' }
+		],
+		familias: ['numero'],
+		textoPasa: '',
+		textoNoPasa: ''
+	},
+	{
+		clave: 'porcentaje',
+		etiqueta: 'Porcentaje de',
+		simbolo: '%',
+		grupo: 'calculo',
+		salida: 'valor',
+		descripcion: 'Saca un porcentaje de un número: el 10 % de 1000 es 100.',
+		descripcionEnNodo: `Saca el porcentaje indicado del valor: el 10 % de 1000 es 100. ${CONECTA_LA_CUENTA}`,
+		entradas: [
+			{ id: 'a', etiqueta: 'Porcentaje', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Del valor', acepta: 'valor' }
+		],
+		familias: ['numero'],
+		textoPasa: '',
+		textoNoPasa: ''
+	},
 	{
 		clave: 'cantidad',
 		etiqueta: 'Cantidad',
@@ -938,6 +1033,7 @@ export const OPERADORES: readonly DefOperador[] = [
 /** Los grupos de la paleta, en orden. */
 export const GRUPOS_DE_OPERADORES = [
 	{ clave: 'comparacion', titulo: 'Comparan valores' },
+	{ clave: 'calculo', titulo: 'Hacen cuentas' },
 	{ clave: 'fecha', titulo: 'Fechas' },
 	{ clave: 'lista', titulo: 'Operan listas' },
 	{ clave: 'documento', titulo: 'Revisan el expediente' },
@@ -1085,6 +1181,7 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 		if (def.clave === 'tiene_valor') return '«Tiene valor» revisa un campo, no un documento entero: para saber si el expediente lo trae, usa «Existe documento».';
 		// «Días entre fechas» y «Fechas con tolerancia» solo reciben fechas sueltas: sus rechazos propios (éste y los de más abajo) lo dicen con sus palabras.
 		if (RECIBEN_FECHAS.has(def.clave)) return `«${def.etiqueta}» recibe fechas, no un documento entero: conecta uno de sus campos de fecha.`;
+		if (def.grupo === 'calculo') return `«${def.etiqueta}» hace cuentas con números, no con un documento entero: conecta uno de sus campos de número o de moneda.`;
 		return acepta === 'veredicto'
 			? `«${def.etiqueta}» combina resultados de otras reglas, no documentos: conecta antes el documento a «Existe documento».`
 			: acepta === 'lista'
@@ -1101,6 +1198,12 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 			// A estos dos no les sirve lo que los otros rechazos aconsejan (un operador lógico, o el número de «Cantidad»): solo una fecha.
 			if (fuente.forma === 'veredicto') return `«${def.etiqueta}» recibe fechas, no el pasa / no pasa de una regla: conecta un campo de fecha o un valor fijo.`;
 			return `Es ${fuente.forma === 'lista' ? 'una lista de valores' : 'un grupo de filas'} y «${def.etiqueta}» necesita una sola fecha en cada entrada: conecta un campo de fecha que no se repita o un valor fijo.`;
+		}
+		if (def.grupo === 'calculo' && fuente.forma !== 'valor') {
+			// Las cuentas (NEX-647) operan dos números sueltos: lo que se le puede sacar a una lista o a un grupo es su total o cuántos son.
+			if (fuente.forma === 'veredicto') return `«${def.etiqueta}» hace cuentas con números, no con el pasa / no pasa de una regla: conecta un campo de número, un valor fijo o el número que calculó otra regla.`;
+			if (fuente.forma === 'lista') return `Es una lista de valores y «${def.etiqueta}» necesita un solo número en cada entrada: pásala antes por «Suma» o «Cantidad».`;
+			return `Es un grupo de filas y «${def.etiqueta}» necesita un solo número en cada entrada: cuéntalas con «Cantidad» o suma una de sus columnas con «Suma».`;
 		}
 		switch (fuente.forma) {
 			case 'valor':
@@ -1215,6 +1318,9 @@ export function motivoDeRechazo(
 	const noServe = noLeSirve(fuente, entrada.acepta, def);
 	if (noServe) return noServe;
 	if (fuente.forma !== 'veredicto' && fuente.forma !== 'filas' && fuente.familia && !def.familias.includes(fuente.familia)) {
+		if (def.grupo === 'calculo') {
+			return `«${def.etiqueta}» hace cuentas con números y esto es ${NOMBRE_DE_FAMILIA[fuente.familia]}: conecta un campo de número o de moneda, un valor fijo de número o el número que calculó otra regla.`;
+		}
 		return `«${def.etiqueta}» solo trabaja con ${def.familias.map((f) => PLURAL_DE_FAMILIA[f]).join(' y ')}.`;
 	}
 
@@ -1226,10 +1332,12 @@ export function motivoDeRechazo(
 		const suya = fuenteDeConexion(aristaOtra, nodos, tipos);
 		if (typeof suya === 'string') continue;
 		if (aristaOtra.source === c.source && (aristaOtra.sourceHandle ?? '') === (c.sourceHandle ?? '')) {
-			if (origen.type === NODO_TIPO) return 'Las dos entradas serían el mismo campo: no habría nada que comparar.';
-			if (origen.type === NODO_CONSTANTE) return 'Las dos entradas serían el mismo valor fijo: no habría nada que comparar.';
-			if (origen.type === NODO_CONSULTA) return 'Las dos entradas serían el mismo dato de la misma consulta: no habría nada que comparar.';
-			return 'Las dos entradas serían la misma regla: no habría nada que combinar.';
+			// Una cuenta (NEX-647) con el mismo dato en las dos entradas tampoco sirve: para el doble de algo está «Multiplicar» por un valor fijo.
+			const que = def.grupo === 'calculo' ? 'calcular' : 'comparar';
+			if (origen.type === NODO_TIPO) return `Las dos entradas serían el mismo campo: no habría nada que ${que}.`;
+			if (origen.type === NODO_CONSTANTE) return `Las dos entradas serían el mismo valor fijo: no habría nada que ${que}.`;
+			if (origen.type === NODO_CONSULTA) return `Las dos entradas serían el mismo dato de la misma consulta: no habría nada que ${que}.`;
+			return def.grupo === 'calculo' ? 'Las dos entradas serían la misma regla: no habría nada que calcular.' : 'Las dos entradas serían la misma regla: no habría nada que combinar.';
 		}
 		if (fuente.familia && suya.familia && fuente.familia !== suya.familia) {
 			return `No se puede comparar ${NOMBRE_DE_FAMILIA[fuente.familia]} con ${NOMBRE_DE_FAMILIA[suya.familia]}.`;
@@ -1373,7 +1481,7 @@ function llaveDeComparacion(familia: Familia, s: string): string {
  */
 export type Veredicto = 'pasa' | 'no_pasa' | 'sin_valores' | 'sin_conexion';
 
-/** Lo mismo, más `listo`: una regla que entrega un VALOR (Cantidad, Suma, Días entre fechas) no «pasa», ya calculó su número. */
+/** Lo mismo, más `listo`: una regla que entrega un VALOR (Cantidad, Suma, Días entre fechas, las cuentas) no «pasa», ya calculó su número. */
 export type Estado = Veredicto | 'listo';
 
 /**
@@ -1553,6 +1661,103 @@ export function evaluarFechasConTolerancia(a: string, b: string, tolerancia: num
 }
 
 /**
+ * Lo que salió de una cuenta (NEX-647) que ya recibió sus dos números: el resultado (`valor`, el mismo texto que entrega a quien lo lea) o por qué no
+ * hubo (`motivo`): una de las dos entradas no es un número, se quiso dividir entre cero o el resultado no cabe.
+ */
+export type MedidaDeCuenta = { valor?: string; motivo?: 'a_no_es_numero' | 'b_no_es_numero' | 'entre_cero' | 'demasiado_grande' };
+
+/** El tope de lo que entrega una cuenta (mil billones): más allá ya no se llevan los centavos exactos, y ninguna regla de negocio llega ahí. */
+export const TOPE_DE_CUENTA = 1e15;
+
+/**
+ * Un resultado como texto, para entregárselo a la siguiente regla: sin el ruido de los decimales de la computadora (0.1 + 0.2 da 0.30000000000000004;
+ * aquí, «0.3»), sin ceros de más y sin notación científica («1e-7» no lo entendería `aNumero`). Lleva `decimales` como mucho (10 si no se dice), y
+ * nunca más de 15 cifras en total: es lo que un número de la computadora guarda sin ruido (con 10 decimales, el 70 % de 12,500,000.50 salía
+ * 8750000.3499999996).
+ */
+export function numeroComoTexto(n: number, decimales = 10): string {
+	const enteras = Math.abs(n) < 1 ? 0 : String(Math.trunc(Math.abs(n))).length;
+	const texto = n.toFixed(Math.max(0, Math.min(decimales, 10, 15 - enteras)));
+	const sinCeros = texto.includes('.') ? texto.replace(/0+$/, '').replace(/\.$/, '') : texto;
+	return sinCeros === '-0' ? '0' : sinCeros;
+}
+
+/** Cuántos decimales trae un número tal como se escribe: 1250.5 trae 1, 8250000.25 trae 2, 1e-7 trae 7 y 1000 ninguno. */
+function decimalesDe(x: number): number {
+	const [mantisa, exponente] = String(Math.abs(x)).split('e');
+	return Math.max(0, (mantisa.split('.')[1]?.length ?? 0) - Number(exponente ?? 0));
+}
+
+/** Lo que dice una cuenta: «Resultado: 1250.5», o por qué no hubo número («No se pudo calcular: «Menos» no es un número»). Lo usan el nodo y el historial. */
+export function textoDeCuenta(clave: string, m: MedidaDeCuenta): string {
+	const nombre = (id: Entrada) => operadorDe(clave)?.entradas.find((e) => e.id === id)?.etiqueta ?? id;
+	switch (m.motivo) {
+		case 'a_no_es_numero':
+			return `No se pudo calcular: «${nombre('a')}» no es un número`;
+		case 'b_no_es_numero':
+			return `No se pudo calcular: «${nombre('b')}» no es un número`;
+		case 'entre_cero':
+			return 'No se pudo calcular: no se puede dividir entre cero';
+		case 'demasiado_grande':
+			return 'No se pudo calcular: el resultado es demasiado grande';
+		default:
+			return `Resultado: ${m.valor ?? ''}`;
+	}
+}
+
+/**
+ * Las cuentas (NEX-647): `a` más, menos, por o entre `b`, o el `a` % de `b`. Los números se leen como en las comparaciones («$1,250.50», «1.250,50» y
+ * «1250.5» son el mismo; «15 %» es 15). Entregan un VALOR (`listo`, con el número como texto), no un veredicto: lo compara otra regla.
+ *
+ * El resultado lleva los decimales que la cuenta puede dar de verdad: sumar o restar montos con centavos da centavos, multiplicar suma los decimales
+ * de los dos (1.1 × 1.1 = 1.21) y el porcentaje dos más; solo dividir puede no acabar, y se corta en 10. Así el ruido de la computadora nunca llega a
+ * la siguiente regla: con millones, 627733.12 − 9340695.04 + 9340695.04 daba 627733.119999999 y «Igual a 627733.12» no pasaba.
+ *
+ * Sin alguna de las dos entradas no hay cuenta (`sin_valores`). Con una que no es un número, al dividir entre cero o con un resultado que no cabe,
+ * tampoco, y la `medida` dice por qué: no se inventa un número (como «Días entre fechas» con una fecha que no se entiende). La regla que lo esperaba
+ * se queda sin valores y el Resultado del proceso termina en «faltan datos».
+ */
+export function evaluarCuenta(clave: ClaveOperador, a: string, b: string): { estado: Estado; valor?: string; medida?: MedidaDeCuenta } {
+	if (!a.trim() || !b.trim()) return { estado: 'sin_valores' };
+	const x = aNumero(a);
+	const y = aNumero(b);
+	if (x === null) return { estado: 'sin_valores', medida: { motivo: 'a_no_es_numero' } };
+	if (y === null) return { estado: 'sin_valores', medida: { motivo: 'b_no_es_numero' } };
+	const dx = decimalesDe(x);
+	const dy = decimalesDe(y);
+	let r: number;
+	let decimales: number;
+	switch (clave) {
+		case 'sumar':
+			r = x + y;
+			decimales = Math.max(dx, dy);
+			break;
+		case 'restar':
+			r = x - y;
+			decimales = Math.max(dx, dy);
+			break;
+		case 'multiplicar':
+			r = x * y;
+			decimales = dx + dy;
+			break;
+		case 'dividir':
+			if (y === 0) return { estado: 'sin_valores', medida: { motivo: 'entre_cero' } };
+			r = x / y;
+			decimales = 10;
+			break;
+		case 'porcentaje':
+			r = (x * y) / 100;
+			decimales = dx + dy + 2;
+			break;
+		default:
+			return { estado: 'sin_conexion' };
+	}
+	if (!Number.isFinite(r) || Math.abs(r) >= TOPE_DE_CUENTA) return { estado: 'sin_valores', medida: { motivo: 'demasiado_grande' } };
+	const valor = numeroComoTexto(r, decimales);
+	return { estado: 'listo', valor, medida: { valor } };
+}
+
+/**
  * El veredicto de un operador LÓGICO a partir del de las reglas que le llegan (ya todas conectadas). Si alguna no tiene veredicto,
  * Y y O solo se atreven a decidir cuando lo que ya se sabe basta: un «no pasa» hunde a Y, un «pasa» salva a O.
  *
@@ -1674,6 +1879,8 @@ export type Evaluacion = {
 	diasEntre: Record<string, MedidaDeDias>;
 	/** Por cada «Fechas con tolerancia» (NEX-646) ya decidida: con qué tolerancia y cuántos días hay entre las dos (o cuál no se entiende). */
 	tolerancias: Record<string, MedidaDeTolerancia>;
+	/** Por cada cuenta (NEX-647: Sumar, Restar, Multiplicar, Dividir, Porcentaje de) con sus dos números: lo que dio, o por qué no se pudo calcular. */
+	cuentas: Record<string, MedidaDeCuenta>;
 	/** «Consultar API» (2026-12-04): cómo salió cada nodo de consulta. */
 	consultas: Record<string, EvaluacionDeConsulta>;
 	/** Las consultas que algún nodo necesita y todavía no tienen respuesta (sin repetir): quien llama las pide y vuelve a evaluar. */
@@ -1696,6 +1903,7 @@ export type EvaluadoDelLienzo = {
 	readonly antiguedades: Record<string, MedidaDeAntiguedad>;
 	readonly diasEntre: Record<string, MedidaDeDias>;
 	readonly tolerancias: Record<string, MedidaDeTolerancia>;
+	readonly cuentas: Record<string, MedidaDeCuenta>;
 	/** La fecha de hoy con la que el lienzo prueba «Antigüedad contra hoy» mientras el nodo no traiga otra escrita. */
 	readonly hoy: string;
 	/** «Consultar API»: cómo salió cada nodo, las llaves que se están pidiendo AHORA, las que fallaron (con el porqué) y volver a pedir una. */
@@ -1724,7 +1932,8 @@ export function valoresFinalesRepetidos(nodos: readonly NodoMinimo[]): Set<strin
 
 /**
  * El estado de CADA operador del lienzo, siguiendo los cables: las comparaciones y las listas leen sus campos con sus valores de
- * ejemplo, los valores fijos y lo que entregan `Cantidad`, `Suma` y `Días entre fechas`; las lógicas leen a las reglas que les llegan.
+ * ejemplo, los valores fijos y lo que entregan `Cantidad`, `Suma`, `Días entre fechas` y las cuentas (NEX-647); las lógicas leen a las reglas que les
+ * llegan.
  *
  * `hoy` es la fecha contra la que se cuenta «Antigüedad contra hoy» cuando el nodo no trae una de ejemplo (`datos.hoy`): la del día en México, si no
  * se dice otra. Una ejecución no la pasa y así usa la del día en que corre (el dibujo guardado nunca trae `datos.hoy`).
@@ -1745,6 +1954,7 @@ export function evaluar(
 	const antiguedades: Record<string, MedidaDeAntiguedad> = {};
 	const diasEntre: Record<string, MedidaDeDias> = {};
 	const tolerancias: Record<string, MedidaDeTolerancia> = {};
+	const cuentas: Record<string, MedidaDeCuenta> = {};
 	const consultas: Record<string, EvaluacionDeConsulta> = {};
 	const consultasPendientes = new Map<string, PedidoDeConsulta>();
 
@@ -1888,6 +2098,12 @@ export function evaluar(
 				const r = evaluarFechasConTolerancia(llegan[0].muestra, llegan[1].muestra, toleranciaDeFechas(datos));
 				estado = r.estado;
 				if (r.medida) tolerancias[id] = r.medida;
+			} else if (def.grupo === 'calculo') {
+				// Las cuentas (NEX-647) entregan su número como «Días entre fechas»: quien lo lea lo encuentra en `valores`.
+				const r = evaluarCuenta(def.clave, llegan[0].muestra, llegan[1].muestra);
+				estado = r.estado;
+				if (r.valor !== undefined) valores[id] = r.valor;
+				if (r.medida) cuentas[id] = r.medida;
 			} else if (def.grupo === 'comparacion') {
 				const familia = (llegan[0].fuente as Fuente).familia;
 				estado = familia ? evaluarComparacion(def.clave, familia, llegan[0].muestra, llegan[1].muestra, ignoraEscritura(datos)) : 'sin_conexion';
@@ -1924,7 +2140,7 @@ export function evaluar(
 		if (origen?.type === NODO_OPERADOR) {
 			const estado = estados[origen.id] ?? 'sin_conexion';
 			if (estado === 'sin_conexion') return { estado };
-			// Lo que una regla entrega es un veredicto (pasa / no pasa) o un número (Cantidad, Suma y Días entre fechas).
+			// Lo que una regla entrega es un veredicto (pasa / no pasa) o un número (Cantidad, Suma, Días entre fechas y las cuentas).
 			const forma = fuente.forma === 'veredicto' ? 'veredicto' : 'valor';
 			const familia = forma === 'veredicto' ? null : fuente.familia;
 			if (estado === 'sin_valores') return { estado, forma, familia };
@@ -1953,7 +2169,7 @@ export function evaluar(
 		const caso: CasoDelResultado | null = condicion === 'pasa' ? 'si' : condicion === 'no_pasa' ? 'no' : condicion === 'sin_valores' ? 'sin' : null;
 		resultado = { condicion, caso, texto: caso ? textosDelResultado(nodoResultado.data)[caso] : null };
 	}
-	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, diasEntre, tolerancias, consultas, consultasPendientes: [...consultasPendientes.values()] };
+	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, diasEntre, tolerancias, cuentas, consultas, consultasPendientes: [...consultasPendientes.values()] };
 }
 
 // ── Guardar el dibujo y volver a abrirlo ─────────────────────────────────────

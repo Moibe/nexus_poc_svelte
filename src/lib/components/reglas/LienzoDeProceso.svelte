@@ -367,6 +367,9 @@
 		get tolerancias() {
 			return evaluacion.tolerancias;
 		},
+		get cuentas() {
+			return evaluacion.cuentas;
+		},
 		hoy,
 		get consultas() {
 			return evaluacion.consultas;
