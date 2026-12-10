@@ -58,6 +58,8 @@ import {
 	textoDeAntiguedad,
 	textoDeDiasEntre,
 	textoDeParecido,
+	textoDeTolerancia,
+	toleranciaDeFechas,
 	unidadDeAntiguedad,
 	type CasoDelResultado,
 	type ClaveOperador,
@@ -150,7 +152,8 @@ export type ReglaDeCorrida = {
 	/**
 	 * Lo que le llegó a cada entrada, en el orden del nodo (2026-11-10). Las ejecuciones de antes no lo traen. A una «Antigüedad contra hoy» se le suman dos
 	 * renglones que no son entradas pero también se compararon: su «Máximo» y el «Hoy» de la ejecución. A un «Igual a» con su casilla activada (NEX-579),
-	 * uno que dice cómo se comparó: «Al comparar · En la regla · Sin fijarse en mayúsculas, acentos, guiones ni espacios».
+	 * uno que dice cómo se comparó: «Al comparar · En la regla · Sin fijarse en mayúsculas, acentos, guiones ni espacios». A un «Fechas con tolerancia»
+	 * (NEX-646), su «Tolerancia · En la regla · 3 días».
 	 */
 	entradas?: EntradaDeCorrida[];
 };
@@ -408,6 +411,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 		const antiguedad = ev.antiguedades[n.id];
 		// «Días entre fechas» (NEX-645) con sus dos fechas: los días que contó o, si no pudo, cuál de las dos no se entiende.
 		const dias = ev.diasEntre[n.id];
+		// «Fechas con tolerancia» (NEX-646) ya decidida: cuántos días hay entre sus dos fechas y con qué tolerancia (o cuál no se entiende).
+		const tolerancia = ev.tolerancias[n.id];
 		const entradas = [
 			...entradasDe(n, aristas, nodos, tipos, ev),
 			// «Antigüedad contra hoy»: su máximo y el hoy de la ejecución no llegan por cable, pero también se compararon.
@@ -417,6 +422,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 						{ etiqueta: 'Hoy', origen: 'Día de la ejecución', valor: hoy }
 					]
 				: []),
+			// «Fechas con tolerancia»: su tolerancia tampoco llega por cable, y es con lo que se decidió.
+			...(def.clave === 'fechas_tolerancia' ? [{ etiqueta: 'Tolerancia', origen: 'En la regla', valor: cuantoTiempo(toleranciaDeFechas(n.data), 'dias') }] : []),
 			// «Igual a» con su casilla (NEX-579): que el historial diga que «ABC-123-D» y «abc123d» pasaron porque así se pidió comparar.
 			...(ignoraEscritura(n.data) ? [{ etiqueta: 'Al comparar', origen: 'En la regla', valor: COMPARADO_SIN_ESCRITURA }] : [])
 		];
@@ -437,6 +444,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 			// «Días entre fechas» lo dice con su unidad («Resultado: 12 días») y, cuando no hay número, con el porqué («la fecha de «Desde» no se entiende»).
 			texto: dias
 				? textoDeDiasEntre(dias)
+				: tolerancia && (estado === 'pasa' || estado === 'no_pasa')
+					? textoDeTolerancia(estado, tolerancia)
 				: estado === 'pasa'
 					? def.textoPasa
 					: estado === 'no_pasa'

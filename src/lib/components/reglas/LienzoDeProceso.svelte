@@ -364,6 +364,9 @@
 		get diasEntre() {
 			return evaluacion.diasEntre;
 		},
+		get tolerancias() {
+			return evaluacion.tolerancias;
+		},
 		hoy,
 		get consultas() {
 			return evaluacion.consultas;

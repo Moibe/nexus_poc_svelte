@@ -19,7 +19,8 @@
  * Los operadores de COMPARACIÓN (igual, distinto, contiene, parecido, mayor, mayor o igual, menor, menor o igual) reciben dos valores y dan un
  * veredicto; «Entre» (2026-11-10) recibe TRES —el valor y sus dos límites— y es el único con una tercera entrada (`c`). Los de FECHAS:
  * «Antigüedad contra hoy» (2026-11-10) recibe UNA fecha y la mide contra el día de hoy con el máximo de su nodo («3 meses»), y «Días entre
- * fechas» (NEX-645, 2026-12-10) recibe DOS y entrega cuántos días hay de la primera a la segunda: un número que otra regla compara. Los de LISTAS
+ * fechas» (NEX-645, 2026-12-10) recibe DOS y entrega cuántos días hay de la primera a la segunda: un número que otra regla compara, y «Fechas con
+ * tolerancia» (NEX-646, 2026-12-10) recibe DOS y pasa si coinciden o se llevan, como máximo, los días de tolerancia de su nodo. Los de LISTAS
  * (cantidad, suma, alguno, todos, unicos) reciben una lista: `cantidad` y `suma` entregan un valor (que se puede comparar) y los demás,
  * un veredicto. `Existe documento` recibe un documento entero y dice si el expediente lo trae. Los LÓGICOS (Y, O, No, Implica) reciben
  * veredictos de otras reglas, y así se encadenan: `Implica` es el «si… entonces…» (si la primera regla pasa, la segunda también debe
@@ -68,6 +69,8 @@ export function estadoDeTipoEnLienzo(tipos: readonly Pick<TipoDocumentalGuardado
  *
  * «Igual a» (NEX-579, 2026-11-20) lleva `ignorarEscritura`, su casilla «Ignorar mayúsculas, acentos, guiones y espacios»: es parte de la regla y se
  * guarda, pero SOLO cuando está activada (un «Igual a» de antes, sin ella, se guarda exactamente como antes).
+ *
+ * «Fechas con tolerancia» (NEX-646, 2026-12-10) lleva `tolerancia`: los días que pueden llevarse sus dos fechas. Es parte de la regla y se guarda siempre.
  */
 export type DatosNodoOperador = {
 	operador: ClaveOperador;
@@ -78,6 +81,7 @@ export type DatosNodoOperador = {
 	maximo?: number;
 	unidad?: UnidadDeTiempo;
 	hoy?: string;
+	tolerancia?: number;
 	ignorarEscritura?: boolean;
 	/** NEX-613: el nombre de negocio de la regla («Vigencia de la INE»). Opcional: sin él, la regla se llama por su operador y su número. */
 	nombre?: string;
@@ -146,6 +150,39 @@ export function unidadDeAntiguedad(datos: { unidad?: unknown } | null | undefine
 export function cuantoTiempo(n: number, unidad: UnidadDeTiempo): string {
 	const u = UNIDADES_DE_TIEMPO.find((x) => x.valor === unidad) ?? UNIDADES_DE_TIEMPO[1];
 	return `${n} ${n === 1 ? u.singular : u.plural}`;
+}
+
+/**
+ * «Fechas con tolerancia» (NEX-646 «BS-21», 2026-12-10): cuántos días pueden llevarse las dos fechas para que la regla pase. Un nodo nuevo trae 0 —el
+ * mismo día, lo más estricto— y la organización escribe los que acepte: así una regla a la que se le olvidó la tolerancia falla a la vista en vez de
+ * dejar pasar de más. El back usa los mismos (`TOLERANCIA_FECHAS` y `TOPE_TOLERANCIA_FECHAS` en `servicios/procesos.py`).
+ */
+export const TOLERANCIA_FECHAS = 0;
+export const TOPE_TOLERANCIA_FECHAS = 9999;
+
+/** La tolerancia de un nodo «Fechas con tolerancia»: un entero de 0 a 9999 días; cualquier otra cosa es la de siempre (0). */
+export function toleranciaDeFechas(datos: { tolerancia?: unknown } | null | undefined): number {
+	const t = datos?.tolerancia;
+	return typeof t === 'number' && Number.isInteger(t) && t >= 0 && t <= TOPE_TOLERANCIA_FECHAS ? t : TOLERANCIA_FECHAS;
+}
+
+/**
+ * Lo que salió de un «Fechas con tolerancia» que ya recibió sus dos fechas: con qué `tolerancia` se decidió y cuántos `dias` hay entre las dos (sin
+ * signo: no importa cuál va primero), o por qué no se pudo medir (`motivo`: cuál de las dos no se entiende, o no existe en el calendario).
+ */
+export type MedidaDeTolerancia = { tolerancia: number; dias?: number; motivo?: 'a_ilegible' | 'b_ilegible' };
+
+/**
+ * Lo que dice un «Fechas con tolerancia» ya decidido: «Pasa: es la misma fecha», «Pasa: hay 2 días de diferencia (tolerancia 3 días)» o «No pasa: hay
+ * 5 días de diferencia (tolerancia 3 días)». La tolerancia se dice también cuando pasa: «pasa con 2 días de diferencia» sin ella parecería un error.
+ * Lo usan el nodo y el historial.
+ */
+export function textoDeTolerancia(estado: 'pasa' | 'no_pasa', m: MedidaDeTolerancia): string {
+	if (m.motivo === 'a_ilegible') return 'No pasa: la fecha de «Fecha A» no se entiende';
+	if (m.motivo === 'b_ilegible') return 'No pasa: la fecha de «Fecha B» no se entiende';
+	const dias = m.dias ?? 0;
+	if (dias === 0) return 'Pasa: es la misma fecha';
+	return `${estado === 'pasa' ? 'Pasa' : 'No pasa'}: hay ${cuantoTiempo(dias, 'dias')} de diferencia (tolerancia ${cuantoTiempo(m.tolerancia, 'dias')})`;
 }
 
 /** La zona en la que se cuenta «hoy»: las organizaciones de Biblioratum están en México, y el servidor no necesariamente lo está. */
@@ -543,6 +580,7 @@ export type ClaveOperador =
 	| 'entre'
 	| 'antiguedad'
 	| 'dias_entre'
+	| 'fechas_tolerancia'
 	| 'cantidad'
 	| 'suma'
 	| 'alguno'
@@ -751,6 +789,27 @@ export const OPERADORES: readonly DefOperador[] = [
 		familias: ['fecha'],
 		textoPasa: '',
 		textoNoPasa: ''
+	},
+	{
+		// «Fechas con tolerancia» (NEX-646 «BS-21», Moibe, 2026-12-10: «ahora sigue con BS-21»). En el reporte de Alexis la regla V-07 —la fecha
+		// declarada contra la del documento, «con unos días de diferencia permitidos»— no se podía armar: «Igual a» exige el mismo día. Recibe DOS
+		// fechas y pasa si se llevan, como máximo, los días de `tolerancia`, que viven en el nodo (como el máximo de «Antigüedad contra hoy») y se
+		// guardan con la regla. No importa cuál va primero; para exigir además un orden está «Días entre fechas» con «Entre». Se decide en
+		// `evaluarFechasConTolerancia`.
+		clave: 'fechas_tolerancia',
+		etiqueta: 'Fechas con tolerancia',
+		simbolo: '±',
+		grupo: 'fecha',
+		salida: 'veredicto',
+		descripcion: 'Pasa si dos fechas coinciden o difieren, como máximo, los días de tolerancia.',
+		descripcionEnNodo: 'Pasa si las dos fechas coinciden o difieren, como máximo, la tolerancia. No importa cuál va primero.',
+		entradas: [
+			{ id: 'a', etiqueta: 'Fecha A', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Fecha B', acepta: 'valor' }
+		],
+		familias: ['fecha'],
+		textoPasa: 'Pasa: las fechas coinciden dentro de la tolerancia',
+		textoNoPasa: 'No pasa: las fechas difieren más que la tolerancia'
 	},
 	{
 		clave: 'cantidad',
@@ -1011,6 +1070,9 @@ function fuenteDeConexion(c: Conexion, nodos: readonly NodoMinimo[], tipos: read
 	return 'No se puede conectar eso.';
 }
 
+/** Los operadores de fechas con dos entradas: cada una recibe UNA fecha (un campo de fecha, un valor fijo de fecha o el dato de una consulta). */
+const RECIBEN_FECHAS: ReadonlySet<ClaveOperador> = new Set<ClaveOperador>(['dias_entre', 'fechas_tolerancia']);
+
 /** Por qué lo que entrega `fuente` no le sirve a la `entrada` de `def`; `null` si le sirve. */
 function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | null {
 	// El documento entero no es un dato: solo le sirve a quien pregunta por un documento, y a éste solo le sirve un documento.
@@ -1021,8 +1083,8 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 	}
 	if (fuente.forma === 'documento') {
 		if (def.clave === 'tiene_valor') return '«Tiene valor» revisa un campo, no un documento entero: para saber si el expediente lo trae, usa «Existe documento».';
-		// «Días entre fechas» no compara nada: cuenta. Sus dos rechazos propios (éste y el del pasa / no pasa de una regla) lo dicen con sus palabras.
-		if (def.clave === 'dias_entre') return '«Días entre fechas» recibe fechas, no un documento entero: conecta uno de sus campos de fecha.';
+		// «Días entre fechas» y «Fechas con tolerancia» solo reciben fechas sueltas: sus rechazos propios (éste y los de más abajo) lo dicen con sus palabras.
+		if (RECIBEN_FECHAS.has(def.clave)) return `«${def.etiqueta}» recibe fechas, no un documento entero: conecta uno de sus campos de fecha.`;
 		return acepta === 'veredicto'
 			? `«${def.etiqueta}» combina resultados de otras reglas, no documentos: conecta antes el documento a «Existe documento».`
 			: acepta === 'lista'
@@ -1035,10 +1097,10 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 			: `«${def.etiqueta}» combina resultados de otras reglas, no campos ni valores: conecta antes ese dato a una regla.`;
 	}
 	if (acepta === 'valor') {
-		if (def.clave === 'dias_entre' && fuente.forma !== 'valor') {
-			// A «Días entre fechas» no le sirve lo que los otros rechazos aconsejan (un operador lógico, o el número de «Cantidad»): solo una fecha.
-			if (fuente.forma === 'veredicto') return '«Días entre fechas» recibe fechas, no el pasa / no pasa de una regla: conecta un campo de fecha o un valor fijo.';
-			return `Es ${fuente.forma === 'lista' ? 'una lista de valores' : 'un grupo de filas'} y «Días entre fechas» necesita una sola fecha en cada entrada: conecta un campo de fecha que no se repita o un valor fijo.`;
+		if (RECIBEN_FECHAS.has(def.clave) && fuente.forma !== 'valor') {
+			// A estos dos no les sirve lo que los otros rechazos aconsejan (un operador lógico, o el número de «Cantidad»): solo una fecha.
+			if (fuente.forma === 'veredicto') return `«${def.etiqueta}» recibe fechas, no el pasa / no pasa de una regla: conecta un campo de fecha o un valor fijo.`;
+			return `Es ${fuente.forma === 'lista' ? 'una lista de valores' : 'un grupo de filas'} y «${def.etiqueta}» necesita una sola fecha en cada entrada: conecta un campo de fecha que no se repita o un valor fijo.`;
 		}
 		switch (fuente.forma) {
 			case 'valor':
@@ -1473,6 +1535,24 @@ export function evaluarDiasEntre(desde: string, hasta: string): { estado: Estado
 }
 
 /**
+ * El veredicto de «Fechas con tolerancia» (NEX-646): pasa si entre las dos fechas hay, como máximo, `tolerancia` días de calendario. No importa cuál
+ * va primero (el 10 contra el 13 es lo mismo que el 13 contra el 10: 3 días) y el límite se incluye; con tolerancia 0 solo pasa el mismo día. Son días
+ * NATURALES y la hora no cuenta, como en «Días entre fechas».
+ *
+ * Como en las demás comparaciones (y en «Antigüedad contra hoy»), una fecha que no se entiende o que no existe (el 31 de abril) no cumple, y la
+ * `medida` dice cuál fue. Sin alguna de las dos, `sin_valores`.
+ */
+export function evaluarFechasConTolerancia(a: string, b: string, tolerancia: number): { estado: Veredicto; medida?: MedidaDeTolerancia } {
+	if (!a.trim() || !b.trim()) return { estado: 'sin_valores' };
+	const x = diaDe(a);
+	const y = diaDe(b);
+	if (!x) return { estado: 'no_pasa', medida: { tolerancia, motivo: 'a_ilegible' } };
+	if (!y) return { estado: 'no_pasa', medida: { tolerancia, motivo: 'b_ilegible' } };
+	const dias = Math.abs(numeroDeDia(x) - numeroDeDia(y));
+	return { estado: dias <= tolerancia ? 'pasa' : 'no_pasa', medida: { tolerancia, dias } };
+}
+
+/**
  * El veredicto de un operador LÓGICO a partir del de las reglas que le llegan (ya todas conectadas). Si alguna no tiene veredicto,
  * Y y O solo se atreven a decidir cuando lo que ya se sabe basta: un «no pasa» hunde a Y, un «pasa» salva a O.
  *
@@ -1592,6 +1672,8 @@ export type Evaluacion = {
 	antiguedades: Record<string, MedidaDeAntiguedad>;
 	/** Por cada «Días entre fechas» (NEX-645) que ya recibió sus dos fechas: los días que contó, o cuál de las dos no se entiende. */
 	diasEntre: Record<string, MedidaDeDias>;
+	/** Por cada «Fechas con tolerancia» (NEX-646) ya decidida: con qué tolerancia y cuántos días hay entre las dos (o cuál no se entiende). */
+	tolerancias: Record<string, MedidaDeTolerancia>;
 	/** «Consultar API» (2026-12-04): cómo salió cada nodo de consulta. */
 	consultas: Record<string, EvaluacionDeConsulta>;
 	/** Las consultas que algún nodo necesita y todavía no tienen respuesta (sin repetir): quien llama las pide y vuelve a evaluar. */
@@ -1613,6 +1695,7 @@ export type EvaluadoDelLienzo = {
 	reintentarParecido(llave: string): void;
 	readonly antiguedades: Record<string, MedidaDeAntiguedad>;
 	readonly diasEntre: Record<string, MedidaDeDias>;
+	readonly tolerancias: Record<string, MedidaDeTolerancia>;
 	/** La fecha de hoy con la que el lienzo prueba «Antigüedad contra hoy» mientras el nodo no traiga otra escrita. */
 	readonly hoy: string;
 	/** «Consultar API»: cómo salió cada nodo, las llaves que se están pidiendo AHORA, las que fallaron (con el porqué) y volver a pedir una. */
@@ -1661,6 +1744,7 @@ export function evaluar(
 	const llavesDeParecido: Record<string, string> = {};
 	const antiguedades: Record<string, MedidaDeAntiguedad> = {};
 	const diasEntre: Record<string, MedidaDeDias> = {};
+	const tolerancias: Record<string, MedidaDeTolerancia> = {};
 	const consultas: Record<string, EvaluacionDeConsulta> = {};
 	const consultasPendientes = new Map<string, PedidoDeConsulta>();
 
@@ -1800,6 +1884,10 @@ export function evaluar(
 				estado = r.estado;
 				if (r.valor !== undefined) valores[id] = r.valor;
 				if (r.medida) diasEntre[id] = r.medida;
+			} else if (def.clave === 'fechas_tolerancia') {
+				const r = evaluarFechasConTolerancia(llegan[0].muestra, llegan[1].muestra, toleranciaDeFechas(datos));
+				estado = r.estado;
+				if (r.medida) tolerancias[id] = r.medida;
 			} else if (def.grupo === 'comparacion') {
 				const familia = (llegan[0].fuente as Fuente).familia;
 				estado = familia ? evaluarComparacion(def.clave, familia, llegan[0].muestra, llegan[1].muestra, ignoraEscritura(datos)) : 'sin_conexion';
@@ -1865,7 +1953,7 @@ export function evaluar(
 		const caso: CasoDelResultado | null = condicion === 'pasa' ? 'si' : condicion === 'no_pasa' ? 'no' : condicion === 'sin_valores' ? 'sin' : null;
 		resultado = { condicion, caso, texto: caso ? textosDelResultado(nodoResultado.data)[caso] : null };
 	}
-	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, diasEntre, consultas, consultasPendientes: [...consultasPendientes.values()] };
+	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, diasEntre, tolerancias, consultas, consultasPendientes: [...consultasPendientes.values()] };
 }
 
 // ── Guardar el dibujo y volver a abrirlo ─────────────────────────────────────
@@ -1917,6 +2005,8 @@ export function serializarDibujo(nodes: readonly NodoDeLienzo[], edges: readonly
 					...(d.operador === 'parecido' ? { minimo: minimoDeParecido(d) } : {}),
 					// «Antigüedad contra hoy»: el máximo y su unidad son parte de la regla. Su `hoy` de ejemplo NO se guarda.
 					...(d.operador === 'antiguedad' ? { maximo: maximoDeAntiguedad(d), unidad: unidadDeAntiguedad(d) } : {}),
+					// «Fechas con tolerancia» (NEX-646): sus días de tolerancia son parte de la regla.
+					...(d.operador === 'fechas_tolerancia' ? { tolerancia: toleranciaDeFechas(d) } : {}),
 					// «Igual a» (NEX-579): su casilla, solo si está activada; apagada se guarda como siempre (y la huella de lo de antes no cambia).
 					...(ignoraEscritura(d) ? { ignorarEscritura: true } : {}),
 					// NEX-613: el nombre propio, solo si tiene algo (sin espacios de más): una regla sin nombre se guarda igual que antes.
@@ -2018,6 +2108,7 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 					...(usaTerceraEntrada(n.data.operador) ? { c: typeof n.data.c === 'string' ? n.data.c : '' } : {}),
 					...(n.data.operador === 'parecido' ? { minimo: minimoDeParecido(n.data) } : {}),
 					...(n.data.operador === 'antiguedad' ? { maximo: maximoDeAntiguedad(n.data), unidad: unidadDeAntiguedad(n.data) } : {}),
+					...(n.data.operador === 'fechas_tolerancia' ? { tolerancia: toleranciaDeFechas(n.data) } : {}),
 					...(ignoraEscritura(n.data) ? { ignorarEscritura: true } : {}),
 					// NEX-613: el nombre propio de la regla, si tiene.
 					...(nombrePropioDeRegla(n.data) ? { nombre: nombrePropioDeRegla(n.data) } : {})

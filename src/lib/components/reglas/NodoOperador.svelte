@@ -8,7 +8,8 @@
 	 *     (Valor, Desde, Hasta).
 	 *   · de FECHAS: «Antigüedad contra hoy» (2026-11-10) recibe una fecha; su máximo y su unidad («3 meses») se eligen en el nodo, y el «hoy» con
 	 *     que se prueba también se escribe ahí (al ejecutar, es el día de la ejecución). «Días entre fechas» (NEX-645, 2026-12-10) recibe dos
-	 *     («Desde» y «Hasta») y no da pasa / no pasa: entrega el número de días que hay de una a otra, para que otra regla lo compare.
+	 *     («Desde» y «Hasta») y no da pasa / no pasa: entrega el número de días que hay de una a otra, para que otra regla lo compare. «Fechas con
+	 *     tolerancia» (NEX-646, 2026-12-10) recibe dos y pasa si coinciden o se llevan, como máximo, los días de «Tolerancia» que se escriben en el nodo.
 	 *   · de LISTAS (cantidad, suma, alguno, todos, unicos): reciben una LISTA (un campo «1 a N» o una columna de un grupo que se repite;
 	 *     «Cantidad» también las filas de un grupo). `Cantidad` y `Suma` entregan un número; los demás, pasa / no pasa.
 	 *   · LÓGICOS (Y, O, No, Implica): sus entradas reciben el pasa / no pasa de OTRAS reglas. Así se encadenan. «Implica» tiene una
@@ -41,6 +42,7 @@
 		SALIDA_RESULTADO,
 		TEXTO_IGNORAR_ESCRITURA,
 		TOPE_MAXIMO_ANTIGUEDAD,
+		TOPE_TOLERANCIA_FECHAS,
 		UNIDADES_DE_TIEMPO,
 		esNumero,
 		ignoraEscritura,
@@ -54,6 +56,8 @@
 		textoDeAntiguedad,
 		textoDeDiasEntre,
 		textoDeParecido,
+		textoDeTolerancia,
+		toleranciaDeFechas,
 		unidadDeAntiguedad,
 		type DatosNodoOperador,
 		type EvaluadoDelLienzo,
@@ -120,6 +124,24 @@
 	const esDiasEntre = $derived(def?.clave === 'dias_entre');
 	const medidaDeDias = $derived(evaluado.diasEntre?.[id]);
 
+	// «Fechas con tolerancia» (NEX-646): los días de tolerancia viven en el nodo y se guardan con la regla, como el máximo de la antigüedad.
+	const esTolerancia = $derived(def?.clave === 'fechas_tolerancia');
+	const tolerancia = $derived(toleranciaDeFechas(data));
+	const medidaDeTolerancia = $derived(evaluado.tolerancias?.[id]);
+	let toleranciaEscrita = $state('');
+	$effect(() => {
+		toleranciaEscrita = String(tolerancia);
+	});
+	/** Se guarda al salir de la caja (o con Enter) si son solo cifras, de 0 a 9999; vacía o con otra cosa vuelve a la que tenía (vacía NO es 0). */
+	function fijarTolerancia() {
+		const escrito = toleranciaEscrita.trim();
+		const n = Number(escrito);
+		if (/^\d{1,4}$/.test(escrito) && n <= TOPE_TOLERANCIA_FECHAS) {
+			updateNodeData(id, { tolerancia: n });
+			toleranciaEscrita = String(n);
+		} else toleranciaEscrita = String(tolerancia);
+	}
+
 	// «Igual a» (NEX-579): la casilla «Ignorar mayúsculas, acentos, guiones y espacios» vive en el nodo y se guarda con la regla.
 	const esIgual = $derived(def?.clave === 'igual');
 	const ignorar = $derived(ignoraEscritura(data));
@@ -138,6 +160,7 @@
 			case 'pasa': {
 				if (esParecido && medida) return textoDeParecido('pasa', medida);
 				if (esAntiguedad && medidaDeAntiguedad) return textoDeAntiguedad('pasa', medidaDeAntiguedad);
+				if (esTolerancia && medidaDeTolerancia) return textoDeTolerancia('pasa', medidaDeTolerancia);
 				// «Implica» pasa de dos maneras: porque se cumple lo que exige, o porque la condición no se cumple y no hay nada que
 				// exigir. Se dice cuál, porque lo segundo —pasar cuando la regla de entrada no pasa— parece un error.
 				const condicion = def.textoPasaSinCondicion ? origenDe('a') : null;
@@ -145,6 +168,7 @@
 			}
 			case 'no_pasa':
 				if (esAntiguedad && medidaDeAntiguedad) return textoDeAntiguedad('no_pasa', medidaDeAntiguedad);
+				if (esTolerancia && medidaDeTolerancia) return textoDeTolerancia('no_pasa', medidaDeTolerancia);
 				return esParecido && medida ? textoDeParecido('no_pasa', medida) : def.textoNoPasa;
 			case 'listo':
 				// «Días entre fechas» dice su número con la unidad y, si sale 0 o negativo, por qué («Hasta» es anterior a «Desde»).
@@ -154,6 +178,7 @@
 				if (esLogico) return 'Falta el veredicto de alguna regla';
 				// Con las dos fechas puestas y sin número, es que una no se entiende (o no existe, como el 31 de abril): se dice cuál.
 				if (esDiasEntre) return medidaDeDias?.motivo ? textoDeDiasEntre(medidaDeDias) : 'Escribe una fecha de ejemplo en cada entrada';
+				if (esTolerancia) return 'Escribe una fecha de ejemplo en cada entrada';
 				if (esDocumento) return 'Elige si el expediente de ejemplo trae el documento';
 				// Vacío ya es «No pasa»: aquí solo se llega si el dato viene de una regla o una consulta que todavía no lo tiene.
 				if (esTieneValor) return 'Todavía no llega el dato de lo conectado';
@@ -170,7 +195,7 @@
 				if (esLogico) return def.entradas.length === 1 ? 'Conecta una regla' : 'Conecta una regla a cada entrada';
 				if (def.grupo === 'lista') return def.entradas.length === 1 ? 'Conecta una lista' : 'Conecta una lista y un valor';
 				if (esAntiguedad) return 'Conecta un campo de fecha o un valor fijo';
-				if (esDiasEntre) return 'Conecta un campo de fecha o un valor fijo a cada entrada';
+				if (esDiasEntre || esTolerancia) return 'Conecta un campo de fecha o un valor fijo a cada entrada';
 				if (esTieneValor) return 'Conecta el campo que debe venir lleno';
 				return 'Conecta un campo o un valor fijo a cada entrada';
 		}
@@ -336,6 +361,35 @@
 					oninput={(e) => updateNodeData(id, { hoy: e.currentTarget.value })}
 					onkeydown={(e) => e.stopPropagation()}
 				/>
+			</div>
+		{/if}
+
+		{#if esTolerancia}
+			<!-- «Fechas con tolerancia» (NEX-646): los días que pueden llevarse las dos fechas. Son parte de la regla (no llevan punto de entrada) y se
+			     guardan con ella. Con 0, solo pasa el mismo día. -->
+			<div class="border-b border-border px-3 py-2.5" data-testid="tolerancia-fechas">
+				<label class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase" for="tolerancia-{id}">Tolerancia</label>
+				<div class="mt-1.5 flex items-center gap-2">
+					<input
+						id="tolerancia-{id}"
+						type="text"
+						maxlength="4"
+						inputmode="numeric"
+						autocomplete="off"
+						data-testid="tolerancia-fechas-valor"
+						aria-describedby="tolerancia-{id}-unidad"
+						class="nodrag nowheel h-8 w-20 rounded-md border border-border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary"
+						bind:value={toleranciaEscrita}
+						onblur={fijarTolerancia}
+						onkeydown={(e) => {
+							e.stopPropagation();
+							if (e.key === 'Enter') fijarTolerancia();
+						}}
+					/>
+					<span id="tolerancia-{id}-unidad" class="text-xs text-muted-foreground" data-testid="tolerancia-fechas-unidad"
+						>{tolerancia === 1 ? 'día' : 'días'}, antes o después</span
+					>
+				</div>
 			</div>
 		{/if}
 
