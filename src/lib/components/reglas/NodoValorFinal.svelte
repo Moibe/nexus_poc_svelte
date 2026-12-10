@@ -2,7 +2,7 @@
 	/**
 	 * Un VALOR FINAL en el lienzo del motor de reglas (2026-11-03, Moibe: «un valor final es aquel que ya no se compara más y que pertenecerá a un
 	 * listado de valores finales de la corrida»). Es un dato que el proceso entrega al terminar: se le conecta un campo, una lista, un valor fijo,
-	 * un número que calculó una regla (`Cantidad`, `Suma`) o el pasa / no pasa de una regla, y entra a la lista con el NOMBRE que se le escribe
+	 * un número que calculó una regla (`Cantidad`, `Suma`, `Días entre fechas`) o el pasa / no pasa de una regla, y entra a la lista con el NOMBRE que se le escribe
 	 * aquí (sin nombre, «Valor final #N»). No tiene salida: de aquí no sale nada a otra regla, por eso es «final».
 	 *
 	 * Como una entrada de un operador, si lo que llega es un campo trae su cajita de VALOR DE EJEMPLO (el lienzo aún no corre sobre un expediente

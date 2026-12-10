@@ -9,7 +9,7 @@
  * conexión viaja un CAMPO (no el documento entero) y su tipo de dato decide qué se puede comparar.
  *
  * Por un cable puede viajar:
- *   · un VALOR: un campo suelto, un valor fijo escrito en el lienzo, o el número que entrega una regla (`Cantidad`, `Suma`);
+ *   · un VALOR: un campo suelto, un valor fijo escrito en el lienzo, o el número que entrega una regla (`Cantidad`, `Suma`, `Días entre fechas`);
  *   · una LISTA de valores: un campo «1 a N» o una columna de un grupo que se repite;
  *   · las FILAS de un grupo que se repite (solo para contarlas);
  *   · un VEREDICTO (pasa / no pasa): lo que entrega una comparación, una pregunta por un documento o un operador lógico;
@@ -17,8 +17,9 @@
  *     expediente lo trae (`Existe documento`).
  *
  * Los operadores de COMPARACIÓN (igual, distinto, contiene, parecido, mayor, mayor o igual, menor, menor o igual) reciben dos valores y dan un
- * veredicto; «Entre» (2026-11-10) recibe TRES —el valor y sus dos límites— y es el único con una tercera entrada (`c`). El de FECHAS,
- * «Antigüedad contra hoy» (2026-11-10), recibe UNA fecha y la mide contra el día de hoy con el máximo de su nodo («3 meses»). Los de LISTAS
+ * veredicto; «Entre» (2026-11-10) recibe TRES —el valor y sus dos límites— y es el único con una tercera entrada (`c`). Los de FECHAS:
+ * «Antigüedad contra hoy» (2026-11-10) recibe UNA fecha y la mide contra el día de hoy con el máximo de su nodo («3 meses»), y «Días entre
+ * fechas» (NEX-645, 2026-12-10) recibe DOS y entrega cuántos días hay de la primera a la segunda: un número que otra regla compara. Los de LISTAS
  * (cantidad, suma, alguno, todos, unicos) reciben una lista: `cantidad` y `suma` entregan un valor (que se puede comparar) y los demás,
  * un veredicto. `Existe documento` recibe un documento entero y dice si el expediente lo trae. Los LÓGICOS (Y, O, No, Implica) reciben
  * veredictos de otras reglas, y así se encadenan: `Implica` es el «si… entonces…» (si la primera regla pasa, la segunda también debe
@@ -541,6 +542,7 @@ export type ClaveOperador =
 	| 'menor_igual'
 	| 'entre'
 	| 'antiguedad'
+	| 'dias_entre'
 	| 'cantidad'
 	| 'suma'
 	| 'alguno'
@@ -728,6 +730,27 @@ export const OPERADORES: readonly DefOperador[] = [
 		familias: ['fecha'],
 		textoPasa: 'Pasa: la fecha no rebasa la antigüedad máxima',
 		textoNoPasa: 'No pasa: la fecha rebasa la antigüedad máxima'
+	},
+	{
+		// «Días entre fechas» (NEX-645 «BS-20», Moibe, 2026-12-10: «ahora empieza con BS-20»). En el reporte de Alexis las reglas de plazos legales
+		// (V-05, V-08 y V-10) no se podían armar: dos fechas solo se comparaban entre sí (antes, después, entre), y no había cómo decir «no más de 30
+		// días después». Este operador no decide nada: ENTREGA el número de días que hay de «Desde» a «Hasta» (como `Cantidad` y `Suma` entregan el
+		// suyo) y otra regla lo compara con un valor fijo o con un campo («Menor o igual», «Entre»…). El número lleva signo: si «Hasta» va antes que
+		// «Desde» sale negativo, para que un plazo al revés se note en vez de pasar por bueno. Se calcula en `evaluarDiasEntre`.
+		clave: 'dias_entre',
+		etiqueta: 'Días entre fechas',
+		simbolo: 'Δ',
+		grupo: 'fecha',
+		salida: 'valor',
+		descripcion: 'Cuenta los días que hay de una fecha a otra.',
+		descripcionEnNodo: 'Cuenta los días de «Desde» a «Hasta». Conecta su resultado a una comparación.',
+		entradas: [
+			{ id: 'a', etiqueta: 'Desde', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Hasta', acepta: 'valor' }
+		],
+		familias: ['fecha'],
+		textoPasa: '',
+		textoNoPasa: ''
 	},
 	{
 		clave: 'cantidad',
@@ -998,6 +1021,8 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 	}
 	if (fuente.forma === 'documento') {
 		if (def.clave === 'tiene_valor') return '«Tiene valor» revisa un campo, no un documento entero: para saber si el expediente lo trae, usa «Existe documento».';
+		// «Días entre fechas» no compara nada: cuenta. Sus dos rechazos propios (éste y el del pasa / no pasa de una regla) lo dicen con sus palabras.
+		if (def.clave === 'dias_entre') return '«Días entre fechas» recibe fechas, no un documento entero: conecta uno de sus campos de fecha.';
 		return acepta === 'veredicto'
 			? `«${def.etiqueta}» combina resultados de otras reglas, no documentos: conecta antes el documento a «Existe documento».`
 			: acepta === 'lista'
@@ -1010,6 +1035,11 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 			: `«${def.etiqueta}» combina resultados de otras reglas, no campos ni valores: conecta antes ese dato a una regla.`;
 	}
 	if (acepta === 'valor') {
+		if (def.clave === 'dias_entre' && fuente.forma !== 'valor') {
+			// A «Días entre fechas» no le sirve lo que los otros rechazos aconsejan (un operador lógico, o el número de «Cantidad»): solo una fecha.
+			if (fuente.forma === 'veredicto') return '«Días entre fechas» recibe fechas, no el pasa / no pasa de una regla: conecta un campo de fecha o un valor fijo.';
+			return `Es ${fuente.forma === 'lista' ? 'una lista de valores' : 'un grupo de filas'} y «Días entre fechas» necesita una sola fecha en cada entrada: conecta un campo de fecha que no se repita o un valor fijo.`;
+		}
 		switch (fuente.forma) {
 			case 'valor':
 				return null;
@@ -1281,7 +1311,7 @@ function llaveDeComparacion(familia: Familia, s: string): string {
  */
 export type Veredicto = 'pasa' | 'no_pasa' | 'sin_valores' | 'sin_conexion';
 
-/** Lo mismo, más `listo`: una regla que entrega un VALOR (Cantidad, Suma) no «pasa», ya calculó su número. */
+/** Lo mismo, más `listo`: una regla que entrega un VALOR (Cantidad, Suma, Días entre fechas) no «pasa», ya calculó su número. */
 export type Estado = Veredicto | 'listo';
 
 /**
@@ -1405,6 +1435,44 @@ export function evaluarAntiguedad(fecha: string, maximo: number, unidad: UnidadD
 }
 
 /**
+ * Lo que salió de un «Días entre fechas» (NEX-645) que ya recibió sus dos fechas: los `dias` que contó, con su signo, o por qué no pudo contarlos
+ * (`motivo`: cuál de las dos no se entiende, o no existe en el calendario).
+ */
+export type MedidaDeDias = { dias?: number; motivo?: 'desde_ilegible' | 'hasta_ilegible' };
+
+/**
+ * Lo que dice un «Días entre fechas»: «Resultado: 12 días»; con una aclaración cuando el número puede sorprender («0 días (es la misma fecha)»,
+ * «-3 días («Hasta» es anterior a «Desde»)»); o cuál de las dos fechas no se entiende. Lo usan el nodo y el historial.
+ */
+export function textoDeDiasEntre(m: MedidaDeDias): string {
+	if (m.motivo === 'desde_ilegible') return 'No se pudo contar: la fecha de «Desde» no se entiende';
+	if (m.motivo === 'hasta_ilegible') return 'No se pudo contar: la fecha de «Hasta» no se entiende';
+	const dias = m.dias ?? 0;
+	const cuantos = `${dias} ${Math.abs(dias) === 1 ? 'día' : 'días'}`;
+	if (dias < 0) return `Resultado: ${cuantos} («Hasta» es anterior a «Desde»)`;
+	return dias === 0 ? `Resultado: ${cuantos} (es la misma fecha)` : `Resultado: ${cuantos}`;
+}
+
+/**
+ * «Días entre fechas» (NEX-645): cuántos días de calendario hay de `desde` a `hasta`. Del 1 al 31 de marzo hay 30; de una fecha a ella misma, 0; y
+ * si `hasta` va ANTES que `desde` el número sale negativo (no se voltea solo: un plazo al revés en los datos conviene que se vea, como los límites
+ * al revés de «Entre»). Son días NATURALES: no se quitan fines de semana ni días festivos. La hora que traiga una fecha no cuenta (ver `aFecha`).
+ *
+ * Entrega un VALOR (`listo`, con el número como texto: «12», «-3»), no un veredicto: lo compara otra regla. Sin alguna de las dos fechas no hay qué
+ * contar (`sin_valores`); con una que no se entiende o no existe (el 31 de abril) tampoco, y la `medida` dice cuál fue. No se inventa un número: la
+ * regla que lo esperaba se queda sin valores, igual que con una `Suma` a la que le llega algo que no es un número.
+ */
+export function evaluarDiasEntre(desde: string, hasta: string): { estado: Estado; valor?: string; medida?: MedidaDeDias } {
+	if (!desde.trim() || !hasta.trim()) return { estado: 'sin_valores' };
+	const d = diaDe(desde);
+	const h = diaDe(hasta);
+	if (!d) return { estado: 'sin_valores', medida: { motivo: 'desde_ilegible' } };
+	if (!h) return { estado: 'sin_valores', medida: { motivo: 'hasta_ilegible' } };
+	const dias = numeroDeDia(h) - numeroDeDia(d);
+	return { estado: 'listo', valor: String(dias), medida: { dias } };
+}
+
+/**
  * El veredicto de un operador LÓGICO a partir del de las reglas que le llegan (ya todas conectadas). Si alguna no tiene veredicto,
  * Y y O solo se atreven a decidir cuando lo que ya se sabe basta: un «no pasa» hunde a Y, un «pasa» salva a O.
  *
@@ -1522,6 +1590,8 @@ export type Evaluacion = {
 	llavesDeParecido: Record<string, string>;
 	/** Por cada «Antigüedad contra hoy» ya decidida: con qué hoy, máximo y unidad, y cuánto tiene la fecha (o por qué no se pudo medir). */
 	antiguedades: Record<string, MedidaDeAntiguedad>;
+	/** Por cada «Días entre fechas» (NEX-645) que ya recibió sus dos fechas: los días que contó, o cuál de las dos no se entiende. */
+	diasEntre: Record<string, MedidaDeDias>;
 	/** «Consultar API» (2026-12-04): cómo salió cada nodo de consulta. */
 	consultas: Record<string, EvaluacionDeConsulta>;
 	/** Las consultas que algún nodo necesita y todavía no tienen respuesta (sin repetir): quien llama las pide y vuelve a evaluar. */
@@ -1542,6 +1612,7 @@ export type EvaluadoDelLienzo = {
 	/** Olvida el fallo de un par (su llave) para que el lienzo lo vuelva a pedir. */
 	reintentarParecido(llave: string): void;
 	readonly antiguedades: Record<string, MedidaDeAntiguedad>;
+	readonly diasEntre: Record<string, MedidaDeDias>;
 	/** La fecha de hoy con la que el lienzo prueba «Antigüedad contra hoy» mientras el nodo no traiga otra escrita. */
 	readonly hoy: string;
 	/** «Consultar API»: cómo salió cada nodo, las llaves que se están pidiendo AHORA, las que fallaron (con el porqué) y volver a pedir una. */
@@ -1570,7 +1641,7 @@ export function valoresFinalesRepetidos(nodos: readonly NodoMinimo[]): Set<strin
 
 /**
  * El estado de CADA operador del lienzo, siguiendo los cables: las comparaciones y las listas leen sus campos con sus valores de
- * ejemplo, los valores fijos y lo que entregan `Cantidad` y `Suma`; las lógicas leen a las reglas que les llegan.
+ * ejemplo, los valores fijos y lo que entregan `Cantidad`, `Suma` y `Días entre fechas`; las lógicas leen a las reglas que les llegan.
  *
  * `hoy` es la fecha contra la que se cuenta «Antigüedad contra hoy» cuando el nodo no trae una de ejemplo (`datos.hoy`): la del día en México, si no
  * se dice otra. Una ejecución no la pasa y así usa la del día en que corre (el dibujo guardado nunca trae `datos.hoy`).
@@ -1589,6 +1660,7 @@ export function evaluar(
 	const pendientes = new Map<string, { a: string; b: string }>();
 	const llavesDeParecido: Record<string, string> = {};
 	const antiguedades: Record<string, MedidaDeAntiguedad> = {};
+	const diasEntre: Record<string, MedidaDeDias> = {};
 	const consultas: Record<string, EvaluacionDeConsulta> = {};
 	const consultasPendientes = new Map<string, PedidoDeConsulta>();
 
@@ -1722,6 +1794,12 @@ export function evaluar(
 				const r = evaluarAntiguedad(llegan[0].muestra, maximoDeAntiguedad(datos), unidadDeAntiguedad(datos), typeof datos.hoy === 'string' ? datos.hoy : hoy);
 				estado = r.estado;
 				if (r.medida) antiguedades[id] = r.medida;
+			} else if (def.clave === 'dias_entre') {
+				// Entrega su número (como `Cantidad` y `Suma`): quien lo lea lo encuentra en `valores`.
+				const r = evaluarDiasEntre(llegan[0].muestra, llegan[1].muestra);
+				estado = r.estado;
+				if (r.valor !== undefined) valores[id] = r.valor;
+				if (r.medida) diasEntre[id] = r.medida;
 			} else if (def.grupo === 'comparacion') {
 				const familia = (llegan[0].fuente as Fuente).familia;
 				estado = familia ? evaluarComparacion(def.clave, familia, llegan[0].muestra, llegan[1].muestra, ignoraEscritura(datos)) : 'sin_conexion';
@@ -1758,7 +1836,7 @@ export function evaluar(
 		if (origen?.type === NODO_OPERADOR) {
 			const estado = estados[origen.id] ?? 'sin_conexion';
 			if (estado === 'sin_conexion') return { estado };
-			// Lo que una regla entrega es un veredicto (pasa / no pasa) o, Cantidad y Suma, un número.
+			// Lo que una regla entrega es un veredicto (pasa / no pasa) o un número (Cantidad, Suma y Días entre fechas).
 			const forma = fuente.forma === 'veredicto' ? 'veredicto' : 'valor';
 			const familia = forma === 'veredicto' ? null : fuente.familia;
 			if (estado === 'sin_valores') return { estado, forma, familia };
@@ -1787,7 +1865,7 @@ export function evaluar(
 		const caso: CasoDelResultado | null = condicion === 'pasa' ? 'si' : condicion === 'no_pasa' ? 'no' : condicion === 'sin_valores' ? 'sin' : null;
 		resultado = { condicion, caso, texto: caso ? textosDelResultado(nodoResultado.data)[caso] : null };
 	}
-	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, consultas, consultasPendientes: [...consultasPendientes.values()] };
+	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, diasEntre, consultas, consultasPendientes: [...consultasPendientes.values()] };
 }
 
 // ── Guardar el dibujo y volver a abrirlo ─────────────────────────────────────

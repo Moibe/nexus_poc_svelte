@@ -361,6 +361,9 @@
 		get antiguedades() {
 			return evaluacion.antiguedades;
 		},
+		get diasEntre() {
+			return evaluacion.diasEntre;
+		},
 		hoy,
 		get consultas() {
 			return evaluacion.consultas;

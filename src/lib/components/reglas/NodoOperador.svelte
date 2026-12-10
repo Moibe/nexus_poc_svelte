@@ -4,9 +4,11 @@
 	 * (`OPERADORES`):
 	 *
 	 *   · de COMPARACIÓN (igual, distinto, contiene, parecido, mayor, menor y sus «o igual», entre): sus entradas reciben VALORES: un campo de
-	 *     un documento, un valor fijo, o el número que entrega `Cantidad` o `Suma`. Dan pasa / no pasa. «Entre» tiene tres (Valor, Desde, Hasta).
-	 *   · de FECHAS («Antigüedad contra hoy», 2026-11-10): recibe una fecha; su máximo y su unidad («3 meses») se eligen en el nodo, y el «hoy» con
-	 *     que se prueba también se escribe ahí (al ejecutar, es el día de la ejecución).
+	 *     un documento, un valor fijo, o el número que entrega `Cantidad`, `Suma` o `Días entre fechas`. Dan pasa / no pasa. «Entre» tiene tres
+	 *     (Valor, Desde, Hasta).
+	 *   · de FECHAS: «Antigüedad contra hoy» (2026-11-10) recibe una fecha; su máximo y su unidad («3 meses») se eligen en el nodo, y el «hoy» con
+	 *     que se prueba también se escribe ahí (al ejecutar, es el día de la ejecución). «Días entre fechas» (NEX-645, 2026-12-10) recibe dos
+	 *     («Desde» y «Hasta») y no da pasa / no pasa: entrega el número de días que hay de una a otra, para que otra regla lo compare.
 	 *   · de LISTAS (cantidad, suma, alguno, todos, unicos): reciben una LISTA (un campo «1 a N» o una columna de un grupo que se repite;
 	 *     «Cantidad» también las filas de un grupo). `Cantidad` y `Suma` entregan un número; los demás, pasa / no pasa.
 	 *   · LÓGICOS (Y, O, No, Implica): sus entradas reciben el pasa / no pasa de OTRAS reglas. Así se encadenan. «Implica» tiene una
@@ -50,6 +52,7 @@
 		reglasRepetidas,
 		tipoDeRegla,
 		textoDeAntiguedad,
+		textoDeDiasEntre,
 		textoDeParecido,
 		unidadDeAntiguedad,
 		type DatosNodoOperador,
@@ -113,6 +116,10 @@
 		else maximoEscrito = String(maximo);
 	}
 
+	// «Días entre fechas» (NEX-645): no tiene nada propio que configurar. Lo que contó (o cuál de sus dos fechas no se entiende) llega por el contexto.
+	const esDiasEntre = $derived(def?.clave === 'dias_entre');
+	const medidaDeDias = $derived(evaluado.diasEntre?.[id]);
+
 	// «Igual a» (NEX-579): la casilla «Ignorar mayúsculas, acentos, guiones y espacios» vive en el nodo y se guarda con la regla.
 	const esIgual = $derived(def?.clave === 'igual');
 	const ignorar = $derived(ignoraEscritura(data));
@@ -140,9 +147,13 @@
 				if (esAntiguedad && medidaDeAntiguedad) return textoDeAntiguedad('no_pasa', medidaDeAntiguedad);
 				return esParecido && medida ? textoDeParecido('no_pasa', medida) : def.textoNoPasa;
 			case 'listo':
+				// «Días entre fechas» dice su número con la unidad y, si sale 0 o negativo, por qué («Hasta» es anterior a «Desde»).
+				if (esDiasEntre && medidaDeDias) return textoDeDiasEntre(medidaDeDias);
 				return `Resultado: ${valorDeSalida ?? ''}`;
 			case 'sin_valores': {
 				if (esLogico) return 'Falta el veredicto de alguna regla';
+				// Con las dos fechas puestas y sin número, es que una no se entiende (o no existe, como el 31 de abril): se dice cuál.
+				if (esDiasEntre) return medidaDeDias?.motivo ? textoDeDiasEntre(medidaDeDias) : 'Escribe una fecha de ejemplo en cada entrada';
 				if (esDocumento) return 'Elige si el expediente de ejemplo trae el documento';
 				// Vacío ya es «No pasa»: aquí solo se llega si el dato viene de una regla o una consulta que todavía no lo tiene.
 				if (esTieneValor) return 'Todavía no llega el dato de lo conectado';
@@ -159,6 +170,7 @@
 				if (esLogico) return def.entradas.length === 1 ? 'Conecta una regla' : 'Conecta una regla a cada entrada';
 				if (def.grupo === 'lista') return def.entradas.length === 1 ? 'Conecta una lista' : 'Conecta una lista y un valor';
 				if (esAntiguedad) return 'Conecta un campo de fecha o un valor fijo';
+				if (esDiasEntre) return 'Conecta un campo de fecha o un valor fijo a cada entrada';
 				if (esTieneValor) return 'Conecta el campo que debe venir lleno';
 				return 'Conecta un campo o un valor fijo a cada entrada';
 		}

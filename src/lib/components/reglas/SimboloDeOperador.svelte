@@ -1,8 +1,10 @@
 <script lang="ts">
 	/**
-	 * El cuadrito con el símbolo de un operador, en la paleta y en el encabezado del nodo. Casi todos son un carácter (`=`, `≥`, `Σ`…); el que tiene
-	 * un ícono propio en el diseño lo dibuja con lucide (2026-11-10: el reloj de «Antigüedad contra hoy»).
+	 * El cuadrito con el símbolo de un operador, en la paleta y en el encabezado del nodo. Casi todos son un carácter (`=`, `≥`, `Σ`…); los de fechas
+	 * llevan un ícono de lucide: el reloj de «Antigüedad contra hoy» (2026-11-10, del diseño) y el calendario con un tramo marcado de «Días entre
+	 * fechas» (NEX-645, 2026-12-10).
 	 */
+	import CalendarRange from '@lucide/svelte/icons/calendar-range';
 	import Clock from '@lucide/svelte/icons/clock';
 	import type { DefOperador } from '$lib/reglas/reglas';
 
@@ -12,6 +14,8 @@
 <span class="flex size-5 shrink-0 items-center justify-center rounded bg-primary/10 text-xs font-bold text-primary {clase}" aria-hidden="true" data-testid="simbolo-operador">
 	{#if operador.clave === 'antiguedad'}
 		<Clock class="size-3.5" strokeWidth={2.25} />
+	{:else if operador.clave === 'dias_entre'}
+		<CalendarRange class="size-3.5" strokeWidth={2.25} />
 	{:else}
 		{operador.simbolo}
 	{/if}

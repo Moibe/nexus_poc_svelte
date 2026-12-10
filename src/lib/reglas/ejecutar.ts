@@ -56,6 +56,7 @@ import {
 	operadorDe,
 	salidaDeCampo,
 	textoDeAntiguedad,
+	textoDeDiasEntre,
 	textoDeParecido,
 	unidadDeAntiguedad,
 	type CasoDelResultado,
@@ -405,6 +406,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 		const valor = ev.valores[n.id] ?? null;
 		const parecido = ev.parecidos[n.id];
 		const antiguedad = ev.antiguedades[n.id];
+		// «Días entre fechas» (NEX-645) con sus dos fechas: los días que contó o, si no pudo, cuál de las dos no se entiende.
+		const dias = ev.diasEntre[n.id];
 		const entradas = [
 			...entradasDe(n, aristas, nodos, tipos, ev),
 			// «Antigüedad contra hoy»: su máximo y el hoy de la ejecución no llegan por cable, pero también se compararon.
@@ -431,8 +434,18 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 			operador: def.clave,
 			estado,
 			valor,
-			texto:
-				estado === 'pasa' ? def.textoPasa : estado === 'no_pasa' ? def.textoNoPasa : estado === 'listo' ? `Resultado: ${valor ?? ''}` : estado === 'sin_valores' ? TEXTO_SIN_VALORES : TEXTO_INCOMPLETA,
+			// «Días entre fechas» lo dice con su unidad («Resultado: 12 días») y, cuando no hay número, con el porqué («la fecha de «Desde» no se entiende»).
+			texto: dias
+				? textoDeDiasEntre(dias)
+				: estado === 'pasa'
+					? def.textoPasa
+					: estado === 'no_pasa'
+						? def.textoNoPasa
+						: estado === 'listo'
+							? `Resultado: ${valor ?? ''}`
+							: estado === 'sin_valores'
+								? TEXTO_SIN_VALORES
+								: TEXTO_INCOMPLETA,
 			entradas
 		});
 	}
