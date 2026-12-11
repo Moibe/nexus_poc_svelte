@@ -26,7 +26,8 @@
  * fechas» (NEX-645, 2026-12-10) recibe DOS y entrega cuántos días hay de la primera a la segunda: un número que otra regla compara, y «Fechas con
  * tolerancia» (NEX-646, 2026-12-10) recibe DOS y pasa si coinciden o se llevan, como máximo, los días de tolerancia de su nodo. Los de LISTAS
  * (cantidad, suma, alguno, todos, unicos) reciben una lista: `cantidad` y `suma` entregan un valor (que se puede comparar) y los demás,
- * un veredicto. `Existe documento` recibe un documento entero y dice si el expediente lo trae. Los LÓGICOS (Y, O, No, Implica) reciben
+ * un veredicto. `Existe documento` recibe un documento entero y dice si el expediente lo trae, y «CLABE válida» (NEX-649, 2026-12-10) recibe un
+ * texto y pasa si es una CLABE de 18 dígitos con su dígito verificador correcto. Los LÓGICOS (Y, O, No, Implica) reciben
  * veredictos de otras reglas, y así se encadenan: `Implica` es el «si… entonces…» (si la primera regla pasa, la segunda también debe
  * pasar; si la primera no pasa no hay nada que exigir).
  *
@@ -667,6 +668,7 @@ export type ClaveOperador =
 	| 'unicos'
 	| 'existe'
 	| 'tiene_valor'
+	| 'clabe'
 	| 'y'
 	| 'o'
 	| 'no'
@@ -1093,6 +1095,23 @@ export const OPERADORES: readonly DefOperador[] = [
 		textoPasa: 'Pasa: el dato tiene valor',
 		textoNoPasa: 'No pasa: el dato viene vacío'
 	},
+	{
+		// «CLABE válida» (NEX-649 «BS-24», Moibe, 2026-12-10: «ahora sigue con BS-24»). En la demo de Vida (V-09) solo se podía comparar el titular de la
+		// cuenta: no había cómo saber si la CLABE misma es buena. Aquí pasa si son 18 dígitos y el último es el dígito verificador que sale de los otros 17
+		// (el cálculo de Banxico). No revisa que el banco o la plaza existan. Recibe TEXTO: como número se perderían los ceros del principio. Se decide en
+		// `evaluarClabe`.
+		clave: 'clabe',
+		etiqueta: 'CLABE válida',
+		// En pantalla se dibuja el edificio de banco de lucide (`SimboloDeOperador.svelte`); el carácter solo distingue al operador de los demás.
+		simbolo: '⌗',
+		grupo: 'documento',
+		salida: 'veredicto',
+		descripcion: 'Pasa si el dato es una CLABE de 18 dígitos con su dígito verificador correcto.',
+		entradas: [{ id: 'a', etiqueta: 'CLABE', acepta: 'valor' }],
+		familias: ['texto'],
+		textoPasa: 'Pasa: la CLABE es válida',
+		textoNoPasa: 'No pasa: la CLABE no es válida'
+	},
 	{ clave: 'y', etiqueta: 'Y', simbolo: 'Y', grupo: 'logico', salida: 'veredicto', descripcion: 'Pasa si las dos reglas conectadas pasan.', entradas: REGLAS_AB, familias: [], textoPasa: 'Pasa: las dos reglas pasan', textoNoPasa: 'No pasa: alguna regla no pasa' },
 	{ clave: 'o', etiqueta: 'O', simbolo: 'O', grupo: 'logico', salida: 'veredicto', descripcion: 'Pasa si al menos una de las reglas pasa.', entradas: REGLAS_AB, familias: [], textoPasa: 'Pasa: alguna regla pasa', textoNoPasa: 'No pasa: ninguna regla pasa' },
 	{
@@ -1271,6 +1290,7 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 	}
 	if (fuente.forma === 'documento') {
 		if (def.clave === 'tiene_valor') return '«Tiene valor» revisa un campo, no un documento entero: para saber si el expediente lo trae, usa «Existe documento».';
+		if (def.clave === 'clabe') return '«CLABE válida» revisa un campo, no un documento entero: conecta el campo de la CLABE.';
 		// «Días entre fechas» y «Fechas con tolerancia» solo reciben fechas sueltas: sus rechazos propios (éste y los de más abajo) lo dicen con sus palabras.
 		if (RECIBEN_FECHAS.has(def.clave)) return `«${def.etiqueta}» recibe fechas, no un documento entero: conecta uno de sus campos de fecha.`;
 		if (def.grupo === 'calculo') return `«${def.etiqueta}» hace cuentas con números, no con un documento entero: conecta uno de sus campos de número o de moneda.`;
@@ -1290,6 +1310,11 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 			// A estos dos no les sirve lo que los otros rechazos aconsejan (un operador lógico, o el número de «Cantidad»): solo una fecha.
 			if (fuente.forma === 'veredicto') return `«${def.etiqueta}» recibe fechas, no el pasa / no pasa de una regla: conecta un campo de fecha o un valor fijo.`;
 			return `Es ${fuente.forma === 'lista' ? 'una lista de valores' : 'un grupo de filas'} y «${def.etiqueta}» necesita una sola fecha en cada entrada: conecta un campo de fecha que no se repita o un valor fijo.`;
+		}
+		if (def.clave === 'clabe' && fuente.forma !== 'valor') {
+			// «CLABE válida» (NEX-649) revisa UNA CLABE: lo que aconsejan los rechazos de abajo (un operador lógico, uno de listas) no le sirve.
+			if (fuente.forma === 'veredicto') return '«CLABE válida» revisa una CLABE, no el pasa / no pasa de una regla: conecta el campo de la CLABE o un valor fijo.';
+			return `Es ${fuente.forma === 'lista' ? 'una lista de valores' : 'un grupo de filas'} y «CLABE válida» revisa una sola CLABE: conecta un campo que no se repita o un valor fijo.`;
 		}
 		if (def.grupo === 'calculo' && fuente.forma !== 'valor') {
 			// Las cuentas (NEX-647) operan dos números sueltos: lo que se le puede sacar a una lista o a un grupo es su total o cuántos son.
@@ -1415,6 +1440,12 @@ export function motivoDeRechazo(
 		}
 		if (def.clave === 'numeros_tolerancia') {
 			return `«${def.etiqueta}» compara números y esto es ${NOMBRE_DE_FAMILIA[fuente.familia]}: conecta un campo de número o de moneda, un valor fijo de número o el número que calculó otra regla.`;
+		}
+		if (def.clave === 'clabe') {
+			// Un número no sirve aunque traiga los 18 dígitos: como número se pierden los ceros del principio, y muchas CLABE empiezan con 0 (002, 012, 014…).
+			return fuente.familia === 'numero'
+				? '«CLABE válida» revisa un texto y esto es un número: como número se pierden los ceros del principio, y muchas CLABE empiezan con 0. Usa un campo de texto o un valor fijo de «Texto».'
+				: `«CLABE válida» revisa un texto de 18 dígitos y esto es ${NOMBRE_DE_FAMILIA[fuente.familia]}: conecta el campo de la CLABE o un valor fijo de «Texto».`;
 		}
 		return `«${def.etiqueta}» solo trabaja con ${def.familias.map((f) => PLURAL_DE_FAMILIA[f]).join(' y ')}.`;
 	}
@@ -1782,6 +1813,67 @@ export function evaluarNumerosConTolerancia(a: string, b: string, tolerancia: nu
 	return { estado: pasa ? 'pasa' : 'no_pasa', medida: { tolerancia, porcentaje } };
 }
 
+/** Cuántos dígitos lleva una CLABE: 3 del banco, 3 de la plaza, 11 de la cuenta y el dígito verificador. */
+export const DIGITOS_CLABE = 18;
+
+/** Los pesos con los que Banxico saca el dígito verificador: 3, 7 y 1, repetidos sobre los primeros 17 dígitos. */
+const PESOS_CLABE = [3, 7, 1] as const;
+
+/**
+ * El dígito verificador que les toca a los primeros 17 dígitos de una CLABE (el cálculo de Banxico): cada dígito por su peso (3, 7, 1, 3, 7, 1…), de
+ * cada producto solo las unidades, se suman, y el verificador es lo que le falta a esa suma para llegar a la siguiente decena (0 si ya cae en una).
+ * Con 03218000011835971 da 9.
+ */
+export function digitoVerificadorDeClabe(diecisiete: string): string {
+	let suma = 0;
+	for (let i = 0; i < DIGITOS_CLABE - 1; i++) suma += (Number(diecisiete[i]) * PESOS_CLABE[i % 3]) % 10;
+	return String((10 - (suma % 10)) % 10);
+}
+
+/**
+ * Lo que salió de un «CLABE válida» que ya recibió su dato: el verificador con el que pasó, o por qué no pasa: trae algo que no es un dígito (cuál), no
+ * son 18 dígitos (cuántos son), o el último dígito no es el verificador que les toca a los otros 17 (cuál trae y cuál debería).
+ */
+export type MedidaDeClabe =
+	| { motivo?: undefined; verificador: string }
+	| { motivo: 'no_son_digitos'; caracter: string }
+	| { motivo: 'longitud'; digitos: number }
+	| { motivo: 'verificador'; trae: string; esperado: string };
+
+/** Lo que se le quita a una CLABE antes de revisarla: los espacios y los guiones con que suele escribirse en grupos («032 180 00011835971 9»). */
+const SEPARADORES_DE_CLABE = /[\s\-‐-―]/g;
+
+/**
+ * «CLABE válida» (NEX-649): pasa si el dato, sin espacios ni guiones, son 18 dígitos y el último es el verificador de los otros 17. Sin dato, `sin_valores`
+ * (como las comparaciones: para pedir que venga lleno está «Tiene valor»). No revisa que el banco o la plaza existan: eso pide el catálogo de Banxico.
+ */
+export function evaluarClabe(dato: string): { estado: Veredicto; medida?: MedidaDeClabe } {
+	const limpio = dato.replace(SEPARADORES_DE_CLABE, '');
+	if (!limpio) return { estado: 'sin_valores' };
+	for (const caracter of limpio) if (caracter < '0' || caracter > '9') return { estado: 'no_pasa', medida: { motivo: 'no_son_digitos', caracter } };
+	if (limpio.length !== DIGITOS_CLABE) return { estado: 'no_pasa', medida: { motivo: 'longitud', digitos: limpio.length } };
+	const esperado = digitoVerificadorDeClabe(limpio);
+	const trae = limpio[DIGITOS_CLABE - 1];
+	return trae === esperado ? { estado: 'pasa', medida: { verificador: esperado } } : { estado: 'no_pasa', medida: { motivo: 'verificador', trae, esperado } };
+}
+
+/**
+ * Lo que dice un «CLABE válida» ya decidido: «Pasa: 18 dígitos y su dígito verificador (9) es correcto», «No pasa: tiene 17 dígitos y una CLABE lleva 18»,
+ * «No pasa: una CLABE lleva solo dígitos y aquí viene «O»» o «No pasa: termina en 3 y su dígito verificador debería ser 9». Lo usan el nodo y el historial.
+ */
+export function textoDeClabe(m: MedidaDeClabe): string {
+	switch (m.motivo) {
+		case 'no_son_digitos':
+			return `No pasa: una CLABE lleva solo dígitos y aquí viene «${m.caracter}»`;
+		case 'longitud':
+			return `No pasa: tiene ${m.digitos} ${m.digitos === 1 ? 'dígito' : 'dígitos'} y una CLABE lleva ${DIGITOS_CLABE}`;
+		case 'verificador':
+			return `No pasa: termina en ${m.trae} y su dígito verificador debería ser ${m.esperado}`;
+		default:
+			return `Pasa: ${DIGITOS_CLABE} dígitos y su dígito verificador (${m.verificador}) es correcto`;
+	}
+}
+
 /**
  * Lo que salió de una cuenta (NEX-647) que ya recibió sus dos números: el resultado (`valor`, el mismo texto que entrega a quien lo lea) o por qué no
  * hubo (`motivo`): una de las dos entradas no es un número, se quiso dividir entre cero o el resultado no cabe.
@@ -2003,6 +2095,8 @@ export type Evaluacion = {
 	tolerancias: Record<string, MedidaDeTolerancia>;
 	/** Por cada «Números con tolerancia» (NEX-648) ya decidida: con qué tolerancia y cuánto se aleja el valor de la referencia (o por qué no se midió). */
 	toleranciasNumericas: Record<string, MedidaDeToleranciaNumerica>;
+	/** Por cada «CLABE válida» (NEX-649) ya decidida: con qué verificador pasó, o por qué no (letras, cuántos dígitos, qué verificador le tocaba). */
+	clabes: Record<string, MedidaDeClabe>;
 	/** Por cada cuenta (NEX-647: Sumar, Restar, Multiplicar, Dividir, Porcentaje de) con sus dos números: lo que dio, o por qué no se pudo calcular. */
 	cuentas: Record<string, MedidaDeCuenta>;
 	/** «Consultar API» (2026-12-04): cómo salió cada nodo de consulta. */
@@ -2028,6 +2122,7 @@ export type EvaluadoDelLienzo = {
 	readonly diasEntre: Record<string, MedidaDeDias>;
 	readonly tolerancias: Record<string, MedidaDeTolerancia>;
 	readonly toleranciasNumericas: Record<string, MedidaDeToleranciaNumerica>;
+	readonly clabes: Record<string, MedidaDeClabe>;
 	readonly cuentas: Record<string, MedidaDeCuenta>;
 	/** La fecha de hoy con la que el lienzo prueba «Antigüedad contra hoy» mientras el nodo no traiga otra escrita. */
 	readonly hoy: string;
@@ -2080,6 +2175,7 @@ export function evaluar(
 	const diasEntre: Record<string, MedidaDeDias> = {};
 	const tolerancias: Record<string, MedidaDeTolerancia> = {};
 	const toleranciasNumericas: Record<string, MedidaDeToleranciaNumerica> = {};
+	const clabes: Record<string, MedidaDeClabe> = {};
 	const cuentas: Record<string, MedidaDeCuenta> = {};
 	const consultas: Record<string, EvaluacionDeConsulta> = {};
 	const consultasPendientes = new Map<string, PedidoDeConsulta>();
@@ -2210,6 +2306,10 @@ export function evaluar(
 				estado = familia ? evaluarEntre(familia, llegan[0].muestra, llegan[1].muestra, llegan[2].muestra) : 'sin_conexion';
 			} else if (def.clave === 'tiene_valor') {
 				estado = evaluarTieneValor(llegan[0].muestra);
+			} else if (def.clave === 'clabe') {
+				const r = evaluarClabe(llegan[0].muestra);
+				estado = r.estado;
+				if (r.medida) clabes[id] = r.medida;
 			} else if (def.clave === 'antiguedad') {
 				const r = evaluarAntiguedad(llegan[0].muestra, maximoDeAntiguedad(datos), unidadDeAntiguedad(datos), typeof datos.hoy === 'string' ? datos.hoy : hoy);
 				estado = r.estado;
@@ -2299,7 +2399,7 @@ export function evaluar(
 		const caso: CasoDelResultado | null = condicion === 'pasa' ? 'si' : condicion === 'no_pasa' ? 'no' : condicion === 'sin_valores' ? 'sin' : null;
 		resultado = { condicion, caso, texto: caso ? textosDelResultado(nodoResultado.data)[caso] : null };
 	}
-	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, diasEntre, tolerancias, toleranciasNumericas, cuentas, consultas, consultasPendientes: [...consultasPendientes.values()] };
+	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, diasEntre, tolerancias, toleranciasNumericas, clabes, cuentas, consultas, consultasPendientes: [...consultasPendientes.values()] };
 }
 
 // ── Guardar el dibujo y volver a abrirlo ─────────────────────────────────────

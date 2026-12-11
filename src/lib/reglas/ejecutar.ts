@@ -56,6 +56,7 @@ import {
 	operadorDe,
 	salidaDeCampo,
 	textoDeAntiguedad,
+	textoDeClabe,
 	textoDeCuenta,
 	textoDeDiasEntre,
 	textoDeParecido,
@@ -419,6 +420,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 		const tolerancia = ev.tolerancias[n.id];
 		// «Números con tolerancia» (NEX-648) ya decidida: cuánto se aleja el valor de la referencia y con qué tolerancia (o por qué no se midió).
 		const toleranciaNumerica = ev.toleranciasNumericas[n.id];
+		// «CLABE válida» (NEX-649) ya decidida: con qué verificador pasó, o por qué no (una letra, cuántos dígitos, qué verificador le tocaba).
+		const clabe = ev.clabes[n.id];
 		// Una cuenta (NEX-647) con sus dos números: lo que dio o, si no pudo, por qué (una entrada que no es número, dividir entre cero).
 		const cuenta = ev.cuentas[n.id];
 		const entradas = [
@@ -462,6 +465,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 					? textoDeTolerancia(estado, tolerancia)
 				: toleranciaNumerica && (estado === 'pasa' || estado === 'no_pasa')
 					? textoDeToleranciaNumerica(estado, toleranciaNumerica)
+				: clabe && (estado === 'pasa' || estado === 'no_pasa')
+					? textoDeClabe(clabe)
 				: estado === 'pasa'
 					? def.textoPasa
 					: estado === 'no_pasa'

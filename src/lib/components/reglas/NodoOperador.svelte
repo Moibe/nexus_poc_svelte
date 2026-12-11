@@ -20,6 +20,8 @@
 	 *     (si no, una regla que «pasa» cuando la regla de entrada no pasa parece un error).
 	 *   · «Existe documento»: su entrada recibe el DOCUMENTO entero (el rombo de un tipo documental) y dice si el expediente lo trae.
 	 *     Su ejemplo no es un texto sino una elección: el expediente de ejemplo SÍ o NO trae el documento.
+	 *   · «CLABE válida» (NEX-649, 2026-12-10): recibe un texto y pasa si es una CLABE de 18 dígitos con su dígito verificador correcto; si no, dice
+	 *     por qué (trae una letra, le faltan o le sobran dígitos, o qué verificador le tocaba).
 	 *
 	 * Como el lienzo todavía no corre sobre un expediente de verdad, cada entrada que viene de un CAMPO trae una cajita de VALOR DE
 	 * EJEMPLO (si es una lista, un área con un elemento por renglón): se escribe lo que traería el campo y el nodo dice qué daría la
@@ -57,6 +59,7 @@
 		reglasRepetidas,
 		tipoDeRegla,
 		textoDeAntiguedad,
+		textoDeClabe,
 		textoDeCuenta,
 		textoDeDiasEntre,
 		textoDeParecido,
@@ -89,6 +92,9 @@
 	// «Existe documento» recibe el documento entero. «Tiene valor» (NEX-643) es del mismo grupo de la paleta pero recibe un dato: no es «de documento».
 	const esDocumento = $derived(def?.entradas.some((e) => e.acepta === 'documento') ?? false);
 	const esTieneValor = $derived(def?.clave === 'tiene_valor');
+	// «CLABE válida» (NEX-649): no tiene nada que configurar; lo que revisó (o por qué no pasa) llega por el contexto.
+	const esClabe = $derived(def?.clave === 'clabe');
+	const medidaDeClabe = $derived(evaluado.clabes?.[id]);
 	const entregaValor = $derived(def?.salida === 'valor');
 
 	// «Parecido a» (2026-11-10): el mínimo vive en el nodo; el porcentaje lo mide la IA y llega por el contexto del lienzo.
@@ -198,6 +204,7 @@
 				if (esAntiguedad && medidaDeAntiguedad) return textoDeAntiguedad('pasa', medidaDeAntiguedad);
 				if (esTolerancia && medidaDeTolerancia) return textoDeTolerancia('pasa', medidaDeTolerancia);
 				if (esToleranciaNumerica && medidaDeToleranciaNumerica) return textoDeToleranciaNumerica('pasa', medidaDeToleranciaNumerica);
+				if (esClabe && medidaDeClabe) return textoDeClabe(medidaDeClabe);
 				// «Implica» pasa de dos maneras: porque se cumple lo que exige, o porque la condición no se cumple y no hay nada que
 				// exigir. Se dice cuál, porque lo segundo —pasar cuando la regla de entrada no pasa— parece un error.
 				const condicion = def.textoPasaSinCondicion ? origenDe('a') : null;
@@ -207,6 +214,7 @@
 				if (esAntiguedad && medidaDeAntiguedad) return textoDeAntiguedad('no_pasa', medidaDeAntiguedad);
 				if (esTolerancia && medidaDeTolerancia) return textoDeTolerancia('no_pasa', medidaDeTolerancia);
 				if (esToleranciaNumerica && medidaDeToleranciaNumerica) return textoDeToleranciaNumerica('no_pasa', medidaDeToleranciaNumerica);
+				if (esClabe && medidaDeClabe) return textoDeClabe(medidaDeClabe);
 				return esParecido && medida ? textoDeParecido('no_pasa', medida) : def.textoNoPasa;
 			case 'listo':
 				// «Días entre fechas» dice su número con la unidad y, si sale 0 o negativo, por qué («Hasta» es anterior a «Desde»).
@@ -227,6 +235,7 @@
 				if (esDocumento) return 'Elige si el expediente de ejemplo trae el documento';
 				// Vacío ya es «No pasa»: aquí solo se llega si el dato viene de una regla o una consulta que todavía no lo tiene.
 				if (esTieneValor) return 'Todavía no llega el dato de lo conectado';
+				if (esClabe) return esperaOtraRegla ? 'Todavía no llega el dato de lo conectado' : 'Escribe una CLABE de ejemplo';
 				if (esParecido && midiendoElPar) return 'Midiendo el parecido con IA…';
 				if (esParecido && errorDelPar) return errorDelPar;
 				if (esAntiguedad) return hoyDeEjemplo.trim() ? 'Escribe una fecha de ejemplo' : 'Escribe la fecha de hoy con la que quieres probar';
@@ -243,6 +252,7 @@
 				if (esDiasEntre || esTolerancia) return 'Conecta un campo de fecha o un valor fijo a cada entrada';
 				if (esCuenta) return 'Conecta un número a cada entrada: un campo, un valor fijo u otra cuenta';
 				if (esTieneValor) return 'Conecta el campo que debe venir lleno';
+				if (esClabe) return 'Conecta el campo de la CLABE o un valor fijo';
 				return 'Conecta un campo o un valor fijo a cada entrada';
 		}
 	});

@@ -370,6 +370,9 @@
 		get toleranciasNumericas() {
 			return evaluacion.toleranciasNumericas;
 		},
+		get clabes() {
+			return evaluacion.clabes;
+		},
 		get cuentas() {
 			return evaluacion.cuentas;
 		},
