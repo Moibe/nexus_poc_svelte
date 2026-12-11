@@ -18,7 +18,8 @@
  *     expediente lo trae (`Existe documento`).
  *
  * Los operadores de COMPARACIÓN (igual, distinto, contiene, parecido, mayor, mayor o igual, menor, menor o igual) reciben dos valores y dan un
- * veredicto; «Entre» (2026-11-10) recibe TRES —el valor y sus dos límites— y es el único con una tercera entrada (`c`). Las CUENTAS (NEX-647,
+ * veredicto; «Entre» (2026-11-10) recibe TRES —el valor y sus dos límites— y es el único con una tercera entrada (`c`), y «Números con tolerancia»
+ * (NEX-648, 2026-12-10) pasa si el valor se aleja de la referencia, como máximo, el porcentaje de tolerancia de su nodo. Las CUENTAS (NEX-647,
  * 2026-12-10: sumar, restar, multiplicar, dividir y «Porcentaje de») reciben dos números y entregan el que sale, para compararlo o seguir
  * calculando. Los de FECHAS:
  * «Antigüedad contra hoy» (2026-11-10) recibe UNA fecha y la mide contra el día de hoy con el máximo de su nodo («3 meses»), y «Días entre
@@ -74,6 +75,7 @@ export function estadoDeTipoEnLienzo(tipos: readonly Pick<TipoDocumentalGuardado
  * guarda, pero SOLO cuando está activada (un «Igual a» de antes, sin ella, se guarda exactamente como antes).
  *
  * «Fechas con tolerancia» (NEX-646, 2026-12-10) lleva `tolerancia`: los días que pueden llevarse sus dos fechas. Es parte de la regla y se guarda siempre.
+ * «Números con tolerancia» (NEX-648, 2026-12-10) usa la misma llave, pero en porcentaje de la referencia (de 0 a 100, con dos decimales como mucho).
  */
 export type DatosNodoOperador = {
 	operador: ClaveOperador;
@@ -186,6 +188,74 @@ export function textoDeTolerancia(estado: 'pasa' | 'no_pasa', m: MedidaDeToleran
 	const dias = m.dias ?? 0;
 	if (dias === 0) return 'Pasa: es la misma fecha';
 	return `${estado === 'pasa' ? 'Pasa' : 'No pasa'}: hay ${cuantoTiempo(dias, 'dias')} de diferencia (tolerancia ${cuantoTiempo(m.tolerancia, 'dias')})`;
+}
+
+/**
+ * «Números con tolerancia» (NEX-648 «BS-23», 2026-12-10): cuánto puede alejarse el valor de la referencia, en porcentaje DE LA REFERENCIA, para que la
+ * regla pase: con 5, un valor de 95 a 105 pasa contra una referencia de 100. Como en «Fechas con tolerancia», un nodo nuevo trae 0 —el mismo número, lo
+ * más estricto— y la organización escribe el que acepte. Va de 0 a 100 con dos decimales como mucho (2.5 %). El back usa los mismos
+ * (`TOLERANCIA_NUMEROS` y `TOPE_TOLERANCIA_NUMEROS` en `servicios/procesos.py`).
+ */
+export const TOLERANCIA_NUMEROS = 0;
+export const TOPE_TOLERANCIA_NUMEROS = 100;
+
+/** ¿Es una tolerancia en porcentaje que se puede guardar? Un número de 0 a 100 con dos decimales como mucho. */
+export function esToleranciaDeNumeros(t: unknown): t is number {
+	return typeof t === 'number' && Number.isFinite(t) && t >= 0 && t <= TOPE_TOLERANCIA_NUMEROS && Math.abs(t * 100 - Math.round(t * 100)) < 1e-6;
+}
+
+/** La tolerancia de un nodo «Números con tolerancia»: un porcentaje de 0 a 100 con dos decimales como mucho; cualquier otra cosa es la de siempre (0). */
+export function toleranciaDeNumeros(datos: { tolerancia?: unknown } | null | undefined): number {
+	const t = datos?.tolerancia;
+	return esToleranciaDeNumeros(t) ? Math.round(t * 100) / 100 : TOLERANCIA_NUMEROS;
+}
+
+/**
+ * Lo que escribe la persona en la caja de tolerancia, ya como porcentaje: «5», «2.5», «2,5» o «5 %». `null` si no es uno que se pueda guardar
+ * (vacío, letras, negativo, más de 100 o más de dos decimales): la caja vuelve entonces a la que tenía.
+ */
+export function leerToleranciaDeNumeros(escrito: string): number | null {
+	const m = /^(\d{1,3})(?:[.,](\d{1,2}))?\s*%?$/.exec(escrito.trim());
+	if (!m) return null;
+	const n = Number(`${m[1]}.${m[2] ?? '0'}`);
+	return esToleranciaDeNumeros(n) ? n : null;
+}
+
+/** «5 %», «2.5 %». */
+export const comoPorcentaje = (n: number): string => `${n} %`;
+
+/**
+ * Lo que salió de un «Números con tolerancia» que ya recibió sus dos números: con qué `tolerancia` se decidió y cuánto se aleja el valor de la
+ * referencia, en porcentaje de ella (`porcentaje`, sin signo), o por qué no se pudo medir (`motivo`): uno de los dos no es un número, o la referencia
+ * es 0 y el valor no (no hay porcentaje de 0 que mida esa distancia).
+ */
+export type MedidaDeToleranciaNumerica = { tolerancia: number; porcentaje?: number; motivo?: 'a_no_es_numero' | 'b_no_es_numero' | 'referencia_cero' };
+
+/**
+ * La diferencia en porcentaje como se lee: con dos decimales, salvo que con dos se vea mal. Una diferencia mínima pero real no se dice «0 %» (sería
+ * «son el mismo número») y una que no pasa no se dice igual a la tolerancia («difieren 5 % (tolerancia 5 %)» y no pasa parecería un error): en esos
+ * casos lleva los decimales que hagan falta, hasta 10.
+ */
+function porcentajeComoTexto(p: number, tolerancia: number, pasa: boolean): string {
+	let decimales = 2;
+	const corto = () => Number(numeroComoTexto(p, decimales));
+	while (decimales < 10 && ((p > 0 && corto() === 0) || (!pasa && corto() <= tolerancia))) decimales++;
+	return numeroComoTexto(p, decimales);
+}
+
+/**
+ * Lo que dice un «Números con tolerancia» ya decidido: «Pasa: son el mismo número», «Pasa: difieren 1.8 % de la referencia (tolerancia 5 %)» o «No pasa:
+ * difieren 18.77 % de la referencia (tolerancia 5 %)». Como en las fechas, la tolerancia se dice también cuando pasa. Lo usan el nodo y el historial.
+ */
+export function textoDeToleranciaNumerica(estado: 'pasa' | 'no_pasa', m: MedidaDeToleranciaNumerica): string {
+	if (m.motivo === 'a_no_es_numero') return 'No pasa: «Valor» no es un número';
+	if (m.motivo === 'b_no_es_numero') return 'No pasa: «Referencia» no es un número';
+	if (m.motivo === 'referencia_cero') return 'No pasa: la referencia es 0, y entonces el valor también tendría que ser 0';
+	const p = m.porcentaje ?? 0;
+	if (p === 0) return 'Pasa: son el mismo número';
+	const pasa = estado === 'pasa';
+	const cuanto = porcentajeComoTexto(p, m.tolerancia, pasa);
+	return `${pasa ? 'Pasa' : 'No pasa'}: difieren ${cuanto === '0' ? 'menos de 0.0000000001' : cuanto} % de la referencia (tolerancia ${comoPorcentaje(m.tolerancia)})`;
 }
 
 /** La zona en la que se cuenta «hoy»: las organizaciones de Biblioratum están en México, y el servidor no necesariamente lo está. */
@@ -581,6 +651,7 @@ export type ClaveOperador =
 	| 'menor'
 	| 'menor_igual'
 	| 'entre'
+	| 'numeros_tolerancia'
 	| 'antiguedad'
 	| 'dias_entre'
 	| 'fechas_tolerancia'
@@ -762,6 +833,27 @@ export const OPERADORES: readonly DefOperador[] = [
 		familias: ['numero', 'fecha'],
 		textoPasa: 'Pasa: está dentro del rango',
 		textoNoPasa: 'No pasa: está fuera del rango'
+	},
+	{
+		// «Números con tolerancia» (NEX-648 «BS-23», Moibe, 2026-12-10: «ahora sigue con BS-23»). En el reporte de Alexis la regla RF-15 de Fianzas no
+		// se podía armar: no había cómo decir que un número está «dentro de ±5 %» de otro, y «Entre» pide límites fijos. Recibe el valor y la referencia
+		// y pasa si el valor se aleja de ella, como máximo, el porcentaje de `tolerancia`, que vive en el nodo (como los días de «Fechas con
+		// tolerancia») y se guarda con la regla. El porcentaje se mide sobre la REFERENCIA: ±5 % de 100 es de 95 a 105. Se decide en
+		// `evaluarNumerosConTolerancia`.
+		clave: 'numeros_tolerancia',
+		etiqueta: 'Números con tolerancia',
+		simbolo: '±%',
+		grupo: 'comparacion',
+		salida: 'veredicto',
+		descripcion: 'Pasa si un número queda dentro de un porcentaje de otro: ±5 % de 100 es de 95 a 105.',
+		descripcionEnNodo: 'Pasa si el valor queda dentro de la tolerancia, en porcentaje de la referencia: ±5 % de 100 es de 95 a 105.',
+		entradas: [
+			{ id: 'a', etiqueta: 'Valor', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Referencia', acepta: 'valor' }
+		],
+		familias: ['numero'],
+		textoPasa: 'Pasa: el valor está dentro de la tolerancia',
+		textoNoPasa: 'No pasa: el valor se aleja más que la tolerancia'
 	},
 	{
 		// «Antigüedad contra hoy» (2026-11-10, Moibe, con su diseño): ¿la fecha tiene como máximo N días, meses o años, contados hasta hoy? El caso
@@ -1321,6 +1413,9 @@ export function motivoDeRechazo(
 		if (def.grupo === 'calculo') {
 			return `«${def.etiqueta}» hace cuentas con números y esto es ${NOMBRE_DE_FAMILIA[fuente.familia]}: conecta un campo de número o de moneda, un valor fijo de número o el número que calculó otra regla.`;
 		}
+		if (def.clave === 'numeros_tolerancia') {
+			return `«${def.etiqueta}» compara números y esto es ${NOMBRE_DE_FAMILIA[fuente.familia]}: conecta un campo de número o de moneda, un valor fijo de número o el número que calculó otra regla.`;
+		}
 		return `«${def.etiqueta}» solo trabaja con ${def.familias.map((f) => PLURAL_DE_FAMILIA[f]).join(' y ')}.`;
 	}
 
@@ -1661,6 +1756,33 @@ export function evaluarFechasConTolerancia(a: string, b: string, tolerancia: num
 }
 
 /**
+ * El veredicto de «Números con tolerancia» (NEX-648): pasa si el valor `a` se aleja de la referencia `b`, como máximo, el `tolerancia` % DE LA
+ * REFERENCIA (|a − b| ≤ tolerancia × |b| / 100), con el límite incluido: ±5 % de 100 deja pasar de 95 a 105, y con 0 solo pasa el mismo número. Los
+ * números se leen como en las demás comparaciones («$1,250.50», «1.250,50», «15 %»). Con negativos cuenta la distancia: −104 está a 4 % de −100.
+ *
+ * Una referencia de 0 no tiene porcentaje que mida nada: solo pasa si el valor también es 0, y si no, la `medida` lo dice. Como en las demás
+ * comparaciones, un número que no se entiende no cumple, y la `medida` dice cuál fue. Sin alguno de los dos, `sin_valores`.
+ *
+ * La computadora no guarda exactos los decimales (1.05 − 1 da 0.050000000000000044), así que la frontera se mide con una holgura de unas cuantas
+ * unidades de su última cifra: 1.05 contra 1 con 5 % pasa, como en papel, y 105.0000000001 contra 100 ya no.
+ */
+export function evaluarNumerosConTolerancia(a: string, b: string, tolerancia: number): { estado: Veredicto; medida?: MedidaDeToleranciaNumerica } {
+	if (!a.trim() || !b.trim()) return { estado: 'sin_valores' };
+	const x = aNumero(a);
+	const y = aNumero(b);
+	if (x === null) return { estado: 'no_pasa', medida: { tolerancia, motivo: 'a_no_es_numero' } };
+	if (y === null) return { estado: 'no_pasa', medida: { tolerancia, motivo: 'b_no_es_numero' } };
+	const diferencia = Math.abs(x - y);
+	const holgura = 4 * Number.EPSILON * Math.max(Math.abs(x), Math.abs(y));
+	if (diferencia <= holgura) return { estado: 'pasa', medida: { tolerancia, porcentaje: 0 } };
+	if (y === 0) return { estado: 'no_pasa', medida: { tolerancia, motivo: 'referencia_cero' } };
+	const pasa = diferencia <= (tolerancia * Math.abs(y)) / 100 + holgura;
+	// Lo que se dice: cuánto se aleja, en porcentaje de la referencia. Si pasa justo en la frontera (1.05 contra 1), es la tolerancia, sin ruido.
+	const porcentaje = Math.min((diferencia / Math.abs(y)) * 100, pasa ? tolerancia : Infinity);
+	return { estado: pasa ? 'pasa' : 'no_pasa', medida: { tolerancia, porcentaje } };
+}
+
+/**
  * Lo que salió de una cuenta (NEX-647) que ya recibió sus dos números: el resultado (`valor`, el mismo texto que entrega a quien lo lea) o por qué no
  * hubo (`motivo`): una de las dos entradas no es un número, se quiso dividir entre cero o el resultado no cabe.
  */
@@ -1879,6 +2001,8 @@ export type Evaluacion = {
 	diasEntre: Record<string, MedidaDeDias>;
 	/** Por cada «Fechas con tolerancia» (NEX-646) ya decidida: con qué tolerancia y cuántos días hay entre las dos (o cuál no se entiende). */
 	tolerancias: Record<string, MedidaDeTolerancia>;
+	/** Por cada «Números con tolerancia» (NEX-648) ya decidida: con qué tolerancia y cuánto se aleja el valor de la referencia (o por qué no se midió). */
+	toleranciasNumericas: Record<string, MedidaDeToleranciaNumerica>;
 	/** Por cada cuenta (NEX-647: Sumar, Restar, Multiplicar, Dividir, Porcentaje de) con sus dos números: lo que dio, o por qué no se pudo calcular. */
 	cuentas: Record<string, MedidaDeCuenta>;
 	/** «Consultar API» (2026-12-04): cómo salió cada nodo de consulta. */
@@ -1903,6 +2027,7 @@ export type EvaluadoDelLienzo = {
 	readonly antiguedades: Record<string, MedidaDeAntiguedad>;
 	readonly diasEntre: Record<string, MedidaDeDias>;
 	readonly tolerancias: Record<string, MedidaDeTolerancia>;
+	readonly toleranciasNumericas: Record<string, MedidaDeToleranciaNumerica>;
 	readonly cuentas: Record<string, MedidaDeCuenta>;
 	/** La fecha de hoy con la que el lienzo prueba «Antigüedad contra hoy» mientras el nodo no traiga otra escrita. */
 	readonly hoy: string;
@@ -1954,6 +2079,7 @@ export function evaluar(
 	const antiguedades: Record<string, MedidaDeAntiguedad> = {};
 	const diasEntre: Record<string, MedidaDeDias> = {};
 	const tolerancias: Record<string, MedidaDeTolerancia> = {};
+	const toleranciasNumericas: Record<string, MedidaDeToleranciaNumerica> = {};
 	const cuentas: Record<string, MedidaDeCuenta> = {};
 	const consultas: Record<string, EvaluacionDeConsulta> = {};
 	const consultasPendientes = new Map<string, PedidoDeConsulta>();
@@ -2098,6 +2224,10 @@ export function evaluar(
 				const r = evaluarFechasConTolerancia(llegan[0].muestra, llegan[1].muestra, toleranciaDeFechas(datos));
 				estado = r.estado;
 				if (r.medida) tolerancias[id] = r.medida;
+			} else if (def.clave === 'numeros_tolerancia') {
+				const r = evaluarNumerosConTolerancia(llegan[0].muestra, llegan[1].muestra, toleranciaDeNumeros(datos));
+				estado = r.estado;
+				if (r.medida) toleranciasNumericas[id] = r.medida;
 			} else if (def.grupo === 'calculo') {
 				// Las cuentas (NEX-647) entregan su número como «Días entre fechas»: quien lo lea lo encuentra en `valores`.
 				const r = evaluarCuenta(def.clave, llegan[0].muestra, llegan[1].muestra);
@@ -2169,7 +2299,7 @@ export function evaluar(
 		const caso: CasoDelResultado | null = condicion === 'pasa' ? 'si' : condicion === 'no_pasa' ? 'no' : condicion === 'sin_valores' ? 'sin' : null;
 		resultado = { condicion, caso, texto: caso ? textosDelResultado(nodoResultado.data)[caso] : null };
 	}
-	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, diasEntre, tolerancias, cuentas, consultas, consultasPendientes: [...consultasPendientes.values()] };
+	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, diasEntre, tolerancias, toleranciasNumericas, cuentas, consultas, consultasPendientes: [...consultasPendientes.values()] };
 }
 
 // ── Guardar el dibujo y volver a abrirlo ─────────────────────────────────────
@@ -2223,6 +2353,8 @@ export function serializarDibujo(nodes: readonly NodoDeLienzo[], edges: readonly
 					...(d.operador === 'antiguedad' ? { maximo: maximoDeAntiguedad(d), unidad: unidadDeAntiguedad(d) } : {}),
 					// «Fechas con tolerancia» (NEX-646): sus días de tolerancia son parte de la regla.
 					...(d.operador === 'fechas_tolerancia' ? { tolerancia: toleranciaDeFechas(d) } : {}),
+					// «Números con tolerancia» (NEX-648): su porcentaje de tolerancia, también.
+					...(d.operador === 'numeros_tolerancia' ? { tolerancia: toleranciaDeNumeros(d) } : {}),
 					// «Igual a» (NEX-579): su casilla, solo si está activada; apagada se guarda como siempre (y la huella de lo de antes no cambia).
 					...(ignoraEscritura(d) ? { ignorarEscritura: true } : {}),
 					// NEX-613: el nombre propio, solo si tiene algo (sin espacios de más): una regla sin nombre se guarda igual que antes.
@@ -2325,6 +2457,7 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 					...(n.data.operador === 'parecido' ? { minimo: minimoDeParecido(n.data) } : {}),
 					...(n.data.operador === 'antiguedad' ? { maximo: maximoDeAntiguedad(n.data), unidad: unidadDeAntiguedad(n.data) } : {}),
 					...(n.data.operador === 'fechas_tolerancia' ? { tolerancia: toleranciaDeFechas(n.data) } : {}),
+					...(n.data.operador === 'numeros_tolerancia' ? { tolerancia: toleranciaDeNumeros(n.data) } : {}),
 					...(ignoraEscritura(n.data) ? { ignorarEscritura: true } : {}),
 					// NEX-613: el nombre propio de la regla, si tiene.
 					...(nombrePropioDeRegla(n.data) ? { nombre: nombrePropioDeRegla(n.data) } : {})

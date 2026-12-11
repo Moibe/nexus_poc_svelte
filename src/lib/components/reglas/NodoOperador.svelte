@@ -5,7 +5,8 @@
 	 *
 	 *   · de COMPARACIÓN (igual, distinto, contiene, parecido, mayor, menor y sus «o igual», entre): sus entradas reciben VALORES: un campo de
 	 *     un documento, un valor fijo, o el número que entrega `Cantidad`, `Suma`, `Días entre fechas` o una cuenta. Dan pasa / no pasa. «Entre»
-	 *     tiene tres (Valor, Desde, Hasta).
+	 *     tiene tres (Valor, Desde, Hasta). «Números con tolerancia» (NEX-648, 2026-12-10) pasa si el valor se aleja de la referencia, como máximo,
+	 *     el porcentaje de «Tolerancia» que se escribe en el nodo (de ella: ±5 % de 100 es de 95 a 105).
 	 *   · CUENTAS (NEX-647, 2026-12-10: Sumar, Restar, Multiplicar, Dividir y «Porcentaje de»): reciben dos números y entregan el que sale, para que
 	 *     lo compare otra regla o entre a otra cuenta. Si no hay número (una entrada que no lo es, dividir entre cero) lo dicen.
 	 *   · de FECHAS: «Antigüedad contra hoy» (2026-11-10) recibe una fecha; su máximo y su unidad («3 meses») se eligen en el nodo, y el «hoy» con
@@ -60,7 +61,10 @@
 		textoDeDiasEntre,
 		textoDeParecido,
 		textoDeTolerancia,
+		textoDeToleranciaNumerica,
+		leerToleranciaDeNumeros,
 		toleranciaDeFechas,
+		toleranciaDeNumeros,
 		unidadDeAntiguedad,
 		type DatosNodoOperador,
 		type EvaluadoDelLienzo,
@@ -145,6 +149,23 @@
 		} else toleranciaEscrita = String(tolerancia);
 	}
 
+	// «Números con tolerancia» (NEX-648): el porcentaje de tolerancia vive en el nodo y se guarda con la regla, como los días de las fechas.
+	const esToleranciaNumerica = $derived(def?.clave === 'numeros_tolerancia');
+	const porcentajeDeTolerancia = $derived(toleranciaDeNumeros(data));
+	const medidaDeToleranciaNumerica = $derived(evaluado.toleranciasNumericas?.[id]);
+	let porcentajeEscrito = $state('');
+	$effect(() => {
+		porcentajeEscrito = String(porcentajeDeTolerancia);
+	});
+	/** Se guarda al salir de la caja (o con Enter) si es un porcentaje de 0 a 100 con dos decimales como mucho («2.5», «2,5», «5 %»); si no, vuelve al que tenía. */
+	function fijarPorcentaje() {
+		const n = leerToleranciaDeNumeros(porcentajeEscrito);
+		if (n !== null) {
+			updateNodeData(id, { tolerancia: n });
+			porcentajeEscrito = String(n);
+		} else porcentajeEscrito = String(porcentajeDeTolerancia);
+	}
+
 	// Las cuentas (NEX-647: Sumar, Restar, Multiplicar, Dividir, Porcentaje de): no tienen nada propio que configurar. Lo que dieron —o por qué no se
 	// pudo calcular: una entrada que no es número, dividir entre cero— llega por el contexto.
 	const esCuenta = $derived(def?.grupo === 'calculo');
@@ -176,6 +197,7 @@
 				if (esParecido && medida) return textoDeParecido('pasa', medida);
 				if (esAntiguedad && medidaDeAntiguedad) return textoDeAntiguedad('pasa', medidaDeAntiguedad);
 				if (esTolerancia && medidaDeTolerancia) return textoDeTolerancia('pasa', medidaDeTolerancia);
+				if (esToleranciaNumerica && medidaDeToleranciaNumerica) return textoDeToleranciaNumerica('pasa', medidaDeToleranciaNumerica);
 				// «Implica» pasa de dos maneras: porque se cumple lo que exige, o porque la condición no se cumple y no hay nada que
 				// exigir. Se dice cuál, porque lo segundo —pasar cuando la regla de entrada no pasa— parece un error.
 				const condicion = def.textoPasaSinCondicion ? origenDe('a') : null;
@@ -184,6 +206,7 @@
 			case 'no_pasa':
 				if (esAntiguedad && medidaDeAntiguedad) return textoDeAntiguedad('no_pasa', medidaDeAntiguedad);
 				if (esTolerancia && medidaDeTolerancia) return textoDeTolerancia('no_pasa', medidaDeTolerancia);
+				if (esToleranciaNumerica && medidaDeToleranciaNumerica) return textoDeToleranciaNumerica('no_pasa', medidaDeToleranciaNumerica);
 				return esParecido && medida ? textoDeParecido('no_pasa', medida) : def.textoNoPasa;
 			case 'listo':
 				// «Días entre fechas» dice su número con la unidad y, si sale 0 o negativo, por qué («Hasta» es anterior a «Desde»).
@@ -200,6 +223,7 @@
 				// Con las dos fechas puestas y sin número, es que una no se entiende (o no existe, como el 31 de abril): se dice cuál.
 				if (esDiasEntre) return medidaDeDias?.motivo ? textoDeDiasEntre(medidaDeDias) : 'Escribe una fecha de ejemplo en cada entrada';
 				if (esTolerancia) return 'Escribe una fecha de ejemplo en cada entrada';
+				if (esToleranciaNumerica) return esperaOtraRegla ? 'Todavía no llega el número de la regla conectada' : 'Escribe un número de ejemplo en cada entrada';
 				if (esDocumento) return 'Elige si el expediente de ejemplo trae el documento';
 				// Vacío ya es «No pasa»: aquí solo se llega si el dato viene de una regla o una consulta que todavía no lo tiene.
 				if (esTieneValor) return 'Todavía no llega el dato de lo conectado';
@@ -411,6 +435,34 @@
 					<span id="tolerancia-{id}-unidad" class="text-xs text-muted-foreground" data-testid="tolerancia-fechas-unidad"
 						>{tolerancia === 1 ? 'día' : 'días'}, antes o después</span
 					>
+				</div>
+			</div>
+		{/if}
+
+		{#if esToleranciaNumerica}
+			<!-- «Números con tolerancia» (NEX-648): cuánto puede alejarse el valor de la referencia, en porcentaje de ella. Es parte de la regla (no lleva
+			     punto de entrada) y se guarda con ella. Con 0, solo pasa el mismo número. -->
+			<div class="border-b border-border px-3 py-2.5" data-testid="tolerancia-numeros">
+				<label class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase" for="tolerancia-numeros-{id}">Tolerancia</label>
+				<div class="mt-1.5 flex items-center gap-2">
+					<span class="text-xs text-muted-foreground" aria-hidden="true">±</span>
+					<input
+						id="tolerancia-numeros-{id}"
+						type="text"
+						maxlength="8"
+						inputmode="decimal"
+						autocomplete="off"
+						data-testid="tolerancia-numeros-valor"
+						aria-describedby="tolerancia-numeros-{id}-unidad"
+						class="nodrag nowheel h-8 w-20 rounded-md border border-border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary"
+						bind:value={porcentajeEscrito}
+						onblur={fijarPorcentaje}
+						onkeydown={(e) => {
+							e.stopPropagation();
+							if (e.key === 'Enter') fijarPorcentaje();
+						}}
+					/>
+					<span id="tolerancia-numeros-{id}-unidad" class="text-xs text-muted-foreground" data-testid="tolerancia-numeros-unidad">% de la referencia</span>
 				</div>
 			</div>
 		{/if}

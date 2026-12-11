@@ -367,6 +367,9 @@
 		get tolerancias() {
 			return evaluacion.tolerancias;
 		},
+		get toleranciasNumericas() {
+			return evaluacion.toleranciasNumericas;
+		},
 		get cuentas() {
 			return evaluacion.cuentas;
 		},

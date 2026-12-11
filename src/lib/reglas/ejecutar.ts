@@ -60,7 +60,10 @@ import {
 	textoDeDiasEntre,
 	textoDeParecido,
 	textoDeTolerancia,
+	textoDeToleranciaNumerica,
+	comoPorcentaje,
 	toleranciaDeFechas,
+	toleranciaDeNumeros,
 	unidadDeAntiguedad,
 	type CasoDelResultado,
 	type ClaveOperador,
@@ -154,7 +157,7 @@ export type ReglaDeCorrida = {
 	 * Lo que le llegó a cada entrada, en el orden del nodo (2026-11-10). Las ejecuciones de antes no lo traen. A una «Antigüedad contra hoy» se le suman dos
 	 * renglones que no son entradas pero también se compararon: su «Máximo» y el «Hoy» de la ejecución. A un «Igual a» con su casilla activada (NEX-579),
 	 * uno que dice cómo se comparó: «Al comparar · En la regla · Sin fijarse en mayúsculas, acentos, guiones ni espacios». A un «Fechas con tolerancia»
-	 * (NEX-646), su «Tolerancia · En la regla · 3 días».
+	 * (NEX-646), su «Tolerancia · En la regla · 3 días», y a un «Números con tolerancia» (NEX-648), su «Tolerancia · En la regla · ±5 % de la referencia».
 	 */
 	entradas?: EntradaDeCorrida[];
 };
@@ -414,6 +417,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 		const dias = ev.diasEntre[n.id];
 		// «Fechas con tolerancia» (NEX-646) ya decidida: cuántos días hay entre sus dos fechas y con qué tolerancia (o cuál no se entiende).
 		const tolerancia = ev.tolerancias[n.id];
+		// «Números con tolerancia» (NEX-648) ya decidida: cuánto se aleja el valor de la referencia y con qué tolerancia (o por qué no se midió).
+		const toleranciaNumerica = ev.toleranciasNumericas[n.id];
 		// Una cuenta (NEX-647) con sus dos números: lo que dio o, si no pudo, por qué (una entrada que no es número, dividir entre cero).
 		const cuenta = ev.cuentas[n.id];
 		const entradas = [
@@ -427,6 +432,10 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 				: []),
 			// «Fechas con tolerancia»: su tolerancia tampoco llega por cable, y es con lo que se decidió.
 			...(def.clave === 'fechas_tolerancia' ? [{ etiqueta: 'Tolerancia', origen: 'En la regla', valor: cuantoTiempo(toleranciaDeFechas(n.data), 'dias') }] : []),
+			// «Números con tolerancia» (NEX-648): lo mismo, en porcentaje de la referencia.
+			...(def.clave === 'numeros_tolerancia'
+				? [{ etiqueta: 'Tolerancia', origen: 'En la regla', valor: `±${comoPorcentaje(toleranciaDeNumeros(n.data))} de la referencia` }]
+				: []),
 			// «Igual a» con su casilla (NEX-579): que el historial diga que «ABC-123-D» y «abc123d» pasaron porque así se pidió comparar.
 			...(ignoraEscritura(n.data) ? [{ etiqueta: 'Al comparar', origen: 'En la regla', valor: COMPARADO_SIN_ESCRITURA }] : [])
 		];
@@ -451,6 +460,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 					? textoDeCuenta(def.clave, cuenta)
 				: tolerancia && (estado === 'pasa' || estado === 'no_pasa')
 					? textoDeTolerancia(estado, tolerancia)
+				: toleranciaNumerica && (estado === 'pasa' || estado === 'no_pasa')
+					? textoDeToleranciaNumerica(estado, toleranciaNumerica)
 				: estado === 'pasa'
 					? def.textoPasa
 					: estado === 'no_pasa'
