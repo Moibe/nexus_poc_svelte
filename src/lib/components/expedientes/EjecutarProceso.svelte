@@ -38,6 +38,7 @@
 		ETIQUETA_DE_ESTADO,
 		TEXTO_DEL_CASO,
 		motivoSinEjecutar,
+		textoDeMotivos,
 		type EjecucionCompleta,
 		type NoSeEjecuto,
 		type ProcesoOfrecido
@@ -239,6 +240,10 @@
 						<Button variant="outline" size="sm" data-testid="ejecutar-ver-detalle" onclick={verElDetalle}>Ver el detalle</Button>
 					</span>
 				</div>
+				<!-- NEX-650: qué reglas lo causaron, cuando no se cumplió, faltaron datos o terminó con alerta. -->
+				{#if textoDeMotivos(ultima.detalle?.motivos)}
+					<p class="mt-2 text-sm text-muted-foreground" data-testid="ejecutar-resultado-motivos">{textoDeMotivos(ultima.detalle?.motivos)}</p>
+				{/if}
 			</div>
 		{/if}
 	</div>

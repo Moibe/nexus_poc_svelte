@@ -196,6 +196,13 @@ export type DetalleDeCorrida = {
 	evidencia: EvidenciaDeCorrida[];
 	/** El veredicto de la regla conectada al Resultado, del que sale la palabra. */
 	condicion: Veredicto;
+	/** NEX-650 «BS-25»: el veredicto de la regla conectada a «Alerta» del Resultado; solo si esa entrada tiene cable (las corridas de antes no lo traen). */
+	alerta?: Veredicto;
+	/**
+	 * NEX-650: por qué terminó así, con los nombres de las reglas que lo causaron (las que no pasaron, las que se quedaron sin datos o, con alerta, las
+	 * de su rama). Solo si hay alguna: con «se cumple» no va (y las corridas de antes no lo traen).
+	 */
+	motivos?: string[];
 	/** Lo que faltó, en palabras: un documento que el expediente no trae o un campo que el documento no tiene. */
 	faltantes: string[];
 	/** Las consultas a APIs de la corrida (solo si el proceso tiene alguna). */
@@ -528,7 +535,15 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 		corrida: {
 			resultado: { caso: ev.resultado.caso, texto: ev.resultado.texto },
 			valoresFinales,
-			detalle: { reglas, evidencia, condicion: ev.resultado.condicion, faltantes, ...(consultasDeCorrida.length ? { consultas: consultasDeCorrida } : {}) }
+			detalle: {
+				reglas,
+				evidencia,
+				condicion: ev.resultado.condicion,
+				...(ev.resultado.alerta !== null ? { alerta: ev.resultado.alerta } : {}),
+				...(ev.resultado.motivos.length ? { motivos: ev.resultado.motivos } : {}),
+				faltantes,
+				...(consultasDeCorrida.length ? { consultas: consultasDeCorrida } : {})
+			}
 		}
 	};
 }

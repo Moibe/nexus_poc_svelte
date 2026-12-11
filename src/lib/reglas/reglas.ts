@@ -326,11 +326,21 @@ export type DatosNodoConstante = { familia: Familia; valor: string };
  */
 export type DatosNodoValorFinal = { nombre: string; a: string };
 
-/** Los tres casos con que puede terminar un proceso: la regla que decide pasa (`si`), no pasa (`no`) o no se puede saber por falta de datos (`sin`). */
-export type CasoDelResultado = 'si' | 'no' | 'sin';
+/**
+ * Los casos con que puede terminar un proceso: la regla que decide pasa (`si`), no pasa (`no`) o no se puede saber por falta de datos (`sin`). Desde el
+ * 2026-12-10 (NEX-650 «BS-25»: «no hay niveles como Alerta») hay un cuarto, `alerta`: la regla que decide pasa, pero la que se conecta a la segunda
+ * entrada del Resultado («Alerta») no pasa o le faltan datos. Solo puede salir si esa entrada tiene cable.
+ */
+export type CasoDelResultado = 'si' | 'no' | 'sin' | 'alerta';
 
-/** Lo que lleva el nodo «Resultado»: la palabra de cada caso, escrita por la organización («Aprobado», «Certificado»…). */
-export type DatosNodoResultado = Record<CasoDelResultado, string>;
+/** Las palabras de los cuatro casos, ya completas (las que la organización no escribió, las de siempre). */
+export type PalabrasDelResultado = Record<CasoDelResultado, string>;
+
+/**
+ * Lo que lleva el nodo «Resultado»: la palabra de cada caso, escrita por la organización («Aprobado», «Certificado»…). La de `alerta` es opcional al
+ * guardar: solo la traen los procesos que la usan (`serializarDibujo`), así un Resultado de antes se guarda igual.
+ */
+export type DatosNodoResultado = Record<'si' | 'no' | 'sin', string> & { alerta?: string };
 
 // ── «Consultar API» (2026-12-04, Moibe: «haz que el motor de reglas pueda consultar un conector») ─────────────────────────────
 //
@@ -461,14 +471,20 @@ export const MIME_CONSULTA = 'application/x-nexusdoc-consulta';
 
 /** Los dos nodos finales reciben UN cable, por este punto, y no entregan nada. */
 export const ENTRADA_FINAL = 'a';
+/**
+ * La segunda entrada del Resultado, opcional (NEX-650 «BS-25»): una regla que, si NO pasa (o le faltan datos) cuando la condición sí se cumple, hace que
+ * el proceso termine con la palabra de `alerta` en lugar de la de `si`. Para lo que pide atención sin rechazar (RF-15: ingresos que difieren más de 5 %).
+ */
+export const ENTRADA_ALERTA = 'alerta';
 /** Un proceso termina con UNA palabra, así que el nodo del resultado es único y su id es fijo (como el de un tipo documental, que sale del tipo). */
 export const ID_NODO_RESULTADO = 'resultado-final';
 
 /** Lo que dice cada caso del resultado mientras la organización no escriba otra cosa. */
-export const TEXTOS_DEL_RESULTADO: Readonly<DatosNodoResultado> = { si: 'Aprobado', no: 'Rechazado', sin: 'Sin datos' };
-/** Los casos del resultado, en el orden en que se muestran, con cómo se le llama a cada uno. */
+export const TEXTOS_DEL_RESULTADO: Readonly<PalabrasDelResultado> = { si: 'Aprobado', no: 'Rechazado', sin: 'Sin datos', alerta: 'Alerta' };
+/** Los casos del resultado, en el orden en que se muestran, con cómo se le llama a cada uno. «Con alerta» va junto a «se cumple»: es un «sí, pero». */
 export const CASOS_DEL_RESULTADO: readonly { caso: CasoDelResultado; etiqueta: string }[] = [
 	{ caso: 'si', etiqueta: 'Si se cumple' },
+	{ caso: 'alerta', etiqueta: 'Si se cumple, con alerta' },
 	{ caso: 'no', etiqueta: 'Si no se cumple' },
 	{ caso: 'sin', etiqueta: 'Si faltan datos' }
 ];
@@ -503,12 +519,12 @@ export const numeroDeOperador = (nodoId: string) => nodoId.replace(/^(operador|c
  * Las palabras de un resultado tal como se guardan: sin espacios de más y, si una quedó vacía o no es texto, la de siempre (`TEXTOS_DEL_RESULTADO`).
  * Un resultado sin palabra para algún caso no diría nada cuando le tocara.
  */
-export function textosDelResultado(datos: Partial<Record<CasoDelResultado, unknown>> | null | undefined): DatosNodoResultado {
+export function textosDelResultado(datos: Partial<Record<CasoDelResultado, unknown>> | null | undefined): PalabrasDelResultado {
 	const de = (caso: CasoDelResultado) => {
 		const texto = datos?.[caso];
 		return typeof texto === 'string' && texto.trim() ? texto.trim().slice(0, MAX_TEXTO_RESULTADO) : TEXTOS_DEL_RESULTADO[caso];
 	};
-	return { si: de('si'), no: de('no'), sin: de('sin') };
+	return { si: de('si'), no: de('no'), sin: de('sin'), alerta: de('alerta') };
 }
 
 // ── El nombre de una regla (NEX-613, 2026-11-26) ───────────────────────────────
@@ -1351,16 +1367,33 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
  * «el otro lado» que comparar: solo importa QUÉ llega.
  *   · «Valor final» entrega un dato a la lista de la corrida: sirve un valor, una lista de valores o el pasa / no pasa de una regla. No sirve
  *     el documento entero (no es un dato) ni las filas de un grupo (hay que contarlas o elegir una columna).
- *   · «Resultado» se decide por una regla: solo sirve su pasa / no pasa.
+ *   · «Resultado» se decide por una regla: solo sirve su pasa / no pasa. Tiene una segunda entrada, «Alerta» (NEX-650), que también recibe una
+ *     regla, y no puede ser la misma que decide la condición (si la condición pasa, ella también: nunca daría alerta).
  */
-function motivoDeRechazoFinal(c: Conexion, destino: NodoMinimo, nodos: readonly NodoMinimo[], tipos: readonly TipoDocumentalGuardado[]): string | null {
-	if (c.targetHandle !== ENTRADA_FINAL) return 'Un campo, un valor o un resultado se conecta al punto de entrada del nodo.';
+function motivoDeRechazoFinal(
+	c: Conexion,
+	destino: NodoMinimo,
+	nodos: readonly NodoMinimo[],
+	aristas: readonly Conexion[],
+	tipos: readonly TipoDocumentalGuardado[]
+): string | null {
+	const esAlerta = destino.type === NODO_RESULTADO && c.targetHandle === ENTRADA_ALERTA;
+	if (c.targetHandle !== ENTRADA_FINAL && !esAlerta) return 'Un campo, un valor o un resultado se conecta al punto de entrada del nodo.';
 	const fuente = fuenteDeConexion(c, nodos, tipos);
 	if (typeof fuente === 'string') return fuente;
 	if (destino.type === NODO_RESULTADO) {
-		return fuente.forma === 'veredicto'
-			? null
-			: '«Resultado» se decide por una regla que pasa o no pasa: conecta el resultado de una regla (una comparación, Y, O…), no un campo ni un valor.';
+		if (fuente.forma !== 'veredicto') {
+			return esAlerta
+				? '«Alerta» recibe una regla que pasa o no pasa (si no pasa, el proceso termina con alerta): conecta el resultado de una regla, no un campo ni un valor.'
+				: '«Resultado» se decide por una regla que pasa o no pasa: conecta el resultado de una regla (una comparación, Y, O…), no un campo ni un valor.';
+		}
+		const otra = aristas.find((a) => a.target === destino.id && a.targetHandle === (esAlerta ? ENTRADA_FINAL : ENTRADA_ALERTA));
+		if (otra && otra.source === c.source) {
+			return esAlerta
+				? 'Esa regla ya decide la «Condición» del Resultado: a «Alerta» conecta otra, la que pide atención si no pasa.'
+				: 'Esa regla ya está en «Alerta»: la «Condición» del Resultado lleva otra regla.';
+		}
+		return null;
 	}
 	switch (fuente.forma) {
 		case 'documento':
@@ -1423,7 +1456,7 @@ export function motivoDeRechazo(
 	const origen = nodos.find((n) => n.id === c.source);
 	const destino = nodos.find((n) => n.id === c.target);
 	if (!origen || !destino) return 'No se puede conectar eso.';
-	if (destino.type === NODO_VALOR_FINAL || destino.type === NODO_RESULTADO) return motivoDeRechazoFinal(c, destino, nodos, tipos);
+	if (destino.type === NODO_VALOR_FINAL || destino.type === NODO_RESULTADO) return motivoDeRechazoFinal(c, destino, nodos, aristas, tipos);
 	if (destino.type === NODO_CONSULTA) return motivoDeRechazoConsulta(c, origen, destino, nodos, aristas, tipos);
 	const def = operadorDelNodo(destino);
 	const entrada = def?.entradas.find((e) => e.id === c.targetHandle);
@@ -2072,7 +2105,23 @@ export type EvaluacionDeValorFinal = {
  * Con qué palabra terminaría el proceso con los valores de ejemplo. `condicion` es el veredicto de la regla conectada (`sin_conexion` si no hay
  * ninguna, o está incompleta) y `caso` y `texto` salen de él: pasa → `si`, no pasa → `no`, sin valores → `sin`; sin conexión no dice nada (`null`).
  */
-export type EvaluacionDelResultado = { condicion: Veredicto; caso: CasoDelResultado | null; texto: string | null };
+export type EvaluacionDelResultado = {
+	condicion: Veredicto;
+	/**
+	 * NEX-650 «BS-25»: el veredicto de la regla conectada a «Alerta»; `null` si esa entrada no tiene cable. Solo cuenta cuando la condición pasa: si
+	 * no pasa o faltan datos, manda la condición. Con la condición en «pasa», esta regla en «no pasa» o «sin valores» da el caso `alerta`, y con una
+	 * regla incompleta (`sin_conexion`) no se sabe cómo termina (`caso` null), igual que si la incompleta fuera la de la condición.
+	 */
+	alerta: Veredicto | null;
+	caso: CasoDelResultado | null;
+	texto: string | null;
+	/**
+	 * Por qué terminó así, en los nombres de las reglas (NEX-650: «Rechazada con motivo»): con `no`, las que no pasaron; con `sin`, las que se quedaron
+	 * sin datos; con `alerta`, las de la rama de «Alerta» que no pasaron (o sin datos). Se sigue el pasa / no pasa por Y, O e «Implica» hasta las
+	 * reglas que lo causaron; «No» se nombra a sí misma. Vacío con `si` (y sin caso). En el orden de los nodos, sin repetir.
+	 */
+	motivos: string[];
+};
 
 /** Lo que evaluó el lienzo: el estado de CADA regla y el valor de las que entregan uno, lo que entrega cada valor final y cómo termina el proceso. */
 export type Evaluacion = {
@@ -2148,6 +2197,43 @@ export function valoresFinalesRepetidos(nodos: readonly NodoMinimo[]): Set<strin
 		porNombre.set(nombre, [...(porNombre.get(nombre) ?? []), n.id]);
 	}
 	return new Set([...porNombre.values()].flatMap((ids) => (ids.length > 1 ? ids : [])));
+}
+
+/**
+ * Las reglas que causaron un veredicto (NEX-650 «BS-25», el «motivo» del Resultado). Desde la regla `desde`, que salió `buscado` («no_pasa» o
+ * «sin_valores»), se baja por Y y O a las reglas que les llegan con ese mismo veredicto, y por un «Implica» que no pasa, a su consecuencia (la que no se
+ * cumplió). Cualquier otra regla (una comparación, «No») es la causa y se nombra. Si una Y u O no tiene de dónde bajar, se nombra ella. Devuelve los
+ * nombres (`nombreDeRegla`) en el orden de los nodos, sin repetir; vacío con otro veredicto o sin regla.
+ */
+export function causasDelVeredicto(
+	desde: string | null,
+	buscado: Veredicto,
+	nodos: readonly NodoMinimo[],
+	aristas: readonly Conexion[],
+	estados: Readonly<Record<string, Estado>>
+): string[] {
+	if (!desde || (buscado !== 'no_pasa' && buscado !== 'sin_valores')) return [];
+	const causas = new Set<string>();
+	const vistos = new Set<string>();
+	const esRegla = (id: string) => nodos.some((n) => n.id === id && operadorDelNodo(n));
+	const bajar = (id: string) => {
+		if (vistos.has(id)) return;
+		vistos.add(id);
+		const nodo = nodos.find((n) => n.id === id);
+		const def = nodo && operadorDelNodo(nodo);
+		if (!nodo || !def) return;
+		if (def.clave === 'y' || def.clave === 'o' || def.clave === 'implica') {
+			const puntos: string[] = def.clave === 'implica' && buscado === 'no_pasa' ? [def.entradas[1]?.id ?? ''] : def.entradas.map((e) => e.id);
+			const hijos = aristas.filter((a) => a.target === id && puntos.includes(a.targetHandle ?? '') && estados[a.source] === buscado && esRegla(a.source));
+			if (hijos.length) {
+				for (const a of hijos) bajar(a.source);
+				return;
+			}
+		}
+		causas.add(id);
+	};
+	bajar(desde);
+	return nodos.filter((n) => causas.has(n.id)).map((n) => nombreDeRegla(n.id, n.data as DatosNodoOperador));
 }
 
 /**
@@ -2387,17 +2473,35 @@ export function evaluar(
 	const finales: Record<string, EvaluacionDeValorFinal> = {};
 	for (const n of nodos) if (n.type === NODO_VALOR_FINAL) finales[n.id] = valorFinal(n);
 
-	/** Con qué palabra termina el proceso: la de su nodo de resultado según el veredicto de la regla conectada. Con dos nodos (no debería haberlos), manda el primero. */
+	/**
+	 * Con qué palabra termina el proceso: la de su nodo de resultado según el veredicto de la regla conectada y, si la condición pasa, el de la regla de
+	 * «Alerta» (NEX-650). Con dos nodos (no debería haberlos), manda el primero.
+	 */
 	let resultado: EvaluacionDelResultado | null = null;
 	const nodoResultado = nodos.find((n) => n.type === NODO_RESULTADO);
 	if (nodoResultado) {
-		const cable = cableDe(nodoResultado.id);
-		const fuente = cable ? fuenteDeConexion(cable, nodos, tipos) : null;
-		const origen = cable && nodos.find((o) => o.id === cable.source);
-		const estado = origen && operadorDelNodo(origen) && fuente && typeof fuente !== 'string' && fuente.forma === 'veredicto' ? estados[origen.id] : undefined;
-		const condicion: Veredicto = estado === 'pasa' || estado === 'no_pasa' || estado === 'sin_valores' ? estado : 'sin_conexion';
-		const caso: CasoDelResultado | null = condicion === 'pasa' ? 'si' : condicion === 'no_pasa' ? 'no' : condicion === 'sin_valores' ? 'sin' : null;
-		resultado = { condicion, caso, texto: caso ? textosDelResultado(nodoResultado.data)[caso] : null };
+		/** La regla que llega a una entrada del Resultado y su veredicto (`sin_conexion` si no hay, o lo que llega no es el pasa / no pasa de una regla). */
+		const entradaDelResultado = (punto: string): { cable: Conexion | undefined; origen: string | null; veredicto: Veredicto } => {
+			const cable = aristas.find((a) => a.target === nodoResultado.id && a.targetHandle === punto);
+			const fuente = cable ? fuenteDeConexion(cable, nodos, tipos) : null;
+			const origen = cable && nodos.find((o) => o.id === cable.source);
+			const estado = origen && operadorDelNodo(origen) && fuente && typeof fuente !== 'string' && fuente.forma === 'veredicto' ? estados[origen.id] : undefined;
+			const veredicto: Veredicto = estado === 'pasa' || estado === 'no_pasa' || estado === 'sin_valores' ? estado : 'sin_conexion';
+			return { cable, origen: origen && veredicto !== 'sin_conexion' ? origen.id : null, veredicto };
+		};
+		const principal = entradaDelResultado(ENTRADA_FINAL);
+		const deAlerta = entradaDelResultado(ENTRADA_ALERTA);
+		const condicion = principal.veredicto;
+		const alerta: Veredicto | null = deAlerta.cable ? deAlerta.veredicto : null;
+		let caso: CasoDelResultado | null = condicion === 'pasa' ? 'si' : condicion === 'no_pasa' ? 'no' : condicion === 'sin_valores' ? 'sin' : null;
+		if (caso === 'si' && alerta !== null && alerta !== 'pasa') caso = alerta === 'sin_conexion' ? null : 'alerta';
+		const motivos =
+			caso === 'no' || caso === 'sin'
+				? causasDelVeredicto(principal.origen, condicion, nodos, aristas, estados)
+				: caso === 'alerta'
+					? causasDelVeredicto(deAlerta.origen, alerta as Veredicto, nodos, aristas, estados)
+					: [];
+		resultado = { condicion, alerta, caso, texto: caso ? textosDelResultado(nodoResultado.data)[caso] : null, motivos };
 	}
 	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, diasEntre, tolerancias, toleranciasNumericas, clabes, cuentas, consultas, consultasPendientes: [...consultasPendientes.values()] };
 }
@@ -2469,7 +2573,11 @@ export function serializarDibujo(nodes: readonly NodoDeLienzo[], edges: readonly
 			// El nombre se guarda sin espacios de más: «RFC » y «RFC» son el mismo nombre y escribirle un espacio no es un cambio por guardar.
 			nodos.push({ id: n.id, type: NODO_VALOR_FINAL, position, data: { nombre: (d.nombre ?? '').trim(), a: d.a ?? '' } });
 		} else if (n.type === NODO_RESULTADO) {
-			nodos.push({ id: n.id, type: NODO_RESULTADO, position, data: textosDelResultado(n.data as Partial<DatosNodoResultado>) });
+			const { si, no, sin, alerta } = textosDelResultado(n.data as Partial<DatosNodoResultado>);
+			// NEX-650: la palabra de «alerta» se guarda solo si la usa (su entrada tiene cable) o si se escribió otra que la de siempre; así un Resultado
+			// de antes, que no la tiene, se guarda exactamente igual (y su huella no cambia al abrirlo).
+			const usaAlerta = edges.some((e) => e.target === n.id && e.targetHandle === ENTRADA_ALERTA) || alerta !== TEXTOS_DEL_RESULTADO.alerta;
+			nodos.push({ id: n.id, type: NODO_RESULTADO, position, data: { si, no, sin, ...(usaAlerta ? { alerta } : {}) } });
 		} else if (n.type === NODO_CONSULTA) {
 			nodos.push({ id: n.id, type: NODO_CONSULTA, position, data: datosDeConsultaLimpios(n.data) });
 		}
@@ -2571,7 +2679,7 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 			nodes.push({ id: n.id, type: NODO_CONSULTA, position, data: datosDeConsultaLimpios(n.data) });
 		} else if (n.type === NODO_RESULTADO && !nodes.some((o) => o.type === NODO_RESULTADO)) {
 			// Un proceso termina con UNA palabra: si lo guardado trae más de un nodo de resultado (a mano), solo se abre el primero.
-			nodes.push({ id: n.id, type: NODO_RESULTADO, position, data: textosDelResultado(n.data) });
+			nodes.push({ id: n.id, type: NODO_RESULTADO, position, data: textosDelResultado(n.data as Partial<Record<CasoDelResultado, unknown>>) });
 		}
 	}
 	const existentes = new Set(nodes.map((n) => n.id));

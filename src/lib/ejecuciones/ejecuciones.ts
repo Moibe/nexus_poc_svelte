@@ -59,17 +59,28 @@ export function fechaYHora(iso: string | null | undefined): string {
 export const TEXTO_DEL_CASO: Record<CasoDelResultado, string> = {
 	si: 'La regla se cumplió.',
 	no: 'La regla no se cumplió.',
-	sin: 'Faltaron datos para decidirlo: la ejecución quedó incompleta.'
+	sin: 'Faltaron datos para decidirlo: la ejecución quedó incompleta.',
+	// NEX-650 «BS-25»: la regla se cumplió, pero la que está en «Alerta» del Resultado no (o le faltaron datos).
+	alerta: 'La regla se cumplió, pero con alerta: hay algo que revisar.'
 };
+
+/** «Por: «RFC activo», «Ingresos ±5 %»»: las reglas que causaron el resultado (NEX-650), o `null` si no hay (o es una corrida de antes). */
+export function textoDeMotivos(motivos: readonly string[] | null | undefined): string | null {
+	return motivos && motivos.length ? `Por: ${motivos.map((m) => `«${m}»`).join(', ')}` : null;
+}
 
 /** Cómo se llama el estado de una ejecución. */
 export const ETIQUETA_DE_ESTADO: Record<EjecucionResumen['estado'], string> = { completa: 'Completa', incompleta: 'Incompleta' };
 
-/** Los colores de la palabra del Resultado: verde si se cumplió, rojo si no, ámbar si faltaron datos. Clases de Tailwind completas (no se arman). */
+/**
+ * Los colores de la palabra del Resultado: verde si se cumplió, rojo si no, ámbar si faltaron datos y naranja con alerta (NEX-650: entre el verde y el
+ * rojo, y distinto del ámbar de «faltan datos», que es otra cosa). Clases de Tailwind completas (no se arman).
+ */
 export const CLASE_DEL_CASO: Record<CasoDelResultado, string> = {
 	si: 'bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-400',
 	no: 'bg-destructive/10 text-destructive',
-	sin: 'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-400'
+	sin: 'bg-amber-50 text-amber-800 dark:bg-amber-950 dark:text-amber-400',
+	alerta: 'bg-orange-100 text-orange-800 dark:bg-orange-950 dark:text-orange-300'
 };
 
 /** El valor de un valor final como se enseña: el valor, o por qué no hay. */

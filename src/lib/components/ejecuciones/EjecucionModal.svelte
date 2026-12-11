@@ -15,7 +15,7 @@
 
 	import CancelSquareIcon from '$lib/components/icons/CancelSquareIcon.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
-	import { CLASE_DEL_CASO, ETIQUETA_DE_ESTADO, TEXTO_DEL_CASO, fechaYHora, valorParaVer, type EjecucionCompleta } from '$lib/ejecuciones/ejecuciones';
+	import { CLASE_DEL_CASO, ETIQUETA_DE_ESTADO, TEXTO_DEL_CASO, fechaYHora, textoDeMotivos, valorParaVer, type EjecucionCompleta } from '$lib/ejecuciones/ejecuciones';
 
 	let {
 		abierto = $bindable(false),
@@ -85,6 +85,10 @@
 						<span class="text-sm text-muted-foreground">{TEXTO_DEL_CASO[ejecucion.resultado.caso]}</span>
 						<span class="ml-auto rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground" data-testid="ejecucion-estado">{ETIQUETA_DE_ESTADO[ejecucion.estado]}</span>
 					</div>
+					<!-- NEX-650: qué reglas lo causaron (las corridas de antes no lo traen). -->
+					{#if textoDeMotivos(ejecucion.detalle.motivos)}
+						<p class="mt-2 text-sm text-muted-foreground" data-testid="ejecucion-motivos">{textoDeMotivos(ejecucion.detalle.motivos)}</p>
+					{/if}
 					{#if ejecucion.detalle.faltantes.length > 0}
 						<div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="ejecucion-faltantes">
 							<p class="font-medium">Lo que faltó</p>
