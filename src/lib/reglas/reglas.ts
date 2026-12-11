@@ -77,6 +77,9 @@ export function estadoDeTipoEnLienzo(tipos: readonly Pick<TipoDocumentalGuardado
  *
  * «Fechas con tolerancia» (NEX-646, 2026-12-10) lleva `tolerancia`: los días que pueden llevarse sus dos fechas. Es parte de la regla y se guarda siempre.
  * «Números con tolerancia» (NEX-648, 2026-12-10) usa la misma llave, pero en porcentaje de la referencia (de 0 a 100, con dos decimales como mucho).
+ *
+ * «Alguna fila coincide» (NEX-651, 2026-12-10) lleva `columnaB` y `columnaC`: con qué columna del grupo se compara el valor de «Valor» (`b`) y el de
+ * «Y también» (`c`). Son el nombre del subcampo en la biblioteca; se guardan solo si se eligieron. También lleva la casilla de «Igual a».
  */
 export type DatosNodoOperador = {
 	operador: ClaveOperador;
@@ -89,6 +92,8 @@ export type DatosNodoOperador = {
 	hoy?: string;
 	tolerancia?: number;
 	ignorarEscritura?: boolean;
+	columnaB?: string;
+	columnaC?: string;
 	/** NEX-613: el nombre de negocio de la regla («Vigencia de la INE»). Opcional: sin él, la regla se llama por su operador y su número. */
 	nombre?: string;
 };
@@ -96,10 +101,28 @@ export type DatosNodoOperador = {
 /** La casilla de «Igual a» (NEX-579), con las palabras del ticket. */
 export const TEXTO_IGNORAR_ESCRITURA = 'Ignorar mayúsculas, acentos, guiones y espacios';
 
-/** ¿Este nodo es un «Igual a» con la casilla activada? Solo cuenta un `true` de verdad: cualquier otra cosa es la casilla apagada. */
+/**
+ * ¿Este nodo es un «Igual a» (o un «Alguna fila coincide», NEX-651) con la casilla activada? Solo cuenta un `true` de verdad: cualquier otra cosa es la
+ * casilla apagada.
+ */
 export function ignoraEscritura(datos: { operador?: unknown; ignorarEscritura?: unknown } | null | undefined): boolean {
-	return datos?.operador === 'igual' && datos.ignorarEscritura === true;
+	return (datos?.operador === 'igual' || datos?.operador === 'fila_coincide') && datos.ignorarEscritura === true;
 }
+
+/** «Alguna fila coincide» (NEX-651): la columna elegida para una de sus entradas de valor (`b` o `c`); vacía si no se eligió. */
+export function columnaDeFila(datos: { columnaB?: unknown; columnaC?: unknown } | null | undefined, entrada: 'b' | 'c'): string {
+	const v = entrada === 'b' ? datos?.columnaB : datos?.columnaC;
+	return typeof v === 'string' && v.trim() ? v : '';
+}
+
+/**
+ * Cómo se escriben las filas de ejemplo de «Alguna fila coincide» (NEX-651): una por renglón, con lo que trae en la columna de «Valor» y, si hay, en la de
+ * «Y también», separado por esta barra («LUIS PÉREZ | cónyuge»). Una ejecución escribe así las filas reales.
+ */
+export const SEPARADOR_DE_COLUMNAS = '|';
+
+/** Las filas de un ejemplo de «Alguna fila coincide»: un renglón por fila, partido por `SEPARADOR_DE_COLUMNAS` (cada celda sin espacios de más). */
+export const filasDeEjemplo = (texto: string): string[][] => lineasDeEjemplo(texto).map((l) => l.split(SEPARADOR_DE_COLUMNAS).map((c) => c.trim()));
 
 /**
  * Un texto reducido a lo que DICE, sin cómo está escrito (NEX-579): sin acentos (ni la tilde de la ñ, como en «Parecido a»), en minúsculas y sin
@@ -680,6 +703,7 @@ export type ClaveOperador =
 	| 'cantidad'
 	| 'suma'
 	| 'alguno'
+	| 'fila_coincide'
 	| 'todos'
 	| 'unicos'
 	| 'existe'
@@ -691,8 +715,11 @@ export type ClaveOperador =
 	| 'implica';
 export type Entrada = 'a' | 'b' | 'c';
 
-/** Lo que una entrada acepta que le llegue: un valor suelto, una lista de valores, el veredicto de otra regla o un documento entero. */
-export type Acepta = 'valor' | 'lista' | 'veredicto' | 'documento';
+/**
+ * Lo que una entrada acepta que le llegue: un valor suelto, una lista de valores, el veredicto de otra regla, un documento entero o (NEX-651, solo
+ * «Alguna fila coincide») las filas de un grupo que se repite.
+ */
+export type Acepta = 'valor' | 'lista' | 'veredicto' | 'documento' | 'filas';
 
 export type DefOperador = {
 	clave: ClaveOperador;
@@ -706,7 +733,8 @@ export type DefOperador = {
 	grupo: 'comparacion' | 'calculo' | 'fecha' | 'lista' | 'documento' | 'logico';
 	/** Lo que entrega: un pasa / no pasa, o un VALOR (un número) que otra regla puede comparar. */
 	salida: 'veredicto' | 'valor';
-	entradas: readonly { id: Entrada; etiqueta: string; acepta: Acepta }[];
+	/** `opcional`: la regla se decide aunque esa entrada no tenga cable (hoy solo «Y también» de «Alguna fila coincide», NEX-651). */
+	entradas: readonly { id: Entrada; etiqueta: string; acepta: Acepta; opcional?: boolean }[];
 	/** Con qué familias de dato trabaja (en las entradas de valores y de listas). */
 	familias: readonly Familia[];
 	/** Solo «Cantidad»: además de una lista, cuenta las FILAS de un grupo que se repite. */
@@ -1057,6 +1085,27 @@ export const OPERADORES: readonly DefOperador[] = [
 		textoNoPasa: 'No pasa: ningún elemento es igual'
 	},
 	{
+		// «Alguna fila coincide» (NEX-651 «BS-26», Moibe, 2026-12-10: «ahora sigue con BS-26», y de las tres opciones eligió ésta). En la demo de Vida (V-03)
+		// no había cómo preguntar si el reclamante está en la lista de beneficiarios con su parentesco: un grupo entero solo se podía contar, y sus
+		// columnas, como listas, pierden de qué fila es cada valor. Recibe el GRUPO (sus filas) y en el nodo se elige con qué columna se compara cada
+		// valor; pasa si una MISMA fila coincide en todas. Compara como «Igual a», con su casilla. Se decide en `evaluarFilas`.
+		clave: 'fila_coincide',
+		etiqueta: 'Alguna fila coincide',
+		// En pantalla se dibujan las filas de lucide (`SimboloDeOperador.svelte`); el carácter solo distingue al operador de los demás.
+		simbolo: '≣',
+		grupo: 'lista',
+		salida: 'veredicto',
+		descripcion: 'Pasa si una fila del grupo trae los valores en las columnas que elijas.',
+		entradas: [
+			{ id: 'a', etiqueta: 'Filas', acepta: 'filas' },
+			{ id: 'b', etiqueta: 'Valor', acepta: 'valor' },
+			{ id: 'c', etiqueta: 'Y también', acepta: 'valor', opcional: true }
+		],
+		familias: TODAS,
+		textoPasa: 'Pasa: una fila coincide',
+		textoNoPasa: 'No pasa: ninguna fila coincide'
+	},
+	{
 		clave: 'todos',
 		etiqueta: 'Todos son iguales a',
 		simbolo: '∀',
@@ -1169,7 +1218,10 @@ export const GRUPOS_DE_OPERADORES = [
 
 export const operadorDe = (clave: string): DefOperador | undefined => OPERADORES.find((o) => o.clave === clave);
 
-/** ¿El operador tiene una TERCERA entrada (`c`)? Hoy solo «Entre». Solo esos guardan el ejemplo `c`: los demás siguen guardándose como siempre. */
+/**
+ * ¿El operador tiene una TERCERA entrada (`c`)? «Entre» y, desde NEX-651, «Alguna fila coincide» (opcional ahí). Solo esos guardan el ejemplo `c`: los demás
+ * siguen guardándose como siempre.
+ */
 export const usaTerceraEntrada = (clave: string): boolean => operadorDe(clave)?.entradas.some((e) => e.id === 'c') ?? false;
 
 // ── De dónde sale un dato: la salida de un campo ─────────────────────────────
@@ -1178,7 +1230,7 @@ export const usaTerceraEntrada = (clave: string): boolean => operadorDe(clave)?.
  * Qué clase de cosa sale por el punto de un campo:
  *   · `valor`: un dato suelto (un campo, o una columna de un grupo que NO se repite);
  *   · `lista`: varios datos (un campo «1 a N», o una columna de un grupo que se repite);
- *   · `filas`: las filas de un grupo que se repite, que solo se pueden contar;
+ *   · `filas`: las filas de un grupo que se repite: se cuentan, o (NEX-651) se busca en ellas una fila con «Alguna fila coincide»;
  *   · `nada`: un grupo que no se repite no entrega ningún dato por sí mismo (sus columnas, sí);
  *   · `documento`: el documento entero (el punto `HANDLE_DOCUMENTO`), que no es un dato: solo se le puede preguntar si existe.
  */
@@ -1196,7 +1248,12 @@ export type Salida = {
 	forma: FormaDeSalida;
 	/** `null` para las filas de un grupo y para lo que el lienzo todavía no sabe comparar. */
 	familia: Familia | null;
+	/** Solo en las filas de un grupo (forma `filas`): sus columnas, en el orden de la biblioteca, para elegir con cuál compara «Alguna fila coincide». */
+	columnas?: ColumnaDeFilas[];
 };
+
+/** Una columna de un grupo que se repite: su nombre en la biblioteca (como llega en cada fila de una ejecución), su tipo de dato y su familia. */
+export type ColumnaDeFilas = { nombre: string; tipoDato: string; familia: Familia | null };
 
 type CampoDeTipo = TipoDocumentalGuardado['campos'][number];
 
@@ -1206,7 +1263,7 @@ export function salidaDe(nombreTipo: string, campo: CampoDeTipo, sub?: CampoDeTi
 	const tipoDato = sub ? sub.tipoDato : campo.tipoDato;
 	const esGrupoEntero = !sub && campo.tipoDato === 'grupo';
 	const forma: FormaDeSalida = esGrupoEntero ? (seRepite ? 'filas' : 'nada') : seRepite ? 'lista' : 'valor';
-	return {
+	const salida: Salida = {
 		tipo: nombreTipo,
 		campo: sub ? `${campo.nombre}.${sub.nombre}` : campo.nombre,
 		tipoDato,
@@ -1214,6 +1271,10 @@ export function salidaDe(nombreTipo: string, campo: CampoDeTipo, sub?: CampoDeTi
 		forma,
 		familia: esGrupoEntero ? null : familiaDe(tipoDato)
 	};
+	if (forma === 'filas') {
+		salida.columnas = (campo.subcampos ?? []).map((s) => ({ nombre: s.nombre, tipoDato: s.tipoDato, familia: familiaDe(s.tipoDato) }));
+	}
+	return salida;
 }
 
 /** La salida a la que apunta el punto `handleId` de un nodo de tipo. Se compara por nombre completo, sin partirlo por el punto: un campo puede llamarse «no. de folio». */
@@ -1304,6 +1365,21 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 			? null
 			: `«${def.etiqueta}» revisa un documento entero, no un campo ni una regla: conecta el punto «Documento» de un tipo documental.`;
 	}
+	// «Filas» de «Alguna fila coincide» (NEX-651) recibe el grupo ENTERO: sus columnas se eligen en el nodo, para que cada valor se compare en la misma fila.
+	if (acepta === 'filas') {
+		switch (fuente.forma) {
+			case 'filas':
+				return null;
+			case 'lista':
+				return `«${def.etiqueta}» recibe el grupo entero (su punto cuadrado) y aquí eliges las columnas: conecta el grupo, no una de sus columnas.`;
+			case 'documento':
+				return `«${def.etiqueta}» busca en las filas de un grupo, no en un documento entero: conecta el punto cuadrado de su grupo que se repite.`;
+			case 'veredicto':
+				return `«${def.etiqueta}» busca en las filas de un grupo, no en el pasa / no pasa de una regla: conecta el punto cuadrado de un grupo que se repite.`;
+			default:
+				return `«${def.etiqueta}» busca en las filas de un grupo que se repite: a «Filas» conecta el punto cuadrado del grupo; un valor suelto va en «Valor».`;
+		}
+	}
 	if (fuente.forma === 'documento') {
 		if (def.clave === 'tiene_valor') return '«Tiene valor» revisa un campo, no un documento entero: para saber si el expediente lo trae, usa «Existe documento».';
 		if (def.clave === 'clabe') return '«CLABE válida» revisa un campo, no un documento entero: conecta el campo de la CLABE.';
@@ -1338,6 +1414,12 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 			if (fuente.forma === 'lista') return `Es una lista de valores y «${def.etiqueta}» necesita un solo número en cada entrada: pásala antes por «Suma» o «Cantidad».`;
 			return `Es un grupo de filas y «${def.etiqueta}» necesita un solo número en cada entrada: cuéntalas con «Cantidad» o suma una de sus columnas con «Suma».`;
 		}
+		if (def.clave === 'fila_coincide' && fuente.forma !== 'valor') {
+			// «Valor» e «Y también» (NEX-651) son lo que se busca en UNA fila: el grupo va en «Filas» y una lista no dice qué valor buscar.
+			if (fuente.forma === 'veredicto') return '«Alguna fila coincide» busca un valor en las filas, no el pasa / no pasa de una regla: conecta un campo, un valor fijo o el dato de una consulta.';
+			if (fuente.forma === 'filas') return 'Las filas del grupo van en la entrada «Filas»; aquí va el valor que se busca en ellas: un campo que no se repita o un valor fijo.';
+			return 'Es una lista de valores y «Alguna fila coincide» busca un solo valor en las filas: conecta un campo que no se repita o un valor fijo (para buscar en una lista está «Alguno es igual a»).';
+		}
 		switch (fuente.forma) {
 			case 'valor':
 				return null;
@@ -1346,7 +1428,7 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 			case 'lista':
 				return `Es una lista de valores y «${def.etiqueta}» necesita uno solo: pásala por un operador de listas (Cantidad, Suma, Alguno es igual a…).`;
 			default:
-				return `Es un grupo de filas y «${def.etiqueta}» necesita un solo valor: cuéntalas con «Cantidad» o conecta una de sus columnas a un operador de listas.`;
+				return `Es un grupo de filas y «${def.etiqueta}» necesita un solo valor: cuéntalas con «Cantidad», busca una fila con «Alguna fila coincide» o conecta una de sus columnas a un operador de listas.`;
 		}
 	}
 	// acepta === 'lista'
@@ -1354,7 +1436,9 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 		case 'lista':
 			return null;
 		case 'filas':
-			return def.aceptaFilas ? null : `«${def.etiqueta}» trabaja con los valores de una lista y un grupo trae filas: conecta una de sus columnas (o cuéntalas con «Cantidad»).`;
+			return def.aceptaFilas
+				? null
+				: `«${def.etiqueta}» trabaja con los valores de una lista y un grupo trae filas: conecta una de sus columnas (o cuéntalas con «Cantidad», o busca una fila con «Alguna fila coincide»).`;
 		case 'veredicto':
 			return `«${def.etiqueta}» trabaja con listas de valores, no con el resultado de una regla.`;
 		default:
@@ -1498,6 +1582,8 @@ export function motivoDeRechazo(
 			if (origen.type === NODO_CONSULTA) return `Las dos entradas serían el mismo dato de la misma consulta: no habría nada que ${que}.`;
 			return def.grupo === 'calculo' ? 'Las dos entradas serían la misma regla: no habría nada que calcular.' : 'Las dos entradas serían la misma regla: no habría nada que combinar.';
 		}
+		// En «Alguna fila coincide» (NEX-651) cada valor se compara con SU columna, no con el otro valor: un nombre y un porcentaje pueden ir juntos.
+		if (def.clave === 'fila_coincide') continue;
 		if (fuente.familia && suya.familia && fuente.familia !== suya.familia) {
 			return `No se puede comparar ${NOMBRE_DE_FAMILIA[fuente.familia]} con ${NOMBRE_DE_FAMILIA[suya.familia]}.`;
 		}
@@ -2084,6 +2170,72 @@ export function evaluarLista(clave: ClaveOperador, familia: Familia, elementos: 
 }
 
 /**
+ * Lo que salió de un «Alguna fila coincide» (NEX-651) ya decidido: cuántas filas trae el grupo, con qué columnas se comparó (la de «Valor» y, si hay, la
+ * de «Y también») y la fila que importa: la que coincidió (pasa) o, si no pasa, la primera que coincidió en la primera columna pero no en la segunda,
+ * con lo que trae en ésa (`encontrado`, vacío si no trae nada).
+ */
+export type MedidaDeFilas = { total: number; columnas: string[]; fila?: number; encontrado?: string };
+
+/** Una columna con la que «Alguna fila coincide» compara: su nombre (para decirlo) y cómo se comparan sus valores. */
+export type ColumnaComparada = { nombre: string; familia: Familia };
+
+/**
+ * «Alguna fila coincide» (NEX-651): pasa si UNA MISMA fila trae, en cada columna elegida, el valor que le llega a su entrada. `filas` son las celdas de
+ * cada fila en el orden de `columnas`; `buscados`, los valores, en el mismo orden. Compara como «Igual a» (`sonIguales`, con su casilla). Sin filas o
+ * sin alguno de los valores, `sin_valores`; una celda vacía no coincide con nada.
+ */
+export function evaluarFilas(
+	filas: readonly (readonly string[])[],
+	columnas: readonly ColumnaComparada[],
+	buscados: readonly string[],
+	ignorarEscritura = false
+): { estado: Veredicto; medida?: MedidaDeFilas } {
+	if (filas.length === 0 || buscados.length === 0 || buscados.some((b) => !b.trim())) return { estado: 'sin_valores' };
+	const nombres = columnas.map((c) => c.nombre);
+	const coincide = (fila: readonly string[], k: number) => sonIguales(columnas[k].familia, fila[k] ?? '', buscados[k], ignorarEscritura);
+	const buena = filas.findIndex((f) => columnas.every((_, k) => coincide(f, k)));
+	if (buena !== -1) return { estado: 'pasa', medida: { total: filas.length, columnas: nombres, fila: buena + 1 } };
+	if (columnas.length > 1) {
+		const aMedias = filas.findIndex((f) => coincide(f, 0));
+		if (aMedias !== -1) {
+			return { estado: 'no_pasa', medida: { total: filas.length, columnas: nombres, fila: aMedias + 1, encontrado: (filas[aMedias][1] ?? '').trim() } };
+		}
+	}
+	return { estado: 'no_pasa', medida: { total: filas.length, columnas: nombres } };
+}
+
+/**
+ * Lo que dice un «Alguna fila coincide» ya decidido: «Pasa: la fila 1 de 2 tiene ese Nombre completo», «Pasa: la fila 2 de 2 coincide en Nombre completo
+ * y Parentesco», «No pasa: la fila 1 tiene ese Nombre completo, pero su Parentesco es «hijo»» (o «…pero no trae Parentesco») o «No pasa: ninguna de las
+ * 2 filas tiene ese Nombre completo». Con una sola fila dice «la única fila». Lo usan el nodo y el historial.
+ */
+export function textoDeFilas(estado: 'pasa' | 'no_pasa', m: MedidaDeFilas): string {
+	const [primera, segunda] = m.columnas;
+	const cual = (fila: number) => (m.total === 1 ? 'la única fila' : `la fila ${fila}`);
+	if (estado === 'pasa') {
+		const donde = m.total === 1 ? 'la única fila' : `la fila ${m.fila} de ${m.total}`;
+		return segunda ? `Pasa: ${donde} coincide en ${primera} y ${segunda}` : `Pasa: ${donde} tiene ese ${primera}`;
+	}
+	if (segunda && m.fila !== undefined) {
+		return m.encontrado
+			? `No pasa: ${cual(m.fila)} tiene ese ${primera}, pero su ${segunda} es «${m.encontrado}»`
+			: `No pasa: ${cual(m.fila)} tiene ese ${primera}, pero no trae ${segunda}`;
+	}
+	return m.total === 1 ? `No pasa: la única fila no tiene ese ${primera}` : `No pasa: ninguna de las ${m.total} filas tiene ese ${primera}`;
+}
+
+/**
+ * Las columnas del grupo que llega por un cable a «Filas» (NEX-651); `null` si lo que llega no son las filas de un grupo de un tipo documental. Solo las
+ * que se pueden comparar (con familia): las demás no se ofrecen en el nodo.
+ */
+export function columnasDeFilas(cable: Conexion | undefined, nodos: readonly NodoMinimo[], tipos: readonly TipoDocumentalGuardado[]): ColumnaDeFilas[] | null {
+	const origen = cable && nodos.find((n) => n.id === cable.source);
+	if (!cable || origen?.type !== NODO_TIPO) return null;
+	const salida = salidaDeCampo(tipos, (origen.data as DatosNodoTipo).tipoId, cable.sourceHandle ?? '');
+	return salida?.forma === 'filas' ? (salida.columnas ?? []).filter((c) => c.familia !== null) : null;
+}
+
+/**
  * Lo que entrega un nodo «Valor final» con los valores de ejemplo: `listo` (ya tiene su valor), `sin_valores` (está conectado pero falta el
  * ejemplo de un campo, o la regla de la que viene no lo tiene) o `sin_conexion` (no tiene nada conectado, o lo conectado ya no sirve).
  */
@@ -2148,6 +2300,8 @@ export type Evaluacion = {
 	clabes: Record<string, MedidaDeClabe>;
 	/** Por cada cuenta (NEX-647: Sumar, Restar, Multiplicar, Dividir, Porcentaje de) con sus dos números: lo que dio, o por qué no se pudo calcular. */
 	cuentas: Record<string, MedidaDeCuenta>;
+	/** Por cada «Alguna fila coincide» (NEX-651) ya decidido: cuántas filas, con qué columnas y qué fila coincidió (o cuál casi). */
+	filas: Record<string, MedidaDeFilas>;
 	/** «Consultar API» (2026-12-04): cómo salió cada nodo de consulta. */
 	consultas: Record<string, EvaluacionDeConsulta>;
 	/** Las consultas que algún nodo necesita y todavía no tienen respuesta (sin repetir): quien llama las pide y vuelve a evaluar. */
@@ -2173,6 +2327,7 @@ export type EvaluadoDelLienzo = {
 	readonly toleranciasNumericas: Record<string, MedidaDeToleranciaNumerica>;
 	readonly clabes: Record<string, MedidaDeClabe>;
 	readonly cuentas: Record<string, MedidaDeCuenta>;
+	readonly filas: Record<string, MedidaDeFilas>;
 	/** La fecha de hoy con la que el lienzo prueba «Antigüedad contra hoy» mientras el nodo no traiga otra escrita. */
 	readonly hoy: string;
 	/** «Consultar API»: cómo salió cada nodo, las llaves que se están pidiendo AHORA, las que fallaron (con el porqué) y volver a pedir una. */
@@ -2263,6 +2418,7 @@ export function evaluar(
 	const toleranciasNumericas: Record<string, MedidaDeToleranciaNumerica> = {};
 	const clabes: Record<string, MedidaDeClabe> = {};
 	const cuentas: Record<string, MedidaDeCuenta> = {};
+	const filas: Record<string, MedidaDeFilas> = {};
 	const consultas: Record<string, EvaluacionDeConsulta> = {};
 	const consultasPendientes = new Map<string, PedidoDeConsulta>();
 
@@ -2329,8 +2485,11 @@ export function evaluar(
 		return guardar({ estado: 'listo', valor, llave, parametros, respuesta });
 	};
 
-	/** Lo que llega por una entrada: qué es, el texto de ejemplo y —si viene de otra regla— el estado de ésa. */
-	type Llega = { fuente: Fuente | null; muestra: string; estadoOrigen?: Estado };
+	/**
+	 * Lo que llega por una entrada: qué es, el texto de ejemplo y —si viene de otra regla— el estado de ésa. `ausente`: una entrada opcional sin cable
+	 * («Y también» de «Alguna fila coincide», NEX-651), que no deja la regla incompleta.
+	 */
+	type Llega = { fuente: Fuente | null; muestra: string; estadoOrigen?: Estado; ausente?: true };
 
 	const de = (id: string, enCurso: ReadonlySet<string>): Estado => {
 		if (id in estados) return estados[id];
@@ -2344,11 +2503,12 @@ export function evaluar(
 
 		const cables = def.entradas.map((e) => aristas.find((a) => a.target === id && a.targetHandle === e.id));
 		let estado: Estado;
-		if (cables.some((c) => !c)) {
+		if (cables.some((c, i) => !c && !def.entradas[i].opcional)) {
 			estado = 'sin_conexion';
 		} else {
 			const llegan = def.entradas.map((e, i): Llega => {
-				const cable = cables[i] as Conexion;
+				const cable = cables[i];
+				if (!cable) return { fuente: null, muestra: '', ausente: true };
 				const origen = nodos.find((n) => n.id === cable.source);
 				const fuente = fuenteDeConexion(cable, nodos, tipos);
 				if (typeof fuente === 'string') return { fuente: null, muestra: '' };
@@ -2365,7 +2525,7 @@ export function evaluar(
 				return { fuente, muestra: String(datos[e.id] ?? '') };
 			});
 
-			if (llegan.some((l) => !l.fuente)) estado = 'sin_conexion';
+			if (llegan.some((l) => !l.fuente && !l.ausente)) estado = 'sin_conexion';
 			else if (llegan.some((l) => l.estadoOrigen === 'sin_conexion')) estado = 'sin_conexion';
 			else if (def.grupo === 'logico') {
 				estado = evaluarLogico(def.clave, llegan.map((l) => l.estadoOrigen as Veredicto));
@@ -2425,6 +2585,22 @@ export function evaluar(
 				estado = familia ? evaluarComparacion(def.clave, familia, llegan[0].muestra, llegan[1].muestra, ignoraEscritura(datos)) : 'sin_conexion';
 			} else if (def.grupo === 'documento') {
 				estado = evaluarExistencia(llegan[0].muestra);
+			} else if (def.clave === 'fila_coincide') {
+				// NEX-651: cada valor que llega se compara con SU columna (la elegida en el nodo), en la misma fila. «Y también» sin cable no cuenta.
+				const columnas = columnasDeFilas(cables[0], nodos, tipos);
+				const usadas = (['b', 'c'] as const).filter((_, k) => !llegan[k + 1].ausente);
+				const elegidas = usadas.map((e) => columnas?.find((c) => c.nombre === columnaDeFila(datos, e)));
+				if (!columnas || elegidas.some((c) => !c)) estado = 'sin_conexion';
+				else {
+					// Se compara como la columna; si la columna es texto, como lo que llega (una fecha escrita en un campo de texto sigue siendo esa fecha).
+					const comparadas = (elegidas as ColumnaDeFilas[]).map((c, k): ColumnaComparada => {
+						const delValor = llegan[k + 1].fuente?.familia ?? null;
+						return { nombre: c.nombre, familia: c.familia && c.familia !== 'texto' ? c.familia : (delValor ?? 'texto') };
+					});
+					const r = evaluarFilas(filasDeEjemplo(llegan[0].muestra), comparadas, usadas.map((_, k) => llegan[k + 1].muestra), ignoraEscritura(datos));
+					estado = r.estado;
+					if (r.medida) filas[id] = r.medida;
+				}
 			} else {
 				const familia = (llegan[0].fuente as Fuente).familia ?? 'texto';
 				const r = evaluarLista(def.clave, familia, lineasDeEjemplo(llegan[0].muestra), llegan[1]?.muestra ?? '');
@@ -2503,7 +2679,7 @@ export function evaluar(
 					: [];
 		resultado = { condicion, alerta, caso, texto: caso ? textosDelResultado(nodoResultado.data)[caso] : null, motivos };
 	}
-	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, diasEntre, tolerancias, toleranciasNumericas, clabes, cuentas, consultas, consultasPendientes: [...consultasPendientes.values()] };
+	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, diasEntre, tolerancias, toleranciasNumericas, clabes, cuentas, filas, consultas, consultasPendientes: [...consultasPendientes.values()] };
 }
 
 // ── Guardar el dibujo y volver a abrirlo ─────────────────────────────────────
@@ -2523,6 +2699,14 @@ type NodoDeLienzo = NodoMinimo & { position: { x: number; y: number } };
 
 /** Las posiciones se guardan sin decimales: medio píxel de arrastre no es un cambio que valga un «cambios sin guardar». */
 const entero = (n: number) => Math.round(n);
+
+/** Las columnas de un «Alguna fila coincide» (NEX-651) como se guardan y se abren: solo las elegidas, tal cual; ningún otro operador las lleva. */
+function columnasGuardadas(d: { operador?: unknown; columnaB?: unknown; columnaC?: unknown }): { columnaB?: string; columnaC?: string } {
+	if (d.operador !== 'fila_coincide') return {};
+	const b = columnaDeFila(d, 'b');
+	const c = columnaDeFila(d, 'c');
+	return { ...(b ? { columnaB: b } : {}), ...(c ? { columnaC: c } : {}) };
+}
 
 /**
  * El dibujo del lienzo como se guarda. Es DETERMINISTA —mismo lienzo, mismo resultado— porque de ahí sale la huella con la que se
@@ -2561,6 +2745,8 @@ export function serializarDibujo(nodes: readonly NodoDeLienzo[], edges: readonly
 					...(d.operador === 'numeros_tolerancia' ? { tolerancia: toleranciaDeNumeros(d) } : {}),
 					// «Igual a» (NEX-579): su casilla, solo si está activada; apagada se guarda como siempre (y la huella de lo de antes no cambia).
 					...(ignoraEscritura(d) ? { ignorarEscritura: true } : {}),
+					// «Alguna fila coincide» (NEX-651): las columnas elegidas, solo las que tienen algo.
+					...columnasGuardadas(d),
 					// NEX-613: el nombre propio, solo si tiene algo (sin espacios de más): una regla sin nombre se guarda igual que antes.
 					...(nombrePropioDeRegla(d) ? { nombre: nombrePropioDeRegla(d) } : {})
 				}
@@ -2667,6 +2853,7 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 					...(n.data.operador === 'fechas_tolerancia' ? { tolerancia: toleranciaDeFechas(n.data) } : {}),
 					...(n.data.operador === 'numeros_tolerancia' ? { tolerancia: toleranciaDeNumeros(n.data) } : {}),
 					...(ignoraEscritura(n.data) ? { ignorarEscritura: true } : {}),
+					...columnasGuardadas(n.data),
 					// NEX-613: el nombre propio de la regla, si tiene.
 					...(nombrePropioDeRegla(n.data) ? { nombre: nombrePropioDeRegla(n.data) } : {})
 				}

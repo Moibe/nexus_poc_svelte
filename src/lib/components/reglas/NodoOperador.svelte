@@ -14,7 +14,9 @@
 	 *     («Desde» y «Hasta») y no da pasa / no pasa: entrega el número de días que hay de una a otra, para que otra regla lo compare. «Fechas con
 	 *     tolerancia» (NEX-646, 2026-12-10) recibe dos y pasa si coinciden o se llevan, como máximo, los días de «Tolerancia» que se escriben en el nodo.
 	 *   · de LISTAS (cantidad, suma, alguno, todos, unicos): reciben una LISTA (un campo «1 a N» o una columna de un grupo que se repite;
-	 *     «Cantidad» también las filas de un grupo). `Cantidad` y `Suma` entregan un número; los demás, pasa / no pasa.
+	 *     «Cantidad» también las filas de un grupo). `Cantidad` y `Suma` entregan un número; los demás, pasa / no pasa. «Alguna fila coincide»
+	 *     (NEX-651, 2026-12-10) recibe el GRUPO entero y uno o dos valores; bajo cada valor se elige con qué columna se compara, y pasa si una misma
+	 *     fila los trae. Sus filas de ejemplo se escriben una por renglón, con las columnas separadas por « | ».
 	 *   · LÓGICOS (Y, O, No, Implica): sus entradas reciben el pasa / no pasa de OTRAS reglas. Así se encadenan. «Implica» tiene una
 	 *     entrada «Si (condición)» y otra «Entonces (debe pasar)»; pasa también cuando la condición no se cumple, y el nodo lo dice
 	 *     (si no, una regla que «pasa» cuando la regla de entrada no pasa parece un error).
@@ -49,7 +51,10 @@
 		TOPE_MAXIMO_ANTIGUEDAD,
 		TOPE_TOLERANCIA_FECHAS,
 		UNIDADES_DE_TIEMPO,
+		SEPARADOR_DE_COLUMNAS,
+		columnaDeFila,
 		esNumero,
+		filasDeEjemplo,
 		ignoraEscritura,
 		lineasDeEjemplo,
 		maximoDeAntiguedad,
@@ -62,6 +67,7 @@
 		textoDeClabe,
 		textoDeCuenta,
 		textoDeDiasEntre,
+		textoDeFilas,
 		textoDeParecido,
 		textoDeTolerancia,
 		textoDeToleranciaNumerica,
@@ -188,6 +194,22 @@
 	const esIgual = $derived(def?.clave === 'igual');
 	const ignorar = $derived(ignoraEscritura(data));
 
+	// «Alguna fila coincide» (NEX-651): recibe el grupo entero en «Filas» y, bajo «Valor» e «Y también», se elige con qué columna se compara cada uno.
+	// Las columnas salen del grupo conectado (las que se pueden comparar). Lleva la misma casilla que «Igual a». Lo que encontró llega por el contexto.
+	const esFilas = $derived(def?.clave === 'fila_coincide');
+	const medidaDeFilas = $derived(evaluado.filas?.[id]);
+	const columnasDisponibles = $derived.by(() => {
+		const o = origenDe('a');
+		return o?.clase === 'campo' && o.salida.forma === 'filas' ? (o.salida.columnas ?? []).filter((c) => c.familia !== null) : [];
+	});
+	const llevaTambien = $derived(esFilas && origenDe('c') !== null);
+	/** ¿La columna elegida para `entrada` es una del grupo conectado? Una que ya no está (se renombró en la biblioteca) es como no haber elegido. */
+	const columnaValida = (entrada: 'b' | 'c') => columnasDisponibles.some((c) => c.nombre === columnaDeFila(data, entrada));
+	/** Lo que sugiere la caja de las filas de ejemplo: las columnas en el orden en que se escriben («Nombre completo | Parentesco»). */
+	const ayudaDeFilas = $derived(
+		`Una fila por renglón: ${columnaDeFila(data, 'b') || 'Valor'}${llevaTambien ? ` ${SEPARADOR_DE_COLUMNAS} ${columnaDeFila(data, 'c') || 'Y también'}` : ''}`
+	);
+
 	/** El renglón de una lista de ejemplo que no es número, cuando la regla suma: se avisa en vez de dejar un «sin valores» mudo. */
 	function lineaQueNoEsNumero(): string | null {
 		if (def?.clave !== 'suma') return null;
@@ -205,6 +227,7 @@
 				if (esTolerancia && medidaDeTolerancia) return textoDeTolerancia('pasa', medidaDeTolerancia);
 				if (esToleranciaNumerica && medidaDeToleranciaNumerica) return textoDeToleranciaNumerica('pasa', medidaDeToleranciaNumerica);
 				if (esClabe && medidaDeClabe) return textoDeClabe(medidaDeClabe);
+				if (esFilas && medidaDeFilas) return textoDeFilas('pasa', medidaDeFilas);
 				// «Implica» pasa de dos maneras: porque se cumple lo que exige, o porque la condición no se cumple y no hay nada que
 				// exigir. Se dice cuál, porque lo segundo —pasar cuando la regla de entrada no pasa— parece un error.
 				const condicion = def.textoPasaSinCondicion ? origenDe('a') : null;
@@ -215,6 +238,7 @@
 				if (esTolerancia && medidaDeTolerancia) return textoDeTolerancia('no_pasa', medidaDeTolerancia);
 				if (esToleranciaNumerica && medidaDeToleranciaNumerica) return textoDeToleranciaNumerica('no_pasa', medidaDeToleranciaNumerica);
 				if (esClabe && medidaDeClabe) return textoDeClabe(medidaDeClabe);
+				if (esFilas && medidaDeFilas) return textoDeFilas('no_pasa', medidaDeFilas);
 				return esParecido && medida ? textoDeParecido('no_pasa', medida) : def.textoNoPasa;
 			case 'listo':
 				// «Días entre fechas» dice su número con la unidad y, si sale 0 o negativo, por qué («Hasta» es anterior a «Desde»).
@@ -236,6 +260,10 @@
 				// Vacío ya es «No pasa»: aquí solo se llega si el dato viene de una regla o una consulta que todavía no lo tiene.
 				if (esTieneValor) return 'Todavía no llega el dato de lo conectado';
 				if (esClabe) return esperaOtraRegla ? 'Todavía no llega el dato de lo conectado' : 'Escribe una CLABE de ejemplo';
+				if (esFilas) {
+					if (filasDeEjemplo(String(data.a ?? '')).length === 0) return 'Escribe las filas de ejemplo (una por renglón)';
+					return esperaOtraRegla ? 'Todavía no llega el dato de lo conectado' : 'Escribe un valor de ejemplo';
+				}
 				if (esParecido && midiendoElPar) return 'Midiendo el parecido con IA…';
 				if (esParecido && errorDelPar) return errorDelPar;
 				if (esAntiguedad) return hoyDeEjemplo.trim() ? 'Escribe una fecha de ejemplo' : 'Escribe la fecha de hoy con la que quieres probar';
@@ -247,6 +275,12 @@
 			default:
 				if (esDocumento) return 'Conecta el documento de un tipo documental';
 				if (esLogico) return def.entradas.length === 1 ? 'Conecta una regla' : 'Conecta una regla a cada entrada';
+				if (esFilas) {
+					if (!origenDe('a') || !origenDe('b')) return 'Conecta las filas de un grupo y un valor';
+					if (!columnaValida('b')) return 'Elige la columna de «Valor»';
+					if (llevaTambien && !columnaValida('c')) return 'Elige la columna de «Y también»';
+					return 'Conecta las filas de un grupo y un valor';
+				}
 				if (def.grupo === 'lista') return def.entradas.length === 1 ? 'Conecta una lista' : 'Conecta una lista y un valor';
 				if (esAntiguedad) return 'Conecta un campo de fecha o un valor fijo';
 				if (esDiasEntre || esTolerancia) return 'Conecta un campo de fecha o un valor fijo a cada entrada';
@@ -314,17 +348,50 @@
 		{#each def.entradas as entrada (entrada.id)}
 			<div class="relative border-b border-border px-3 py-2.5" data-testid="entrada-operador" data-entrada={entrada.id}>
 				<Handle type="target" position={Position.Left} id={entrada.id} />
-				<p class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{entrada.etiqueta}</p>
+				<p class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+					{entrada.etiqueta}{#if entrada.opcional}{' '}<span class="font-normal normal-case">(opcional)</span>{/if}
+				</p>
 				<OrigenDeEntrada
 					{entrada}
 					origen={origenDe(entrada.id)}
 					ejemplo={String(data[entrada.id] ?? '')}
 					alEscribir={(texto) => updateNodeData(id, { [entrada.id]: texto })}
+					sinOrigen={esFilas && entrada.id === 'c' ? 'Opcional: otro valor que deba estar en la misma fila' : undefined}
+					ayudaDeFilas={esFilas && entrada.id === 'a' ? ayudaDeFilas : undefined}
 				/>
+				{#if esFilas && (entrada.id === 'b' || (entrada.id === 'c' && llevaTambien))}
+					<!-- NEX-651: con qué columna del grupo se compara este valor. Sin grupo conectado no hay columnas que ofrecer; una elegida que ya no está
+					     en el grupo se sigue enseñando (así se ve por qué la regla quedó incompleta). -->
+					{@const llave = entrada.id === 'b' ? 'columnaB' : 'columnaC'}
+					{@const elegida = columnaDeFila(data, entrada.id)}
+					<label class="mt-2 block text-[11px] text-muted-foreground" for="columna-{id}-{entrada.id}">En la columna</label>
+					<select
+						id="columna-{id}-{entrada.id}"
+						data-testid="columna-de-fila"
+						data-columna-de={entrada.id}
+						value={elegida}
+						disabled={columnasDisponibles.length === 0}
+						class="nodrag nowheel mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-60"
+						onchange={(e) => updateNodeData(id, { [llave]: e.currentTarget.value })}
+						onkeydown={(e) => e.stopPropagation()}
+					>
+						{#if columnasDisponibles.length === 0}
+							<option value={elegida}>{elegida || 'Conecta primero las filas de un grupo'}</option>
+						{:else}
+							<option value="">Elige una columna…</option>
+							{#each columnasDisponibles as c (c.nombre)}
+								<option value={c.nombre}>{c.nombre}</option>
+							{/each}
+							{#if elegida && !columnaValida(entrada.id)}
+								<option value={elegida}>{elegida} (ya no está en el grupo)</option>
+							{/if}
+						{/if}
+					</select>
+				{/if}
 			</div>
 		{/each}
 
-		{#if esIgual}
+		{#if esIgual || esFilas}
 			<!-- NEX-579: apagada (lo de siempre), los textos se comparan sin mayúsculas ni espacios de más; activada, además sin acentos, guiones ni
 			     ningún espacio: «ABC-123-D» = «abc123d». Números, fechas y sí/no ya se comparan por lo que valen y no cambian. -->
 			<div class="border-b border-border px-3 py-2.5" data-testid="igual-ignorar-escritura" data-activa={ignorar}>

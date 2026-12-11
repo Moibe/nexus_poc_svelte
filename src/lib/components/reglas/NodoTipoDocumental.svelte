@@ -99,7 +99,7 @@
 		const motivo = porQueNoSeConecta(s);
 		if (motivo !== null) return { conectable: false, clase: 'sin-conexion', titulo: motivo };
 		if (s.forma === 'lista') return { conectable: true, clase: 'forma-lista', titulo: `«${s.campo}» es una lista de valores: conéctala a un operador de listas` };
-		if (s.forma === 'filas') return { conectable: true, clase: 'forma-lista', titulo: `«${s.campo}» son las filas de un grupo: cuéntalas con «Cantidad»` };
+		if (s.forma === 'filas') return { conectable: true, clase: 'forma-lista', titulo: `«${s.campo}» son las filas de un grupo: cuéntalas con «Cantidad» o busca una fila con «Alguna fila coincide»` };
 		return { conectable: true, clase: '', titulo: `Conectar «${s.campo}» a un operador` };
 	};
 </script>

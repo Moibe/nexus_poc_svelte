@@ -30,6 +30,10 @@
 import {
 	CAMPO_ESTATUS,
 	HANDLE_DOCUMENTO,
+	SEPARADOR_DE_COLUMNAS,
+	columnaDeFila,
+	filasDeEjemplo,
+	textoDeFilas,
 	NODO_CONSTANTE,
 	NODO_CONSULTA,
 	nombreDeConsulta,
@@ -81,8 +85,17 @@ import type { TipoDocumentalGuardado } from '$lib/state/configuracion.svelte';
 
 // ── Lo que entrega `GET /ejecuciones/preparar` ───────────────────────────────
 
-/** Los valores de un campo de un documento: un valor, una lista (en el orden del documento) o las filas de un grupo que se repite (solo cuántas). */
-export type ValoresDeCampo = { forma: 'valor' | 'lista' | 'filas'; valores: string[]; confianza: number | null; pagina: number | null };
+/**
+ * Los valores de un campo de un documento: un valor, una lista (en el orden del documento) o las filas de un grupo que se repite (en `valores`, solo sus
+ * números). Desde NEX-651 las filas traen además `filas`: lo que trae cada una, por el nombre de su columna en la biblioteca (`null` si no lo trae).
+ */
+export type ValoresDeCampo = {
+	forma: 'valor' | 'lista' | 'filas';
+	valores: string[];
+	confianza: number | null;
+	pagina: number | null;
+	filas?: Record<string, string | null>[];
+};
 
 /** Un tipo documental del proceso y lo que el expediente trae de él. `valores` solo hay si es UN documento; por el nombre de cada punto del lienzo. */
 export type DocumentoDeTipo = {
@@ -159,6 +172,8 @@ export type ReglaDeCorrida = {
 	 * renglones que no son entradas pero también se compararon: su «Máximo» y el «Hoy» de la ejecución. A un «Igual a» con su casilla activada (NEX-579),
 	 * uno que dice cómo se comparó: «Al comparar · En la regla · Sin fijarse en mayúsculas, acentos, guiones ni espacios». A un «Fechas con tolerancia»
 	 * (NEX-646), su «Tolerancia · En la regla · 3 días», y a un «Números con tolerancia» (NEX-648), su «Tolerancia · En la regla · ±5 % de la referencia».
+	 * A un «Alguna fila coincide» (NEX-651), sus «Columnas · En la regla · Valor: Nombre completo · Y también: Parentesco»; su entrada «Filas» trae, además
+	 * de cuántas, lo que trae cada una en esas columnas.
 	 */
 	entradas?: EntradaDeCorrida[];
 };
@@ -247,6 +262,37 @@ export function muestraDeCampo(punto: string, doc: DocumentoDeTipo | undefined):
 type NodoDeLienzo = { id: string; type: string; position: { x: number; y: number }; data: Record<string, unknown> };
 type CableDeLienzo = { id: string; source: string; sourceHandle: string | null; target: string; targetHandle: string | null };
 
+/**
+ * Las columnas que lee un «Alguna fila coincide» (NEX-651), en el orden en que compara: la de «Valor» y, si «Y también» tiene cable, la suya. Las que
+ * no se eligieron no están (la regla queda incompleta y lo dice).
+ */
+export function columnasEnUso(n: NodoDeLienzo, cables: readonly CableDeLienzo[]): string[] {
+	const conC = cables.some((a) => a.target === n.id && a.targetHandle === 'c');
+	return [columnaDeFila(n.data, 'b'), conC ? columnaDeFila(n.data, 'c') : ''].filter(Boolean);
+}
+
+/** Con qué columna se comparó cada valor de un «Alguna fila coincide», para el historial: «Valor: Nombre completo · Y también: Parentesco». */
+function columnasEnPalabras(n: NodoDeLienzo, cables: readonly CableDeLienzo[]): string {
+	const conC = cables.some((a) => a.target === n.id && a.targetHandle === 'c');
+	const de = (e: 'b' | 'c') => columnaDeFila(n.data, e) || 'sin elegir';
+	return conC ? `Valor: ${de('b')} · Y también: ${de('c')}` : `Valor: ${de('b')}`;
+}
+
+/**
+ * Las filas reales de un grupo como las escribiría una persona en «Filas» (NEX-651): un renglón por fila, con lo que trae en cada columna de `columnas`
+ * separado por « | ». Una barra dentro de un valor se cambia por «¦» (si no, partiría la celda), y una fila sin nada en esas columnas queda como «|»
+ * para que siga contando como fila. Sin `filas` (un back anterior a NEX-651) no hay de dónde sacarlas: vacío, y la regla dirá «sin valores».
+ */
+export function muestraDeFilas(v: ValoresDeCampo | undefined, columnas: readonly string[]): string {
+	if (!v || v.forma !== 'filas' || !Array.isArray(v.filas) || columnas.length === 0) return '';
+	return v.filas
+		.map((fila) => {
+			const celdas = columnas.map((c) => comoRenglon(String(fila?.[c] ?? '')).replaceAll(SEPARADOR_DE_COLUMNAS, '¦'));
+			return celdas.some(Boolean) ? celdas.join(` ${SEPARADOR_DE_COLUMNAS} `) : SEPARADOR_DE_COLUMNAS;
+		})
+		.join('\n');
+}
+
 /** El dibujo del proceso con los valores reales puestos donde el lienzo pone los de ejemplo. Devuelve copias: el proceso guardado no se toca. */
 export function conValoresReales(nodos: readonly NodoDeLienzo[], cables: readonly CableDeLienzo[], documentos: readonly DocumentoDeTipo[]): NodoDeLienzo[] {
 	const copia = nodos.map((n) => ({ ...n, data: { ...n.data } }));
@@ -255,7 +301,11 @@ export function conValoresReales(nodos: readonly NodoDeLienzo[], cables: readonl
 		const destino = copia.find((n) => n.id === cable.target);
 		if (origen?.type !== NODO_TIPO || !destino || !cable.targetHandle || !cable.sourceHandle) continue;
 		const doc = documentos.find((d) => d.tipoId === (origen.data as DatosNodoTipo).tipoId);
-		destino.data[cable.targetHandle] = muestraDeCampo(cable.sourceHandle, doc);
+		// «Filas» de «Alguna fila coincide» (NEX-651): las filas con lo que traen en las columnas que la regla compara.
+		const sonFilas = destino.type === NODO_OPERADOR && destino.data.operador === 'fila_coincide' && cable.targetHandle === 'a';
+		destino.data[cable.targetHandle] = sonFilas
+			? muestraDeFilas(doc?.valores?.[cable.sourceHandle], columnasEnUso(destino, cables))
+			: muestraDeCampo(cable.sourceHandle, doc);
 	}
 	return copia;
 }
@@ -316,7 +366,17 @@ function entradasDe(n: NodoDeLienzo, cables: readonly CableDeLienzo[], nodos: re
 			} else {
 				const lineas = lineasDeEjemplo(muestra);
 				const forma = salidaDeCampo(tipos, (origen.data as DatosNodoTipo).tipoId, cable.sourceHandle ?? '')?.forma;
-				valor = lineas.length === 0 ? null : forma === 'filas' ? `${lineas.length} fila${lineas.length === 1 ? '' : 's'}` : lineas.join(', ');
+				const cuantas = `${lineas.length} fila${lineas.length === 1 ? '' : 's'}`;
+				// «Alguna fila coincide» (NEX-651): además de cuántas, lo que trae cada una en las columnas que comparó («LUIS PÉREZ · cónyuge; …»).
+				const conCeldas = def.clave === 'fila_coincide' && e.id === 'a';
+				valor =
+					lineas.length === 0
+						? null
+						: forma === 'filas'
+							? conCeldas
+								? `${cuantas}: ${filasDeEjemplo(muestra).map((f) => f.map((c) => c || '—').join(' · ')).join('; ')}`
+								: cuantas
+							: lineas.join(', ');
 			}
 		} else if (origen.type === NODO_CONSTANTE) {
 			valor = String(origen.data.valor ?? '').trim() || null;
@@ -431,6 +491,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 		const clabe = ev.clabes[n.id];
 		// Una cuenta (NEX-647) con sus dos números: lo que dio o, si no pudo, por qué (una entrada que no es número, dividir entre cero).
 		const cuenta = ev.cuentas[n.id];
+		// «Alguna fila coincide» (NEX-651) ya decidido: qué fila coincidió, o cuál casi (y qué traía en la otra columna).
+		const fila = ev.filas[n.id];
 		const entradas = [
 			...entradasDe(n, aristas, nodos, tipos, ev),
 			// «Antigüedad contra hoy»: su máximo y el hoy de la ejecución no llegan por cable, pero también se compararon.
@@ -446,6 +508,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 			...(def.clave === 'numeros_tolerancia'
 				? [{ etiqueta: 'Tolerancia', origen: 'En la regla', valor: `±${comoPorcentaje(toleranciaDeNumeros(n.data))} de la referencia` }]
 				: []),
+			// «Alguna fila coincide» (NEX-651): con qué columna del grupo se comparó cada valor.
+			...(def.clave === 'fila_coincide' ? [{ etiqueta: 'Columnas', origen: 'En la regla', valor: columnasEnPalabras(n, aristas) }] : []),
 			// «Igual a» con su casilla (NEX-579): que el historial diga que «ABC-123-D» y «abc123d» pasaron porque así se pidió comparar.
 			...(ignoraEscritura(n.data) ? [{ etiqueta: 'Al comparar', origen: 'En la regla', valor: COMPARADO_SIN_ESCRITURA }] : [])
 		];
@@ -474,6 +538,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 					? textoDeToleranciaNumerica(estado, toleranciaNumerica)
 				: clabe && (estado === 'pasa' || estado === 'no_pasa')
 					? textoDeClabe(clabe)
+				: fila && (estado === 'pasa' || estado === 'no_pasa')
+					? textoDeFilas(estado, fila)
 				: estado === 'pasa'
 					? def.textoPasa
 					: estado === 'no_pasa'
@@ -497,7 +563,18 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 		const doc = prep.documentos.find((d) => d.tipoId === tipoId);
 		if (!tipo || evidencia.some((e) => e.tipoId === tipoId)) continue;
 		const encontrado = doc?.encontrados[0] ?? null;
-		const usados = [...new Set(aristas.filter((a) => a.source === n.id && a.sourceHandle && a.sourceHandle !== HANDLE_DOCUMENTO).map((a) => a.sourceHandle as string))];
+		const usados = [
+			...new Set(
+				aristas
+					.filter((a) => a.source === n.id && a.sourceHandle && a.sourceHandle !== HANDLE_DOCUMENTO)
+					.flatMap((a) => {
+						// Un grupo que lee «Alguna fila coincide» (NEX-651): además de sus filas, las columnas que comparó, con lo que trajo cada una.
+						const destino = nodos.find((x) => x.id === a.target);
+						const columnas = destino?.type === NODO_OPERADOR && destino.data.operador === 'fila_coincide' && a.targetHandle === 'a' ? columnasEnUso(destino, aristas) : [];
+						return [a.sourceHandle as string, ...columnas.map((c) => `${a.sourceHandle}.${c}`)];
+					})
+			)
+		];
 		const usaDocumento = aristas.some((a) => a.source === n.id && a.sourceHandle === HANDLE_DOCUMENTO);
 		if (!encontrado && (usados.length > 0 || usaDocumento)) faltantes.push(`${tipo.nombre}: el expediente no trae el documento`);
 		const campos = usados.map((punto) => {

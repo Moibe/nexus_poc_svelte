@@ -376,6 +376,9 @@
 		get cuentas() {
 			return evaluacion.cuentas;
 		},
+		get filas() {
+			return evaluacion.filas;
+		},
 		hoy,
 		get consultas() {
 			return evaluacion.consultas;
