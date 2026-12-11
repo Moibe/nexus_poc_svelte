@@ -16,6 +16,10 @@
 	 * corrección a mano de cualquier campo (`CorregirCampos`). Su pie cambia a «Cerrar» / «Guardar y cerrar»; cerrar con algo escrito sin guardar no lo tira
 	 * sin preguntar. La capa de OCR (de qué bloque salió cada valor) quedó para después.
 	 *
+	 * La zona en el original (HU 1 de HITL, NEX-618, 2026-12-11): al seleccionar un campo —un renglón de «Campos extraídos» o «Ver en el documento» de
+	 * «Revisar campos»— el detalle se ensancha y a la derecha sale el documento original en la página del campo, con la línea de donde salió el valor
+	 * resaltada (`ZonaEnDocumento`). Lo ve cualquiera que vea el detalle. Un campo sin página (uno que no apareció) no se puede seleccionar.
+	 *
 	 * NEX-614 (2026-11-20): una corrección a mano se conserva cuando el documento se vuelve a extraer. El campo lo dice («corregido; se conservó al volver a
 	 * extraer» y lo que leyó la extracción nueva), y lo que NO se pudo conservar sale como aviso al final, con su motivo (`avisoDeCorreccionesSinTrasladar`).
 	 */
@@ -30,10 +34,11 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 
 	import CorregirCampos from '$lib/components/expedientes/CorregirCampos.svelte';
+	import ZonaEnDocumento from '$lib/components/expedientes/ZonaEnDocumento.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { avisarExito } from '$lib/state/avisos.svelte';
 	import { descargarBlob, descargarPdf, sinExtension } from '$lib/documentos/descargar';
-	import { construirInformeDeDatos, revisionDeCampos, type Campo, type Datos } from '$lib/expedientes/datosExtraidos';
+	import { construirInformeDeDatos, nombreDeCampo, revisionDeCampos, zonaDe, type Campo, type Datos } from '$lib/expedientes/datosExtraidos';
 	import { fechaCorta, textoDeVerificacion, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 
 	/**
@@ -55,6 +60,11 @@
 	const porRevisar = $derived(datos ? revisionDeCampos(datos.campos).pendientes.length : 0);
 	const conRevisar = $derived(puedeCorregir && !!datos && Array.isArray(datos.campos) && datos.campos.length > 0);
 	const pestanas = $derived<[typeof vista, string][]>([['pdf', 'PDF'], ['json', 'JSON'], ...(conRevisar ? [['revisar', 'Revisar campos'] as [typeof vista, string]] : [])]);
+
+	/** El campo cuya zona se está viendo en el documento original (su ruta), o `null`. */
+	let rutaVista = $state<string | null>(null);
+	const campoVisto = $derived(rutaVista && datos ? (datos.campos.find((c) => c.ruta === rutaVista && typeof c.pagina === 'number' && c.pagina >= 1) ?? null) : null);
+	const seVe = (c: Campo | undefined): c is Campo => !!c && typeof c.pagina === 'number' && c.pagina >= 1;
 
 	let corregir = $state<ReturnType<typeof CorregirCampos> | null>(null);
 	let cambiosSinGuardar = $state(0);
@@ -102,7 +112,7 @@
 
 	/**
 	 * «Marcar como verificado» (0027, Moibe, 2026-12-08): guarda lo escrito y da por verificado el documento en su extracción vigente. Si algún campo pedía
-	 * revisión queda «Verificado»; si nada la pedía, «Verificado sin solicitud». La página se pone al día para que la columna «Verificación» lo diga.
+	 * revisión queda `verificado`; si nada la pedía, `verificado_sin_solicitud`: los dos se leen «Revisado» desde el 2026-12-11. La página se pone al día para que la columna «Estado» lo diga.
 	 */
 	let verificando = $state(false);
 	let errorVerificar = $state('');
@@ -129,10 +139,10 @@
 			}
 			verificacion = cuerpo as VerificacionDeDocumento;
 			avisarExito(
-				'Documento verificado',
+				'Documento revisado',
 				verificacion.estado === 'verificado_sin_solicitud'
-					? `«${documento.nombre}» quedó como verificado sin solicitud: ningún campo pedía verificación.`
-					: `«${documento.nombre}» quedó como verificado.`
+					? `«${documento.nombre}» quedó como «Revisado»: ningún campo pedía revisión.`
+					: `«${documento.nombre}» quedó como «Revisado».`
 			);
 			corregidosEnLaSesion = 0;
 			cerrar();
@@ -193,6 +203,7 @@
 		error = '';
 		errorDescarga = '';
 		vista = 'pdf';
+		rutaVista = null;
 		cambiosSinGuardar = 0;
 		preguntarAlCerrar = false;
 		corregidosEnLaSesion = 0;
@@ -221,7 +232,7 @@
 		<DialogPrimitive.Overlay class="supports-backdrop-filter:backdrop-blur-xs fixed inset-0 z-60 bg-black/10" />
 		<DialogPrimitive.Content
 			data-testid="modal-datos-extraidos"
-			class="fixed top-1/2 left-1/2 z-60 flex max-h-[92vh] w-[92vw] max-w-171 -translate-x-1/2 -translate-y-1/2 flex-col gap-2 overflow-y-auto rounded-xl border border-border bg-card p-6 shadow-lg"
+			class="fixed top-1/2 left-1/2 z-60 flex max-h-[92vh] w-[92vw] {campoVisto ? 'max-w-7xl' : 'max-w-171'} -translate-x-1/2 -translate-y-1/2 flex-col gap-2 overflow-y-auto rounded-xl border border-border bg-card p-6 shadow-lg"
 		>
 			<div class="flex h-10 shrink-0 items-center gap-3 border-b border-border">
 				<p class="min-w-0 flex-1 truncate text-sm text-muted-foreground">{documento?.contexto ?? 'Archivos procesados'} / {documento?.nombre}</p>
@@ -277,29 +288,53 @@
 				</div>
 			{/if}
 
-			<div class="px-1 pb-2">
+			<div class="flex min-h-0 flex-col gap-3 lg:flex-row">
+			<div class="min-w-0 flex-1 px-1 pb-2">
 				{#if error}
 					<p class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200" role="alert">{error}</p>
 				{:else if !datos}
 					<p class="py-10 text-center text-sm text-muted-foreground">Cargando…</p>
 				{:else if vista === 'revisar' && documento}
 					<div class="max-h-[56vh] overflow-auto pr-1">
-						<CorregirCampos bind:this={corregir} bind:cambiosSinGuardar documentoId={documento.id} campos={datos.campos} {alCorregir} />
+						<CorregirCampos bind:this={corregir} bind:cambiosSinGuardar documentoId={documento.id} campos={datos.campos} {alCorregir} alVerEnDocumento={(c) => (rutaVista = c.ruta)} {rutaVista} />
 					</div>
 				{:else if vista === 'json'}
 					<pre class="mt-3 max-h-[50vh] overflow-auto rounded-lg border border-border bg-muted/40 p-3 text-xs leading-relaxed text-foreground" data-testid="json-datos-extraidos">{json}</pre>
 				{:else if informe}
 					<!-- Lo mismo que lleva el PDF, en pantalla: secciones con renglones «etiqueta · valor» y los recuadros de aviso al final. -->
 					<div class="mt-3 max-h-[50vh] overflow-auto" data-testid="informe-datos-extraidos">
-						{#each informe.secciones as seccion (seccion.titulo)}
+						{#each informe.secciones as seccion, s (seccion.titulo)}
+							<!-- La tercera sección son los campos, uno por renglón y en el orden de `datos.campos`: el que tiene página se puede seleccionar para verlo en el original. -->
+							{@const sonCampos = s === 2 && datos.campos.length > 0}
 							<section class="mb-4">
 								<h3 class="mb-1 text-sm font-semibold text-foreground">{seccion.titulo}</h3>
+								{#if sonCampos}
+									<p class="mb-1 text-xs text-muted-foreground" data-testid="ayuda-zona">Selecciona un campo para ver en el documento original de dónde salió.</p>
+								{/if}
 								<dl>
 									{#each seccion.filas as fila, i (i)}
-										<div class="flex gap-4 border-b border-border py-2 text-sm" data-testid="informe-fila">
-											<dt class="w-44 shrink-0 text-xs text-muted-foreground">{fila.etiqueta}</dt>
-											<dd class="min-w-0 flex-1 wrap-break-word text-foreground">{fila.valor}</dd>
-										</div>
+										{@const campo = sonCampos ? datos.campos[i] : undefined}
+										{#if seVe(campo)}
+											<div class="border-b border-border" data-testid="informe-fila">
+												<button
+													type="button"
+													class="flex w-full gap-4 rounded-sm px-1 py-2 text-left text-sm transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none {rutaVista === campo.ruta ? 'bg-amber-50 dark:bg-amber-950/40' : ''}"
+													aria-pressed={rutaVista === campo.ruta}
+													title={zonaDe(campo) ? 'Ver en el documento de dónde salió' : 'Ver su página en el documento'}
+													data-testid="campo-ver-zona"
+													data-ruta={campo.ruta}
+													onclick={() => (rutaVista = rutaVista === campo.ruta ? null : campo.ruta)}
+												>
+													<dt class="w-44 shrink-0 text-xs text-muted-foreground">{fila.etiqueta}</dt>
+													<dd class="min-w-0 flex-1 wrap-break-word text-foreground">{fila.valor}</dd>
+												</button>
+											</div>
+										{:else}
+											<div class="flex gap-4 border-b border-border px-1 py-2 text-sm" data-testid="informe-fila">
+												<dt class="w-44 shrink-0 text-xs text-muted-foreground">{fila.etiqueta}</dt>
+												<dd class="min-w-0 flex-1 wrap-break-word text-foreground">{fila.valor}</dd>
+											</div>
+										{/if}
 									{/each}
 								</dl>
 							</section>
@@ -317,7 +352,7 @@
 				{/if}
 				{#if vista === 'revisar' && (textoVerificacion || errorVerificar)}
 					<div class="mt-2 flex flex-col gap-1 text-xs">
-						{#if textoVerificacion && verificacion?.estado !== 'requiere_verificacion'}
+						{#if textoVerificacion && (verificacion?.estado === 'verificado' || verificacion?.estado === 'verificado_sin_solicitud')}
 							<p class="flex items-center gap-1 text-emerald-700 dark:text-emerald-300" data-testid="ya-verificado">
 								<BadgeCheck class="size-3.5 shrink-0" aria-hidden="true" />{textoVerificacion.etiqueta}. {textoVerificacion.ayuda}
 							</p>
@@ -327,6 +362,12 @@
 						{/if}
 					</div>
 				{/if}
+			</div>
+			{#if campoVisto && documento}
+				<div class="flex max-h-[62vh] min-h-0 min-w-0 lg:w-[52%] lg:shrink-0">
+					<ZonaEnDocumento documentoId={documento.id} campo={nombreDeCampo(campoVisto.ruta)} zona={zonaDe(campoVisto)} pagina={campoVisto.pagina ?? 1} alCerrar={() => (rutaVista = null)} />
+				</div>
+			{/if}
 			</div>
 
 			<!-- Abajo, «Descargar» baja lo que se está viendo (PDF o JSON), como en el detalle de las bandejas. -->
@@ -355,7 +396,7 @@
 						class="h-9.5 gap-2 px-4"
 						data-testid="marcar-verificado"
 						disabled={verificando || guardandoTodo}
-						title={porRevisar > 0 ? `Da por buenos los ${porRevisar === 1 ? 'datos; 1 campo pide' : `datos; ${porRevisar} campos piden`} revisión` : 'Ningún campo pide revisión: quedará como verificado sin solicitud'}
+						title={porRevisar > 0 ? `Da por buenos los ${porRevisar === 1 ? 'datos; 1 campo pide' : `datos; ${porRevisar} campos piden`} revisión` : 'Ningún campo pide revisión: quedará como «Revisado»'}
 						onclick={marcarVerificado}
 					>
 						{#if verificando}<LoaderCircle class="size-4 animate-spin" />{:else}<BadgeCheck class="size-4" />{/if}

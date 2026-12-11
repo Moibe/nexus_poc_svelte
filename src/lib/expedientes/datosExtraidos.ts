@@ -34,7 +34,20 @@ export type Campo = {
 	motivoCorreccion?: string | null;
 	/** El «Umbral de confianza» del campo en su tipo documental (paso 3), 0-100; sin él (servidores de antes, campos sin umbral) se usa {@link CONFIANZA_PARA_REVISAR}. */
 	umbral?: number | null;
+	/** De qué parte del documento salió el valor (HU 1 de HITL, NEX-618): la página y la caja de su línea, en fracciones 0-1 desde la esquina superior izquierda. */
+	zona?: ZonaDeCampo | null;
 };
+
+export type ZonaDeCampo = { pagina: number; x: number; y: number; ancho: number; alto: number };
+
+/** La zona de un campo si es usable: página entera ≥ 1 y una caja con área dentro de la página. Lo demás, `null`. */
+export function zonaDe(c: Pick<Campo, 'zona'> | null | undefined): ZonaDeCampo | null {
+	const z = c?.zona;
+	if (!z || !Number.isInteger(z.pagina) || z.pagina < 1) return null;
+	const n = [z.x, z.y, z.ancho, z.alto];
+	if (!n.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1) || z.ancho <= 0 || z.alto <= 0) return null;
+	return z;
+}
 
 // ── Revisar y corregir (HU073, 2026-11-26) ──────────────────────────────────────────────────────────────────────────────
 
@@ -193,7 +206,8 @@ function filaDeCampo(c: Campo): { etiqueta: string; valor: string } {
 	if (c.corregido && c.valorExtraido && c.valorExtraido !== c.valor) partes.push(`la extracción dice: ${c.valorExtraido}`);
 	if (c.confianza !== null && c.confianza !== undefined) {
 		const cal = calidadDe(c.confianza);
-		partes.push(`${c.confianza.toFixed(2)} %${cal ? ` · ${cal}` : ''}`);
+		// El umbral del campo va junto a su confianza (HU 1 de HITL, NEX-618): es contra lo que se juzga si pide revisión.
+		partes.push(`${c.confianza.toFixed(2)} %${cal ? ` · ${cal}` : ''} · umbral ${umbralDe(c)} %`);
 	}
 	if (c.valorCrudo && c.valorCrudo !== c.valor) partes.push(`leído como: ${c.valorCrudo}`);
 	if (c.pagina !== null && c.pagina !== undefined) partes.push(`pág. ${c.pagina}`);

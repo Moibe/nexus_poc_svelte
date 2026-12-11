@@ -19,6 +19,7 @@
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+	import ScanSearch from '@lucide/svelte/icons/scan-search';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -37,8 +38,14 @@
 		documentoId,
 		campos,
 		alCorregir,
+		alVerEnDocumento,
+		rutaVista = null,
 		cambiosSinGuardar = $bindable(0)
 	}: {
+		/** Si viene, «Ver en el documento» abre el original a un lado con la zona del campo resaltada (en vez de abrirlo en otra pestaña). */
+		alVerEnDocumento?: (campo: Campo) => void;
+		/** El campo que se está viendo en el original, para marcar su enlace. */
+		rutaVista?: string | null;
 		documentoId: string;
 		campos: Campo[];
 		/** El campo como quedó, para que el detalle lo enseñe ya corregido. */
@@ -223,7 +230,19 @@
 						Agregar motivo
 					</button>
 				{/if}
-				{#if c.pagina}
+				{#if c.pagina && alVerEnDocumento}
+					<!-- HU 1 y 3 de HITL (2026-12-11): abre el original a un lado, con la zona de donde salió el valor resaltada. -->
+					<button
+						type="button"
+						class="inline-flex items-center gap-1 hover:text-foreground {rutaVista === c.ruta ? 'font-medium text-amber-700 dark:text-amber-300' : 'text-muted-foreground'}"
+						aria-pressed={rutaVista === c.ruta}
+						data-testid="campo-corregir-ver"
+						onclick={() => alVerEnDocumento(c)}
+					>
+						Ver en el documento · pág. {c.pagina}
+						<ScanSearch class="size-3" aria-hidden="true" />
+					</button>
+				{:else if c.pagina}
 					<a
 						href={`/api/documentos/${encodeURIComponent(documentoId)}/abrir?pagina=${c.pagina}`}
 						target="_blank"

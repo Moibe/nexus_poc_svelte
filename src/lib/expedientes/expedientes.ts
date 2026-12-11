@@ -47,21 +47,23 @@ export type DocumentoDeExpediente = {
 	 * pruebas de los dos lados por una palabra): lo que cambió son los textos, y «Duplicado» ahora dice otra cosa (ver `archivosRepetidos`).
 	 */
 	duplicado?: boolean;
-	/** Solo al ver UN expediente: la columna «Verificación» (0027, Moibe, 2026-12-08). `null` si no tiene datos extraídos; falta en un servidor anterior. */
+	/** Solo al ver UN expediente: su estado (la columna «Estado»; 0027, Moibe, 2026-12-08). `null` si nunca se intentó extraer; falta en un servidor anterior. */
 	verificacion?: VerificacionDeDocumento | null;
 };
 
 /**
- * La verificación de un documento, como la calcula nexus_back al leer el expediente (Moibe, 2026-12-08: «ya sea que requiere verificación, ya fue
- * verificado, o verificado sin petición de verificación»). Un campo PIDE verificación si vino sin valor o con confianza menor a su umbral (75 si no tiene),
- * igual que en «Revisar campos».
- *  - `requiere_verificacion`: hay campos que la piden y nadie la ha dado (`pendientes` dice cuántos);
- *  - `verificado`: alguien lo verificó y la extracción lo pedía, o se corrigió todo lo que lo pedía (`porCorrecciones`);
- *  - `verificado_sin_solicitud`: nada lo pedía y alguien lo verificó igual;
- *  - `sin_pendientes`: nada lo pide y nadie lo ha verificado.
- * Volver a extraer el documento lo deja sin verificar.
+ * El ESTADO de un documento, como lo calcula nexus_back al leer el expediente (la verificación de 0027; Moibe, 2026-12-08). Desde el 2026-12-11 la
+ * pantalla lo dice con los nombres de la HU 1 de HITL (NEX-618; Moibe: «sí, dale a las 4 así»). Un campo PIDE revisión si vino sin valor o con
+ * confianza menor a su umbral (75 si no tiene), igual que en «Revisar campos».
+ *  - `requiere_verificacion` → «En duda»: hay campos que la piden y nadie la ha dado (`pendientes` dice cuántos);
+ *  - `verificado` → «Revisado»: alguien lo verificó y la extracción lo pedía, o se corrigió todo lo que lo pedía (`porCorrecciones`);
+ *  - `verificado_sin_solicitud` → «Revisado» también (la ayuda dice que nada lo pedía);
+ *  - `sin_pendientes` → «Procesado»: nada lo pide y nadie lo ha verificado;
+ *  - `no_se_pudo_leer` → «No se pudo leer»: se intentó extraer y no quedó ningún dato (`motivo`, si la extracción falló y lo dijo).
+ * Sin ningún intento de extracción viene `null` y la pantalla pone una raya. «Descartado» llegará con la HU 4 (hoy «Quitar» saca el documento del
+ * expediente y ya no hay renglón que marcar). Volver a extraer el documento lo deja sin verificar.
  */
-export type EstadoDeVerificacion = 'requiere_verificacion' | 'verificado' | 'verificado_sin_solicitud' | 'sin_pendientes';
+export type EstadoDeVerificacion = 'requiere_verificacion' | 'verificado' | 'verificado_sin_solicitud' | 'sin_pendientes' | 'no_se_pudo_leer';
 
 export type VerificacionDeDocumento = {
 	estado: EstadoDeVerificacion;
@@ -72,28 +74,57 @@ export type VerificacionDeDocumento = {
 	verificadoEn: string | null;
 	verificadoPorNombre: string | null;
 	porCorrecciones: boolean;
+	/** Solo en `no_se_pudo_leer`: lo que dejó dicho la extracción que falló. */
+	motivo?: string | null;
 };
 
-/** Lo que dice la columna, y su ayuda al pasar el cursor. */
-export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefined): { etiqueta: string; ayuda: string } | null {
+/** Cómo se pinta cada estado: `duda` ámbar, `revisado` verde, `procesado` gris, `sin_leer` rojo. */
+export type TonoDeEstado = 'duda' | 'revisado' | 'procesado' | 'sin_leer';
+
+/** Lo que dice la columna «Estado» de un documento, su tono y su ayuda al pasar el cursor. Sin intento de extracción, `null`. */
+export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefined): { etiqueta: string; ayuda: string; tono: TonoDeEstado } | null {
 	if (!v) return null;
 	const quien = (pre: string) => [v.verificadoPorNombre && `${pre} ${v.verificadoPorNombre}`, v.verificadoEn && `el ${fechaCorta(v.verificadoEn)}`].filter(Boolean).join(' ');
 	const campos = (n: number) => (n === 1 ? '1 campo' : `${n} campos`);
 	switch (v.estado) {
 		case 'requiere_verificacion':
-			return { etiqueta: 'Requiere verificación', ayuda: `${campos(v.pendientes)} sin valor o con confianza menor a su umbral. Revísalos en Detalle › Revisar campos.` };
+			return { etiqueta: 'En duda', tono: 'duda', ayuda: `${campos(v.pendientes)} sin valor o con confianza menor a su umbral. Revísalos en Detalle › Revisar campos.` };
 		case 'verificado':
 			return {
-				etiqueta: 'Verificado',
+				etiqueta: 'Revisado',
+				tono: 'revisado',
 				ayuda: v.porCorrecciones
 					? `Se corrigió todo lo que pedía revisión. Corregido ${quien('por')}.`.replace(' .', '.')
-					: `Pedía verificación (${campos(v.solicitados)}). Verificado ${quien('por')}.`.replace(' .', '.')
+					: `Pedía revisión (${campos(v.solicitados)}). Revisado ${quien('por')}.`.replace(' .', '.')
 			};
 		case 'verificado_sin_solicitud':
-			return { etiqueta: 'Verificado sin solicitud', ayuda: `Nada pedía verificación y se verificó igual. Verificado ${quien('por')}.`.replace(' .', '.') };
+			return { etiqueta: 'Revisado', tono: 'revisado', ayuda: `Nada pedía revisión y se revisó igual. Revisado ${quien('por')}.`.replace(' .', '.') };
+		case 'sin_pendientes':
+			return { etiqueta: 'Procesado', tono: 'procesado', ayuda: 'Todos sus campos traen valor con confianza suficiente: no pide ninguna acción.' };
+		case 'no_se_pudo_leer': {
+			const motivo = (v.motivo ?? '').trim().replace(/[.\s]+$/, '');
+			// El motivo crudo de un proveedor no se enseña (igual que `motivoDeFalla` de datosExtraidos.ts).
+			const decible = motivo && !/document\s*ai|google|respondi[óo]\s+\d{3}/i.test(motivo) && !/^fall[óo] la extracci[óo]n$/i.test(motivo);
+			return { etiqueta: 'No se pudo leer', tono: 'sin_leer', ayuda: `Se intentó extraer y no quedó ningún dato${decible ? `: ${motivo}` : ''}.` };
+		}
 		default:
 			return null;
 	}
+}
+
+/**
+ * El estado del EXPEDIENTE (HU 1 de HITL): «Con dudas» si algún documento está «En duda» o «No se pudo leer»; si no, «Listo». Un expediente sin
+ * documentos, o sin ninguno que se haya intentado extraer, no dice nada (`null`). Los documentos que nunca se intentaron extraer no cuentan.
+ */
+export function estadoDeExpediente(documentos: Pick<DocumentoDeExpediente, 'verificacion'>[]): { etiqueta: 'Listo' | 'Con dudas'; conDudas: number; ayuda: string } | null {
+	// Sin documentos, o si de ninguno se ha intentado extraer nada, no hay de qué decir «Listo».
+	if (!Array.isArray(documentos) || !documentos.some((d) => d.verificacion)) return null;
+	const enDuda = documentos.filter((d) => d.verificacion?.estado === 'requiere_verificacion').length;
+	const sinLeer = documentos.filter((d) => d.verificacion?.estado === 'no_se_pudo_leer').length;
+	const conDudas = enDuda + sinLeer;
+	if (conDudas === 0) return { etiqueta: 'Listo', conDudas: 0, ayuda: 'Ningún documento está en duda ni quedó sin leer.' };
+	const partes = [enDuda ? `${enDuda} en duda` : '', sinLeer ? `${sinLeer} que no se ${sinLeer === 1 ? 'pudo' : 'pudieron'} leer` : ''].filter(Boolean);
+	return { etiqueta: 'Con dudas', conDudas, ayuda: `${conDudas === 1 ? 'Un documento necesita' : `${conDudas} documentos necesitan`} revisión: ${partes.join(' y ')}.` };
 }
 
 /** Un tipo documental del que un expediente trae DOS O MÁS documentos, con esos documentos (nexus_back lo llama `duplicados`; en pantalla, «tipo documental repetido»). */

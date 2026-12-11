@@ -1,0 +1,41 @@
+<script lang="ts">
+	/**
+	 * El ESTADO de un documento dentro de un expediente, como insignia (HU 1 de HITL, NEX-618; Moibe, 2026-12-11): «Procesado», «En duda · N»,
+	 * «No se pudo leer» o «Revisado», con su ayuda al pasar el cursor (cuántos campos, quién y cuándo, el motivo). Sale igual en la lista y en el
+	 * mosaico. Un documento que nunca se intentó extraer no tiene estado: una raya en la lista y nada en la tarjeta (`sinRaya`).
+	 */
+	import BadgeCheck from '@lucide/svelte/icons/badge-check';
+	import Check from '@lucide/svelte/icons/check';
+	import CircleAlert from '@lucide/svelte/icons/circle-alert';
+	import FileX from '@lucide/svelte/icons/file-x';
+
+	import { textoDeVerificacion, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
+
+	let { verificacion, sinRaya = false }: { verificacion: VerificacionDeDocumento | null | undefined; sinRaya?: boolean } = $props();
+
+	const texto = $derived(textoDeVerificacion(verificacion));
+	const TONOS = {
+		duda: 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200',
+		revisado: 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200',
+		procesado: 'border-border bg-muted text-muted-foreground',
+		sin_leer: 'border-red-300 bg-red-50 text-red-800 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200'
+	} as const;
+</script>
+
+{#if texto}
+	<span
+		class="inline-flex max-w-full items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px] font-medium {TONOS[texto.tono]}"
+		title={texto.ayuda}
+		data-testid="documento-estado"
+		data-estado={verificacion?.estado}
+	>
+		{#if texto.tono === 'duda'}<CircleAlert class="size-3 shrink-0" aria-hidden="true" />
+		{:else if texto.tono === 'revisado'}<BadgeCheck class="size-3 shrink-0" aria-hidden="true" />
+		{:else if texto.tono === 'sin_leer'}<FileX class="size-3 shrink-0" aria-hidden="true" />
+		{:else}<Check class="size-3 shrink-0" aria-hidden="true" />{/if}
+		<span class="truncate">{texto.etiqueta}</span>
+		{#if verificacion?.estado === 'requiere_verificacion'}<span class="shrink-0 tabular-nums">· {verificacion.pendientes}</span>{/if}
+	</span>
+{:else if !sinRaya}
+	<span class="text-xs text-muted-foreground/60" title="Todavía no se ha intentado extraer sus datos.">—</span>
+{/if}

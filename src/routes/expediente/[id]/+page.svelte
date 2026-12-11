@@ -102,6 +102,7 @@
 		import {
 		archivosRepetidos,
 		COOKIE_VISTA_DOCUMENTOS,
+		estadoDeExpediente,
 		normalizar,
 		OPCIONES_ORDEN_DOCUMENTOS,
 		ordenarDocumentos,
@@ -173,6 +174,8 @@
 	const sugeridasDelExpediente = $derived(preguntasDelExpediente(data.historial?.ejecuciones?.[0]?.resultado?.texto ?? null));
 
 	const expediente = $derived(data.expediente);
+	/** «Listo» o «Con dudas» (HU 1 de HITL, NEX-618): lo dicen los estados de sus documentos. */
+	const estado = $derived(estadoDeExpediente(expediente.documentos));
 	/** Los archivos IDÉNTICOS (misma huella SHA-256) que el expediente trae más de una vez: los «Duplicados» (se calculan aquí, de lo que cada documento ya trae). */
 	const duplicados = $derived(archivosRepetidos(expediente.documentos));
 	/** Los documentos que tienen una copia idéntica en el expediente, para marcar su tarjeta. */
@@ -291,6 +294,17 @@
 						data-testid="total-documentos">{expediente.documentos.length}</span
 					>
 					<span class="shrink-0">Total de documentos</span>
+					<!-- El estado del expediente (HU 1 de HITL, NEX-618, 2026-12-11): «Con dudas» si algún documento está «En duda» o «No se pudo leer»; si no, «Listo». -->
+					{#if estado}
+						<span
+							class="ml-1.5 inline-flex shrink-0 items-center gap-1 rounded-sm border px-1.5 py-px text-[11px] font-medium {estado.conDudas
+								? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200'
+								: 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200'}"
+							title={estado.ayuda}
+							data-testid="expediente-estado"
+							data-estado={estado.conDudas ? 'con_dudas' : 'listo'}>{estado.etiqueta}{#if estado.conDudas}<span class="tabular-nums">{' · '}{estado.conDudas}</span>{/if}</span
+						>
+					{/if}
 				</div>
 			</div>
 		</div>

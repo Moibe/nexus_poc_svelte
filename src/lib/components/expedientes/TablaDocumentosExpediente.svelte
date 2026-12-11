@@ -1,18 +1,17 @@
 <script lang="ts">
 	/**
 	 * Los documentos de un expediente abierto como LISTA (Moibe, 2026-12-08: «en expedientes también quiero vista de lista, no solo de mosaico»). Una fila
-	 * por documento con lo mismo que dice su tarjeta: nombre, tipo, formato y peso, fecha, su verificación (0027) y las dos marcas (tipo documental repetido, duplicado), más
+	 * por documento con lo mismo que dice su tarjeta: nombre, tipo, formato y peso, fecha, su estado (0027; «Procesado», «En duda»… desde el 2026-12-11) y las dos marcas (tipo documental repetido, duplicado), más
 	 * «Detalle» y «Quitar». Picar la fila abre el detalle, igual que el icono de la tarjeta; «Detalle» sigue siendo el camino con el teclado.
 	 * El orden lo pone el «Ordenar» de la barra, el mismo para las dos vistas.
 	 */
-	import BadgeCheck from '@lucide/svelte/icons/badge-check';
-	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import Copy from '@lucide/svelte/icons/copy';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 
+	import EstadoDeDocumento from '$lib/components/expedientes/EstadoDeDocumento.svelte';
 	import { porcentaje } from '$lib/expedientes/clasificador';
-	import { fechaCorta, formatearTamano, formatoDe, textoDeVerificacion, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
+	import { fechaCorta, formatearTamano, formatoDe, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 
 	let {
 		documentos,
@@ -52,7 +51,7 @@
 				<th scope="col" class="w-44 py-2 pr-4 font-normal">Tipo</th>
 				<th scope="col" class="w-32 py-2 pr-4 font-normal">Formato y peso</th>
 				<th scope="col" class="w-28 py-2 pr-4 font-normal">Recibido</th>
-				<th scope="col" class="w-52 py-2 pr-4 font-normal">Verificación</th>
+				<th scope="col" class="w-52 py-2 pr-4 font-normal">Estado</th>
 				<th scope="col" class="w-48 py-2 pr-4 font-normal">Advertencias</th>
 				<th scope="col" class="w-40 py-2 pr-2"><span class="sr-only">Acciones</span></th>
 			</tr>
@@ -62,8 +61,6 @@
 				{@const tipo = documento.tipoDocumental ?? null}
 				{@const tipoRepetido = Boolean(documento.duplicado)}
 				{@const copia = conCopia.has(documento.id)}
-				{@const verificacion = documento.verificacion ?? null}
-				{@const texto = textoDeVerificacion(verificacion)}
 				<tr
 					class="relative border-b border-border transition-colors last:border-0 hover:bg-muted/50 {tipoRepetido || copia ? 'bg-amber-50/60 dark:bg-amber-950/20' : ''}"
 					data-testid="fila-documento"
@@ -94,28 +91,9 @@
 					</td>
 					<td class="py-2.5 pr-4 text-xs text-muted-foreground tabular-nums" data-testid="documento-detalle">{formatoDe(documento)} | {formatearTamano(documento.tamanoBytes)}</td>
 					<td class="py-2.5 pr-4 text-xs text-muted-foreground" data-testid="documento-fecha">{fechaCorta(documento.recibidoEn)}</td>
-					<!-- Verificación (0027, Moibe, 2026-12-08): requiere, verificado o verificado sin solicitud. Sin datos extraídos, o sin nada que lo pida y sin
-					     verificar, una raya. La ayuda (al pasar el cursor) dice cuántos campos, quién y cuándo. -->
+					<!-- El estado del documento (HU 1 de HITL, NEX-618): Procesado, En duda, No se pudo leer o Revisado; una raya si nunca se intentó extraer. -->
 					<td class="py-2.5 pr-4" data-testid="documento-verificacion" data-estado={documento.verificacion?.estado ?? 'sin_datos'}>
-						{#if verificacion?.estado === 'requiere_verificacion'}
-							<span class="inline-flex max-w-full items-center gap-1 rounded-sm border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200" title={texto?.ayuda}>
-								<CircleAlert class="size-3 shrink-0" aria-hidden="true" />
-								<span class="truncate">{texto?.etiqueta}</span>
-								<span class="shrink-0 tabular-nums">· {verificacion.pendientes}</span>
-							</span>
-						{:else if verificacion?.estado === 'verificado'}
-							<span class="inline-flex max-w-full items-center gap-1 rounded-sm border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200" title={texto?.ayuda}>
-								<BadgeCheck class="size-3 shrink-0" aria-hidden="true" />
-								<span class="truncate">{texto?.etiqueta}</span>
-							</span>
-						{:else if verificacion?.estado === 'verificado_sin_solicitud'}
-							<span class="inline-flex max-w-full items-center gap-1 rounded-sm border border-emerald-300 bg-transparent px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:border-emerald-800 dark:text-emerald-300" title={texto?.ayuda}>
-								<BadgeCheck class="size-3 shrink-0" aria-hidden="true" />
-								<span class="truncate">{texto?.etiqueta}</span>
-							</span>
-						{:else}
-							<span class="text-xs text-muted-foreground/60" title={verificacion ? 'Ningún campo pide verificación.' : 'Todavía no tiene datos extraídos.'}>—</span>
-						{/if}
+						<EstadoDeDocumento verificacion={documento.verificacion} />
 					</td>
 					<td class="py-2.5 pr-4">
 						{#if tipoRepetido || copia}
