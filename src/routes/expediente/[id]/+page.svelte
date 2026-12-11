@@ -78,6 +78,8 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Folder from '@lucide/svelte/icons/folder';
 	import MessageSquareText from '@lucide/svelte/icons/message-square-text';
@@ -106,6 +108,7 @@
 		normalizar,
 		OPCIONES_ORDEN_DOCUMENTOS,
 		ordenarDocumentos,
+		requiereRevision,
 		type DocumentoDeExpediente,
 		type OrdenDocumentos,
 		type VistaExpedientes
@@ -195,8 +198,24 @@
 		vistaElegida = nueva;
 		document.cookie = `${COOKIE_VISTA_DOCUMENTOS}=${nueva}; path=/expediente; max-age=31536000; samesite=lax${location.protocol === 'https:' ? '; secure' : ''}`;
 	}
+	const abrible = (documento: DocumentoDeExpediente) => ({ id: documento.id, nombre: documento.nombreOriginal, contexto: expediente.nombre, detalle: documento });
 	function verDetalle(documento: DocumentoDeExpediente) {
-		datosDe = { id: documento.id, nombre: documento.nombreOriginal, contexto: expediente.nombre, detalle: documento };
+		datosDe = abrible(documento);
+	}
+	/**
+	 * Los documentos que necesitan revisión («En duda» o «No se pudo leer»; HU 2 de HITL, NEX-619), en el orden elegido (sin el filtro del buscador: el aviso
+	 * cuenta los del expediente entero). «Revisar» abre el primero y el detalle sigue con los demás.
+	 */
+	const pendientes = $derived(ordenarDocumentos(expediente.documentos, orden).filter((d) => requiereRevision(d.verificacion)));
+	const colaDePendientes = $derived(pendientes.map(abrible));
+	const desgloseDePendientes = $derived.by(() => {
+		const enDuda = pendientes.filter((d) => d.verificacion?.estado === 'requiere_verificacion').length;
+		const sinLeer = pendientes.length - enDuda;
+		const partes = [enDuda ? `${enDuda} en duda` : '', sinLeer ? `${sinLeer} que no se ${sinLeer === 1 ? 'pudo' : 'pudieron'} leer` : ''].filter(Boolean);
+		return `${partes.join(' y ').replace(/^./, (c) => c.toUpperCase())}. «Revisar» los abre uno tras otro.`;
+	});
+	function revisarPendientes() {
+		if (pendientes.length) datosDe = { ...abrible(pendientes[0]), vista: 'revisar' };
 	}
 	function pedirQuitar(documento: DocumentoDeExpediente) {
 		aviso = null;
@@ -205,7 +224,7 @@
 	}
 	let subida = $state(false);
 	/** El documento cuyo detalle (datos extraídos: PDF y JSON) se está viendo (2026-11-06). */
-	let datosDe = $state<{ id: string; nombre: string; contexto?: string; detalle?: DocumentoDeExpediente } | null>(null);
+	let datosDe = $state<{ id: string; nombre: string; contexto?: string; detalle?: DocumentoDeExpediente; vista?: 'revisar' } | null>(null);
 	let aviso = $state<{ testid: string; titulo: string; cuerpo: string } | null>(null);
 	let error = $state('');
 	/** El documento que se va a quitar, mientras la confirmación está abierta. */
@@ -384,6 +403,26 @@
 			<p class="mt-2 rounded-lg bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert" data-testid="error-expediente">{error}</p>
 		{/if}
 
+		<!-- Lo que necesita revisión (HU 2 de HITL, NEX-619, 2026-12-11): cuántos y «Revisar», que abre el primero y sigue con los demás sin volver aquí. -->
+		{#if pendientes.length > 0}
+			<div
+				class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-800 dark:bg-amber-950/40"
+				data-testid="aviso-revision"
+			>
+				<CircleAlert class="size-4 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+				<div class="min-w-0 flex-1">
+					<p class="text-sm font-medium text-amber-900 dark:text-amber-100" data-testid="aviso-revision-titulo">
+						{pendientes.length === 1 ? '1 documento necesita revisión' : `${pendientes.length} documentos necesitan revisión`}
+					</p>
+					<p class="text-xs text-amber-800 dark:text-amber-200" data-testid="aviso-revision-desglose">{desgloseDePendientes}</p>
+				</div>
+				<Button type="button" variant="outline" class="h-8 gap-1 border-amber-300 bg-card px-3 dark:border-amber-700" data-testid="revisar-pendientes" onclick={revisarPendientes}>
+					Revisar
+					<ChevronRight class="size-4" />
+				</Button>
+			</div>
+		{/if}
+
 		{#if expediente.documentos.length === 0}
 			<div class="flex flex-col items-center gap-2 py-24 text-center" data-testid="expediente-sin-documentos">
 				<h3 class="text-2xl font-semibold text-foreground">Este expediente todavía no tiene documentos</h3>
@@ -478,7 +517,7 @@
 	</div>
 </div>
 
-<DatosExtraidosModal bind:documento={datosDe} puedeCorregir={data.puedeOrganizar} />
+<DatosExtraidosModal bind:documento={datosDe} puedeCorregir={data.puedeOrganizar} cola={colaDePendientes} />
 
 <!-- Antes de sacar un documento del expediente: dice que el archivo NO se borra. -->
 <ConfirmarAccion

@@ -20,12 +20,17 @@
 	 * «Revisar campos»— el detalle se ensancha y a la derecha sale el documento original en la página del campo, con la línea de donde salió el valor
 	 * resaltada (`ZonaEnDocumento`). Lo ve cualquiera que vea el detalle. Un campo sin página (uno que no apareció) no se puede seleccionar.
 	 *
+	 * Los pendientes uno tras otro (HU 2 de HITL, NEX-619, 2026-12-11): quien lo abre puede pasarle `cola`, los pendientes de su lista. Entonces el título dice
+	 * «Pendiente 2 de 5», el pie ofrece «Siguiente pendiente» y «Marcar como verificado» pasa al siguiente en vez de cerrar; con el último, cierra y lo dice.
+	 *
 	 * NEX-614 (2026-11-20): una corrección a mano se conserva cuando el documento se vuelve a extraer. El campo lo dice («corregido; se conservó al volver a
 	 * extraer» y lo que leyó la extracción nueva), y lo que NO se pudo conservar sale como aviso al final, con su motivo (`avisoDeCorreccionesSinTrasladar`).
 	 */
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import { invalidateAll } from '$app/navigation';
+	import { SvelteSet } from 'svelte/reactivity';
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Download from '@lucide/svelte/icons/download';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import ScanText from '@lucide/svelte/icons/scan-text';
@@ -45,14 +50,49 @@
 	 * `contexto` es de dónde se abrió, para la migaja de arriba («Archivos procesados» por omisión) y, si viene, el expediente que sale en el informe. `detalle` es el documento
 	 * tal como lo trae la lista (su tamaño, su canal, su huella…): el informe lo dice; sin él se arma con lo único que hay, el nombre.
 	 */
+	type DocumentoAbierto = { id: string; nombre: string; contexto?: string; detalle?: DocumentoDeExpediente; vista?: 'revisar' };
 	let {
 		documento = $bindable(),
-		puedeCorregir = false
+		puedeCorregir = false,
+		cola = []
 	}: {
-		documento: { id: string; nombre: string; contexto?: string; detalle?: DocumentoDeExpediente } | null;
+		/** `vista: 'revisar'` lo abre en «Revisar campos» (si quien mira puede corregir y hay campos; si no, en el PDF). */
+		documento: DocumentoAbierto | null;
 		/** Si quien mira puede corregir datos (su rol organiza): sin esto no ve «Revisar campos». El servidor lo exige igual. */
 		puedeCorregir?: boolean;
+		/**
+		 * Los documentos PENDIENTES de la lista desde la que se abrió, en su orden («En duda» o «No se pudo leer»; HU 2 de HITL, NEX-619). Si el abierto es
+		 * uno de ellos, el detalle dice «Pendiente 2 de 5», ofrece «Siguiente pendiente» y, al marcarlo como verificado, pasa al siguiente en vez de cerrarse.
+		 */
+		cola?: DocumentoAbierto[];
 	} = $props();
+
+	/** Los que se marcaron como verificados en esta visita: la lista de la página tarda un momento en ponerse al día y no deben volver a ofrecerse. */
+	const atendidos = new SvelteSet<string>();
+	const pendientesDeLaCola = $derived(cola.filter((d) => !atendidos.has(d.id)));
+	const posicionEnCola = $derived(documento ? pendientesDeLaCola.findIndex((d) => d.id === documento!.id) : -1);
+	/** El siguiente pendiente después del abierto (y si ya no hay después, el primero que quede antes), o `null`. */
+	function siguienteDe(id: string | undefined): DocumentoAbierto | null {
+		const lista = pendientesDeLaCola.filter((d) => d.id !== id);
+		if (!lista.length) return null;
+		const i = cola.findIndex((d) => d.id === id);
+		return lista.find((d) => cola.findIndex((x) => x.id === d.id) > i) ?? lista[0];
+	}
+	const siguiente = $derived(posicionEnCola >= 0 ? siguienteDe(documento?.id) : null);
+
+	/** «Siguiente pendiente»: guarda antes lo escrito en «Revisar campos» (como «Marcar como verificado») y abre el siguiente, sin cerrar. */
+	async function irAlSiguiente() {
+		const otro = siguiente;
+		if (!otro || guardandoTodo || verificando) return;
+		if (vista === 'revisar' && corregir && cambiosSinGuardar > 0) {
+			guardandoTodo = true;
+			const { fallidos } = await corregir.guardarTodo();
+			guardandoTodo = false;
+			if (fallidos > 0) return;
+		}
+		if (corregidosEnLaSesion > 0) void invalidateAll();
+		documento = { ...otro, vista: 'revisar' };
+	}
 
 	let vista = $state<'pdf' | 'json' | 'revisar'>('pdf');
 	let datos = $state<Datos | null>(null);
@@ -138,14 +178,26 @@
 				return;
 			}
 			verificacion = cuerpo as VerificacionDeDocumento;
-			avisarExito(
-				'Documento revisado',
+			// HU 2 de HITL (NEX-619): si era un pendiente de la lista y quedan otros, se pasa al siguiente sin volver a la lista.
+			const eraPendiente = posicionEnCola >= 0;
+			const otro = eraPendiente ? siguiente : null;
+			atendidos.add(documento.id);
+			const quedo =
 				verificacion.estado === 'verificado_sin_solicitud'
 					? `«${documento.nombre}» quedó como «Revisado»: ningún campo pedía revisión.`
-					: `«${documento.nombre}» quedó como «Revisado».`
+					: `«${documento.nombre}» quedó como «Revisado».`;
+			const quedan = pendientesDeLaCola.length;
+			avisarExito(
+				'Documento revisado',
+				otro
+					? `${quedo} Sigue «${otro.nombre}» (${quedan === 1 ? 'queda 1 pendiente' : `quedan ${quedan} pendientes`}).`
+					: eraPendiente
+						? `${quedo} No quedan pendientes.`
+						: quedo
 			);
 			corregidosEnLaSesion = 0;
-			cerrar();
+			if (otro) documento = { ...otro, vista: 'revisar' };
+			else cerrar();
 			await invalidateAll();
 		} catch {
 			errorVerificar = 'No se pudo contactar al servidor. Revisa tu conexión e intenta de nuevo.';
@@ -216,7 +268,11 @@
 				const cuerpo = await r.json().catch(() => null);
 				if (!vigente) return;
 				if (!r.ok || !cuerpo) error = cuerpo?.message ?? cuerpo?.mensaje ?? 'No se pudieron leer los datos del documento.';
-				else datos = cuerpo as Datos;
+				else {
+					datos = cuerpo as Datos;
+					// «Revisar» y «Siguiente pendiente» lo abren en «Revisar campos», si existe para quien mira (sin campos, como «No se pudo leer», se queda en el PDF).
+					if (doc.vista === 'revisar' && puedeCorregir && Array.isArray(datos.campos) && datos.campos.length > 0) vista = 'revisar';
+				}
 			})
 			.catch(() => {
 				if (vigente) error = 'No se pudieron leer los datos del documento.';
@@ -247,7 +303,16 @@
 					<ScanText class="size-4" />
 				</span>
 				<div class="min-w-0">
-					<DialogPrimitive.Title class="text-lg leading-relaxed font-medium text-foreground">Datos extraídos</DialogPrimitive.Title>
+					<DialogPrimitive.Title class="flex flex-wrap items-center gap-x-2 text-lg leading-relaxed font-medium text-foreground">
+						Datos extraídos
+						{#if posicionEnCola >= 0}
+							<!-- HU 2 de HITL: en qué pendiente va, de los que quedan en la lista desde la que se abrió. -->
+							<span
+								class="rounded-sm border border-amber-300 bg-amber-50 px-1.5 py-px text-[11px] font-medium text-amber-800 tabular-nums dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200"
+								data-testid="posicion-pendiente">Pendiente {posicionEnCola + 1} de {pendientesDeLaCola.length}</span
+							>
+						{/if}
+					</DialogPrimitive.Title>
 					<DialogPrimitive.Description class="text-xs leading-relaxed text-muted-foreground">
 						{#if datos?.extraccion}
 							{datos.extraccion.tipoDocumental.nombre ?? 'Tipo documental eliminado'} · {fechaCorta(datos.extraccion.terminadaEn)}
@@ -388,6 +453,20 @@
 							</p>
 						{/if}
 						<Button type="button" variant="link" class="h-9.5 px-4 dark:text-blue-300" data-testid="cerrar-revisar" onclick={pedirCerrar}>Cerrar</Button>
+						{#if siguiente}
+							<Button
+								type="button"
+								variant="outline"
+								class="h-9.5 gap-1 px-4"
+								data-testid="siguiente-pendiente"
+								disabled={verificando || guardandoTodo}
+								title="Pasar a «{siguiente.nombre}» sin marcar este como verificado{cambiosSinGuardar > 0 ? ' (guarda antes lo escrito)' : ''}"
+								onclick={irAlSiguiente}
+							>
+								Siguiente pendiente
+								<ChevronRight class="size-4" />
+							</Button>
+						{/if}
 					{/if}
 					<!-- Da por verificado el documento entero (guarda antes lo escrito). Con campos sin corregir, quien lo pulsa los da por buenos. -->
 					<Button
@@ -422,6 +501,13 @@
 					Descargar
 				</Button>
 				<Button type="button" variant="link" class="h-9.5 px-4 dark:text-blue-300" onclick={cerrar}>Cerrar</Button>
+				{#if siguiente}
+					<!-- Un pendiente que no se pudo leer no tiene «Revisar campos»: desde aquí también se sigue con el siguiente. -->
+					<Button type="button" variant="outline" class="h-9.5 gap-1 px-4" data-testid="siguiente-pendiente" title="Pasar a «{siguiente.nombre}»" onclick={irAlSiguiente}>
+						Siguiente pendiente
+						<ChevronRight class="size-4" />
+					</Button>
+				{/if}
 			</div>
 			{/if}
 		</DialogPrimitive.Content>

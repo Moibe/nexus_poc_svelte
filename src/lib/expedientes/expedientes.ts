@@ -76,7 +76,62 @@ export type VerificacionDeDocumento = {
 	porCorrecciones: boolean;
 	/** Solo en `no_se_pudo_leer`: lo que dejó dicho la extracción que falló. */
 	motivo?: string | null;
+	/** De los campos que SIGUEN pidiendo revisión, cuántos vinieron sin valor y cuántos con confianza menor a su umbral (HU 2 de HITL). Falta en un servidor anterior. */
+	sinValor?: number;
+	confianzaBaja?: number;
 };
+
+/** Lo que dice una extracción que falló, si se puede enseñar: el motivo crudo de un proveedor no (igual que `motivoDeFalla` de datosExtraidos.ts). */
+function motivoDecible(v: VerificacionDeDocumento): string {
+	const motivo = (v.motivo ?? '').trim().replace(/[.\s]+$/, '');
+	return motivo && !/document\s*ai|google|respondi[óo]\s+\d{3}/i.test(motivo) && !/^fall[óo] la extracci[óo]n$/i.test(motivo) ? motivo : '';
+}
+
+/** ¿El documento necesita que alguien lo atienda? «En duda» o «No se pudo leer» (HU 2 de HITL, NEX-619). */
+export const requiereRevision = (v: VerificacionDeDocumento | null | undefined): boolean =>
+	v?.estado === 'requiere_verificacion' || v?.estado === 'no_se_pudo_leer';
+
+/** ¿Ya lo revisó alguien? Las dos formas de «Revisado». */
+export const estaRevisado = (v: VerificacionDeDocumento | null | undefined): boolean => v?.estado === 'verificado' || v?.estado === 'verificado_sin_solicitud';
+
+/**
+ * El MOTIVO de un estado, en corto (la columna «Motivo» de «Archivos procesados»; HU 2 de HITL, NEX-619):
+ *  - «En duda»: «2 sin valor · 1 con confianza baja» (con un servidor anterior, «3 campos en duda»);
+ *  - «No se pudo leer»: lo que dijo la extracción, o «La extracción no dejó datos»;
+ *  - «Revisado»: lo que pedía cuando se revisó, «Pedía revisar 3 campos» o «Nada pedía revisión»;
+ *  - «Procesado» o sin estado: `''`.
+ */
+export function motivoDeEstado(v: VerificacionDeDocumento | null | undefined): string {
+	if (!v) return '';
+	const campos = (n: number) => (n === 1 ? '1 campo' : `${n} campos`);
+	switch (v.estado) {
+		case 'requiere_verificacion': {
+			if (typeof v.sinValor !== 'number' || typeof v.confianzaBaja !== 'number') return `${campos(v.pendientes)} en duda`;
+			return [v.sinValor ? `${v.sinValor} sin valor` : '', v.confianzaBaja ? `${v.confianzaBaja} con confianza baja` : ''].filter(Boolean).join(' · ') || `${campos(v.pendientes)} en duda`;
+		}
+		case 'no_se_pudo_leer':
+			return motivoDecible(v) || 'La extracción no dejó datos';
+		case 'verificado':
+			return v.solicitados > 0 ? `Pedía revisar ${campos(v.solicitados)}` : 'Pedía revisión';
+		case 'verificado_sin_solicitud':
+			return 'Nada pedía revisión';
+		default:
+			return '';
+	}
+}
+
+/** Qué documentos enseña «Archivos procesados» (HU 2 de HITL): todos, los que requieren revisión o los ya revisados. */
+export type FiltroDeRevision = 'todos' | 'revision' | 'revisados';
+export const FILTROS_DE_REVISION: { valor: FiltroDeRevision; etiqueta: string }[] = [
+	{ valor: 'todos', etiqueta: 'Todos' },
+	{ valor: 'revision', etiqueta: 'Requieren revisión' },
+	{ valor: 'revisados', etiqueta: 'Revisados' }
+];
+export function filtrarPorRevision<T extends Pick<DocumentoDeExpediente, 'verificacion'>>(lista: T[], filtro: FiltroDeRevision): T[] {
+	if (filtro === 'revision') return lista.filter((d) => requiereRevision(d.verificacion));
+	if (filtro === 'revisados') return lista.filter((d) => estaRevisado(d.verificacion));
+	return lista;
+}
 
 /** Cómo se pinta cada estado: `duda` ámbar, `revisado` verde, `procesado` gris, `sin_leer` rojo. */
 export type TonoDeEstado = 'duda' | 'revisado' | 'procesado' | 'sin_leer';
@@ -102,10 +157,8 @@ export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefine
 		case 'sin_pendientes':
 			return { etiqueta: 'Procesado', tono: 'procesado', ayuda: 'Todos sus campos traen valor con confianza suficiente: no pide ninguna acción.' };
 		case 'no_se_pudo_leer': {
-			const motivo = (v.motivo ?? '').trim().replace(/[.\s]+$/, '');
-			// El motivo crudo de un proveedor no se enseña (igual que `motivoDeFalla` de datosExtraidos.ts).
-			const decible = motivo && !/document\s*ai|google|respondi[óo]\s+\d{3}/i.test(motivo) && !/^fall[óo] la extracci[óo]n$/i.test(motivo);
-			return { etiqueta: 'No se pudo leer', tono: 'sin_leer', ayuda: `Se intentó extraer y no quedó ningún dato${decible ? `: ${motivo}` : ''}.` };
+			const motivo = motivoDecible(v);
+			return { etiqueta: 'No se pudo leer', tono: 'sin_leer', ayuda: `Se intentó extraer y no quedó ningún dato${motivo ? `: ${motivo}` : ''}.` };
 		}
 		default:
 			return null;
@@ -271,7 +324,7 @@ export type OrdenExpedientes =
 	| 'archivos-asc'
 	| 'peso'
 	| 'peso-asc';
-export type OrdenDocumentos = 'recientes' | 'antiguos' | 'nombre' | 'tamano';
+export type OrdenDocumentos = 'recientes' | 'antiguos' | 'nombre' | 'tamano' | 'motivo' | 'confianza';
 
 /** Lo que ofrece el menú «Ordenar» del mosaico. En la lista se ordena picando el encabezado de cada columna: son los mismos órdenes. */
 export const OPCIONES_ORDEN_EXPEDIENTES: { valor: OrdenExpedientes; etiqueta: string }[] = [
@@ -289,8 +342,35 @@ export const OPCIONES_ORDEN_DOCUMENTOS: { valor: OrdenDocumentos; etiqueta: stri
 	{ valor: 'recientes', etiqueta: 'Más recientes primero' },
 	{ valor: 'antiguos', etiqueta: 'Más antiguos primero' },
 	{ valor: 'nombre', etiqueta: 'Nombre (A-Z)' },
-	{ valor: 'tamano', etiqueta: 'Tamaño (mayor primero)' }
+	{ valor: 'tamano', etiqueta: 'Tamaño (mayor primero)' },
+	// HU 2 de HITL (NEX-619): para atender primero lo que más lo necesita.
+	{ valor: 'motivo', etiqueta: 'Motivo (sin leer y más dudas primero)' },
+	{ valor: 'confianza', etiqueta: 'Confianza (menor primero)' }
 ];
+
+/**
+ * Qué tan urgente es un documento para el orden «Motivo» (menor = antes): primero los que no se pudieron leer, luego los que están en duda (más campos en
+ * duda antes), luego los revisados, los procesados y al final los que nunca se intentaron extraer.
+ */
+function urgencia(v: VerificacionDeDocumento | null | undefined): [number, number] {
+	switch (v?.estado) {
+		case 'no_se_pudo_leer':
+			return [0, 0];
+		case 'requiere_verificacion':
+			return [1, -v.pendientes];
+		case 'verificado':
+		case 'verificado_sin_solicitud':
+			return [2, 0];
+		case 'sin_pendientes':
+			return [3, 0];
+		default:
+			return [4, 0];
+	}
+}
+
+/** La confianza con que se extrajo el documento (la de su última extracción, la que dice el detalle), o `null` si no se ha extraído. */
+const confianzaDe = (d: DocumentoDeExpediente): number | null =>
+	d.tipoDocumental?.origen === 'extraccion' && typeof d.tipoDocumental.confianza === 'number' ? d.tipoDocumental.confianza : null;
 
 const porNombre = (a: string, b: string) => a.localeCompare(b, 'es', { sensitivity: 'base', numeric: true });
 const comparar = (a: number, b: number) => (a < b ? -1 : a > b ? 1 : 0);
@@ -440,9 +520,23 @@ export function filtrarExpedientes<T extends Filtrable>(lista: T[], f: FiltrosEx
 	});
 }
 
-/** Lo mismo para los documentos, que se llaman `nombreOriginal`; con «tamano», el más grande primero. */
+/**
+ * Lo mismo para los documentos, que se llaman `nombreOriginal`; con «tamano», el más grande primero. «motivo» y «confianza» (HU 2 de HITL): ver
+ * `urgencia`; la confianza de menor a mayor, y los que no tienen (sin extraer) al final. En un empate se queda el orden en que entraron.
+ */
 export function ordenarDocumentos<T extends DocumentoDeExpediente>(lista: T[], orden: OrdenDocumentos): T[] {
 	if (orden === 'tamano') return [...lista].sort((a, b) => b.tamanoBytes - a.tamanoBytes);
+	if (orden === 'motivo')
+		return [...lista].sort((a, b) => {
+			const [x, y] = [urgencia(a.verificacion), urgencia(b.verificacion)];
+			return x[0] - y[0] || x[1] - y[1];
+		});
+	if (orden === 'confianza')
+		return [...lista].sort((a, b) => {
+			const [x, y] = [confianzaDe(a), confianzaDe(b)];
+			if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
+			return x - y;
+		});
 	if (orden === 'nombre') return [...lista].sort((a, b) => porNombre(a.nombreOriginal, b.nombreOriginal));
 	return orden === 'recientes' ? [...lista].reverse() : [...lista];
 }

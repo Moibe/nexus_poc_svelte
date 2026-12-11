@@ -13,6 +13,10 @@
 	 * Desde el 2026-10-29 sale la columna «Tipo documental» del diseño: el servidor guarda la clasificación y los datos extraídos de cada
 	 * documento (migración 0007). El tipo abre sus DATOS EXTRAÍDOS (`DatosExtraidosModal`). Lo procesado antes de eso no se guardó y sale
 	 * «Sin tipo» (Moibe: «podemos prescindir de lo que no se guardó»). Siguen sin salir el «Estatus de procesamiento» y «Filtrar».
+	 *
+	 * Lo pendiente (HU 2 de HITL, NEX-619, 2026-12-11): cada documento dice su «Estado» (el de la HU 1) y su «Motivo», y la lista se filtra en «Todos»,
+	 * «Requieren revisión» (En duda o No se pudo leer) y «Revisados» (con la fecha en que se revisó). Se ordena también por motivo y por confianza. Desde la
+	 * lista filtrada, el detalle de un pendiente sigue con los demás («Siguiente pendiente») sin volver aquí.
 	 */
 	import List from '@lucide/svelte/icons/list';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
@@ -22,6 +26,7 @@
 
 	import AgregarAExpediente, { type ResultadoAgregar } from '$lib/components/expedientes/AgregarAExpediente.svelte';
 	import DatosExtraidosModal from '$lib/components/expedientes/DatosExtraidosModal.svelte';
+	import EstadoDeDocumento from '$lib/components/expedientes/EstadoDeDocumento.svelte';
 	import BarraAccionesPanel from '$lib/components/home/BarraAccionesPanel.svelte';
 	import { Checkbox } from '$lib/components/ui/checkbox/index.js';
 	import OrdenarMenu from '$lib/components/expedientes/OrdenarMenu.svelte';
@@ -31,9 +36,13 @@
 	import {
 		fechaCorta,
 		filtrarExpedientes,
+		filtrarPorRevision,
+		FILTROS_DE_REVISION,
 		formatearTamano,
 		formatoDe,
+		motivoDeEstado,
 		normalizar,
+		requiereRevision,
 		OPCIONES_ORDEN_DOCUMENTOS,
 		ordenAlPicar,
 		ordenarDocumentos,
@@ -41,6 +50,7 @@
 		SIN_FILTROS,
 		type ColumnaExpedientes,
 		type DocumentoDeExpediente,
+		type FiltroDeRevision,
 		type OrdenDocumentos,
 		type OrdenExpedientes
 	} from '$lib/expedientes/expedientes';
@@ -58,16 +68,27 @@
 	const conId = $derived(data.documentos.map((d, i) => ({ ...d, numero: String(i + 1).padStart(3, '0') })));
 	let busquedaDocumentos = $state('');
 	let ordenDocumentos = $state<OrdenDocumentos>('recientes');
+	let filtroRevision = $state<FiltroDeRevision>('todos');
 	let pagina = $state(1);
 	const POR_PAGINA = 10;
+	/** Cuántos hay en cada filtro (sin el buscador): van junto a su nombre. */
+	const cuantosPorFiltro = $derived(Object.fromEntries(FILTROS_DE_REVISION.map((f) => [f.valor, filtrarPorRevision(data.documentos, f.valor).length])) as Record<FiltroDeRevision, number>);
 	const documentosVisibles = $derived.by(() => {
 		const q = normalizar(busquedaDocumentos);
 		const coinciden = q
 			? conId.filter((d) => normalizar(`${d.nombreOriginal} ${d.tipoDocumental?.nombre ?? ''} ${d.expedientes.map((e) => e.nombre).join(' ')}`).includes(q))
 			: conId;
-		return ordenarDocumentos(coinciden, ordenDocumentos);
+		return ordenarDocumentos(filtrarPorRevision(coinciden, filtroRevision), ordenDocumentos);
 	});
 	const paginaDeDocumentos = $derived(documentosVisibles.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA));
+	/** Los pendientes de lo que se ve (todas las páginas, en su orden): el detalle de uno de ellos sigue con los demás (HU 2 de HITL). */
+	const colaDePendientes = $derived(
+		documentosVisibles.filter((d) => requiereRevision(d.verificacion)).map((d) => ({ id: d.id, nombre: d.nombreOriginal, detalle: d }))
+	);
+	function elegirFiltro(f: FiltroDeRevision) {
+		filtroRevision = f;
+		pagina = 1;
+	}
 
 	// ---- elegir documentos y agregarlos a un expediente (solo quien organiza)
 	const elegidos = new SvelteSet<string>();
@@ -75,7 +96,7 @@
 	const paginaCompleta = $derived(paginaDeDocumentos.length > 0 && paginaDeDocumentos.every((d) => elegidos.has(d.id)));
 	let panelAbierto = $state(false);
 	/** El documento cuyos datos extraídos se están viendo. */
-	let datosDe = $state<{ id: string; nombre: string; detalle?: DocumentoDeExpediente } | null>(null);
+	let datosDe = $state<{ id: string; nombre: string; detalle?: DocumentoDeExpediente; vista?: 'revisar' } | null>(null);
 	let aviso = $state('');
 	function alternarPagina(marcar: boolean) {
 		for (const d of paginaDeDocumentos) {
@@ -189,17 +210,43 @@
 
 	{#if pestana === 'documentos'}
 		<div role="tabpanel" id="panel-documentos" aria-labelledby="pestana-documentos">
+			{#if data.documentos.length > 0}
+				<!-- Filtro por revisión (HU 2 de HITL, NEX-619): todos, los que requieren revisión (En duda o No se pudo leer) y los ya revisados. -->
+				<div class="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar por revisión" data-testid="filtro-revision">
+					{#each FILTROS_DE_REVISION as f (f.valor)}
+						<button
+							type="button"
+							aria-pressed={filtroRevision === f.valor}
+							data-testid="filtro-revision-{f.valor}"
+							class="inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 {filtroRevision ===
+							f.valor
+								? 'border-primary/40 bg-primary/10 font-medium text-primary dark:border-blue-400/50 dark:bg-blue-400/15 dark:text-blue-200'
+								: 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'}"
+							onclick={() => elegirFiltro(f.valor)}
+						>
+							{f.etiqueta}
+							<span class="tabular-nums opacity-80">{cuantosPorFiltro[f.valor]}</span>
+						</button>
+					{/each}
+				</div>
+			{/if}
 			{#if data.documentos.length === 0}
 				<p class="py-16 text-center text-sm text-muted-foreground" data-testid="archivos-vacio">
 					Todavía no hay documentos procesados. Aparecerán aquí cuando entren por la bandeja.
 				</p>
 			{:else if documentosVisibles.length === 0}
 				<p class="py-16 text-center text-sm text-muted-foreground" data-testid="archivos-sin-resultados">
-					No encontramos documentos con «{busquedaDocumentos.trim()}». Revisa el nombre o el expediente e intenta de nuevo.
+					{#if busquedaDocumentos.trim()}
+						No encontramos documentos con «{busquedaDocumentos.trim()}»{filtroRevision === 'revision' ? ' que requieran revisión' : filtroRevision === 'revisados' ? ' ya revisados' : ''}. Revisa el nombre o el expediente e intenta de nuevo.
+					{:else if filtroRevision === 'revision'}
+						Ningún documento requiere revisión: ninguno está en duda ni quedó sin leer.
+					{:else}
+						Todavía no hay documentos revisados.
+					{/if}
 				</p>
 			{:else}
 				<div class="mt-3 overflow-x-auto">
-					<table class="w-full min-w-3xl text-left text-sm" data-testid="tabla-documentos">
+					<table class="w-full min-w-5xl text-left text-sm" data-testid="tabla-documentos">
 						<thead>
 							<tr class="border-y border-border text-xs text-muted-foreground">
 								{#if data.puedeOrganizar}
@@ -215,6 +262,11 @@
 								<th scope="col" class="w-16 py-2.5 pr-4 pl-2 font-normal">ID</th>
 								<th scope="col" class="py-2.5 pr-4 font-normal">Nombre de archivo</th>
 								<th scope="col" class="py-2.5 pr-4 font-normal">Tipo documental</th>
+								<th scope="col" class="py-2.5 pr-4 font-normal">Estado</th>
+								<th scope="col" class="py-2.5 pr-4 font-normal">Motivo</th>
+								{#if filtroRevision === 'revisados'}
+									<th scope="col" class="py-2.5 pr-4 font-normal">Revisado el</th>
+								{/if}
 								<th scope="col" class="py-2.5 pr-4 font-normal">Canal</th>
 								<th scope="col" class="py-2.5 pr-4 font-normal">Fecha de ingesta</th>
 								<th scope="col" class="py-2.5 pr-2 font-normal">Expediente asociado</th>
@@ -256,6 +308,15 @@
 											<span class="text-muted-foreground">Sin tipo</span>
 										{/if}
 									</td>
+									<td class="py-3 pr-4" data-testid="documento-verificacion" data-estado={d.verificacion?.estado ?? 'sin_datos'}>
+										<EstadoDeDocumento verificacion={d.verificacion} />
+									</td>
+									<td class="max-w-56 py-3 pr-4 text-xs text-muted-foreground" data-testid="documento-motivo">{motivoDeEstado(d.verificacion) || '—'}</td>
+									{#if filtroRevision === 'revisados'}
+										<td class="py-3 pr-4 text-xs text-muted-foreground" data-testid="documento-revisado-el" title={d.verificacion?.verificadoPorNombre ? `Por ${d.verificacion.verificadoPorNombre}` : undefined}>
+											{d.verificacion?.verificadoEn ? fechaCorta(d.verificacion.verificadoEn) : '—'}
+										</td>
+									{/if}
 									<td class="py-3 pr-4 text-xs text-muted-foreground" data-testid="documento-canal">{d.canal === 'API' ? 'API' : 'Carga manual'}</td>
 									<td class="py-3 pr-4 text-xs text-muted-foreground" data-testid="documento-fecha">{fechaCorta(d.recibidoEn)}</td>
 									<td class="py-3 pr-2" data-testid="documento-expediente">
@@ -323,4 +384,4 @@
 	</div>
 {/if}
 
-<DatosExtraidosModal bind:documento={datosDe} puedeCorregir={data.puedeOrganizar} />
+<DatosExtraidosModal bind:documento={datosDe} puedeCorregir={data.puedeOrganizar} cola={colaDePendientes} />
