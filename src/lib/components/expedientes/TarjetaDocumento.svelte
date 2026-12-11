@@ -137,7 +137,7 @@
 		{/if}
 		<!-- Su estado (HU 1 de HITL, NEX-618, 2026-12-11): el mismo de la columna «Estado» de la lista. Sin intento de extracción su renglón queda vacío, para que las tarjetas sigan alineadas. -->
 		<p class="flex h-5 min-w-0 items-center" data-testid="documento-verificacion" data-estado={documento.verificacion?.estado ?? 'sin_datos'}>
-			<EstadoDeDocumento verificacion={documento.verificacion} sinRaya />
+			<EstadoDeDocumento verificacion={documento.verificacion} sinRaya recortar />
 		</p>
 		<!-- Las dos marcas, juntas si hacen falta (2026-11-06): el tipo repetido frena procesos; el duplicado es solo una copia que sobra. -->
 		<!-- «Detalle» (2026-11-06, Moibe): un solo botón gris y discreto que abre los datos extraídos (PDF y JSON, con «Descargar»). Lo ve quien vea el expediente. -->

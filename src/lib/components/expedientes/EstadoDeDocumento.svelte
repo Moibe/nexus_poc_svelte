@@ -11,7 +11,15 @@
 
 	import { textoDeVerificacion, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 
-	let { verificacion, sinRaya = false }: { verificacion: VerificacionDeDocumento | null | undefined; sinRaya?: boolean } = $props();
+	/**
+	 * `recortar`: solo en la tarjeta del mosaico, donde el ancho es fijo, la etiqueta se corta con «…». En una tabla no: la columna se encogía al
+	 * mínimo y en dev salía «En du… · 14» (2026-12-11).
+	 */
+	let {
+		verificacion,
+		sinRaya = false,
+		recortar = false
+	}: { verificacion: VerificacionDeDocumento | null | undefined; sinRaya?: boolean; recortar?: boolean } = $props();
 
 	const texto = $derived(textoDeVerificacion(verificacion));
 	const TONOS = {
@@ -24,7 +32,7 @@
 
 {#if texto}
 	<span
-		class="inline-flex max-w-full items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px] font-medium {TONOS[texto.tono]}"
+		class="inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px] font-medium {recortar ? 'max-w-full' : 'whitespace-nowrap'} {TONOS[texto.tono]}"
 		title={texto.ayuda}
 		data-testid="documento-estado"
 		data-estado={verificacion?.estado}
@@ -33,7 +41,7 @@
 		{:else if texto.tono === 'revisado'}<BadgeCheck class="size-3 shrink-0" aria-hidden="true" />
 		{:else if texto.tono === 'sin_leer'}<FileX class="size-3 shrink-0" aria-hidden="true" />
 		{:else}<Check class="size-3 shrink-0" aria-hidden="true" />{/if}
-		<span class="truncate">{texto.etiqueta}</span>
+		<span class={recortar ? 'truncate' : undefined}>{texto.etiqueta}</span>
 		{#if verificacion?.estado === 'requiere_verificacion'}<span class="shrink-0 tabular-nums">· {verificacion.pendientes}</span>{/if}
 	</span>
 {:else if !sinRaya}
