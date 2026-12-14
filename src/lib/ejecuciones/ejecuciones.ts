@@ -25,7 +25,62 @@ export type EjecucionResumen = {
 	sinRevisar?: number | null;
 	/** HU 6 de HITL: algún documento que usó cambió DESPUÉS de ejecutarse (se calcula al leer; la foto no cambia). `null` si no. */
 	desactualizada?: Desactualizacion | null;
+	/** HU 7 de HITL (NEX-624): terminó en una salida marcada «Requiere decisión humana» (ausente en las de antes: `false`). */
+	requiereDecision?: boolean;
+	/** HU 7 de HITL: la decisión (o el cuestionamiento) que se tomó sobre su resultado; `null` si nadie ha decidido. */
+	decision?: DecisionDeEjecucion | null;
+	/** HU 7 de HITL: pedía decisión y nadie ha decidido. */
+	porDecidir?: boolean;
 };
+
+/** HU 7 de HITL: el resultado final que alguien eligió, con el original, su justificación, quién y cuándo. */
+export type DecisionDeEjecucion = {
+	tipo: 'decision' | 'cuestionamiento';
+	original: { caso: CasoDelResultado; texto: string };
+	final: { caso: CasoDelResultado; texto: string };
+	justificacion: string;
+	por: { id: string; nombre: string | null };
+	en: string;
+};
+
+/** Una salida del proceso tal como estaba al ejecutarse: el caso, su palabra y si pedía decisión humana. */
+export type SalidaDelProceso = { caso: CasoDelResultado; texto: string; requiereDecision: boolean };
+
+/** El resultado que vale: el final si alguien decidió, si no el de la ejecución. */
+export function resultadoFinal(e: Pick<EjecucionResumen, 'resultado' | 'decision'>): { caso: CasoDelResultado; texto: string } {
+	return e.decision?.final ?? e.resultado;
+}
+
+/** Lo que dice la marca de un resultado decidido por una persona. */
+export const DECIDIDO_MANUALMENTE = 'Decidido manualmente';
+
+/** Lo que se puede elegir como resultado final: las salidas del proceso que no piden decisión y no son el resultado original. */
+export function opcionesDeDecision(salidas: SalidaDelProceso[] | null | undefined, original: CasoDelResultado): SalidaDelProceso[] {
+	return (salidas ?? []).filter((s) => !s.requiereDecision && s.caso !== original);
+}
+
+/** Lo que cabe en la justificación de una decisión (el back pone el mismo tope). */
+export const MAX_JUSTIFICACION = 1000;
+
+/** Decide (o cuestiona) el resultado de una ejecución (`POST /api/ejecuciones/{id}/decision`). Devuelve la ejecución ya con su decisión. */
+export async function decidirResultado(
+	ejecucionId: string,
+	caso: CasoDelResultado,
+	justificacion: string
+): Promise<{ ok: true; ejecucion: EjecucionCompleta } | { ok: false; mensaje: string }> {
+	try {
+		const respuesta = await fetch(`/api/ejecuciones/${encodeURIComponent(ejecucionId)}/decision`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ caso, justificacion })
+		});
+		const cuerpo = await respuesta.json().catch(() => null);
+		if (respuesta.ok) return { ok: true, ejecucion: cuerpo as EjecucionCompleta };
+		return { ok: false, mensaje: cuerpo?.mensaje ?? 'No se pudo guardar la decisión.' };
+	} catch {
+		return { ok: false, mensaje: 'No se pudo contactar al servidor. Intenta de nuevo.' };
+	}
+}
 
 /** Qué le pasó a un documento que una ejecución usó, después de ejecutarse. */
 export type CambioDeDocumento = 'corregido' | 'descartado' | 'procesado' | 'clasificado';
@@ -84,6 +139,8 @@ export type EjecucionCompleta = EjecucionResumen & {
 	valoresFinales: ValorFinalDeCorrida[];
 	detalle: DetalleDeCorrida;
 	definicion: unknown;
+	/** HU 7 de HITL: las salidas del proceso tal como estaba al ejecutarse (ausente en un back de antes). */
+	salidas?: SalidaDelProceso[];
 };
 
 export type Historial = { ejecuciones: EjecucionResumen[]; total: number; hayMas: boolean };
@@ -217,4 +274,8 @@ export type AccionesDeEjecucion = {
 	ejecutar: (procesoId: string) => Promise<SalidaDeEjecutar>;
 	/** HU 6 de HITL: abre los documentos que piden revisión, uno tras otro; al cerrarlos se vuelve (`volver`). */
 	revisarPendientes?: (volver: () => void) => void;
+	/** HU 7 de HITL: ¿quien mira puede decidir el resultado (o cuestionarlo)? Sin esto, solo ve la decisión. */
+	puedeDecidir?: boolean;
+	/** HU 7 de HITL: se tomó una decisión (para poner al día el expediente). */
+	alDecidir?: (ejecucion: EjecucionCompleta) => void;
 };

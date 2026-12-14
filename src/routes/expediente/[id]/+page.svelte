@@ -115,6 +115,7 @@
 		COOKIE_VISTA_DOCUMENTOS,
 		desgloseDeRevision,
 		estadoDeExpediente,
+		textoPorDecidir,
 		MAX_MOTIVO_DESCARTE,
 		normalizar,
 		OPCIONES_ORDEN_DOCUMENTOS,
@@ -193,6 +194,8 @@
 	const expediente = $derived(data.expediente);
 	/** «Listo» o «Con dudas» (HU 1 de HITL, NEX-618): lo dicen los estados de sus documentos. */
 	const estado = $derived(estadoDeExpediente(expediente.documentos));
+	/** «Por decidir» (HU 7 de HITL): alguna ejecución terminó en una salida que pide decisión humana y nadie ha decidido. */
+	const porDecidir = $derived(textoPorDecidir(expediente.porDecidir));
 	/** Los archivos IDÉNTICOS (misma huella SHA-256) que el expediente trae más de una vez: los «Duplicados» (se calculan aquí, de lo que cada documento ya trae). */
 	const duplicados = $derived(archivosRepetidos(expediente.documentos));
 	/** Los documentos que tienen una copia idéntica en el expediente, para marcar su tarjeta. */
@@ -298,7 +301,10 @@
 						const salida = await ejecutarProceso(expediente.id, procesoId);
 						if (salida.ok) await invalidateAll().catch(() => {});
 						return salida;
-					}
+					},
+					// HU 7 de HITL: decidir es de Administrador, Supervisor y Analista (todos organizan); tras decidir se pone al día el expediente y su historial.
+					puedeDecidir: data.puedeDecidir,
+					alDecidir: () => void invalidateAll().catch(() => {})
 				}
 			: undefined
 	);
@@ -427,6 +433,16 @@
 							title={estado.ayuda}
 							data-testid="expediente-estado"
 							data-estado={estado.conDudas ? 'con_dudas' : 'listo'}>{estado.etiqueta}{#if estado.conDudas}<span class="tabular-nums">{' · '}{estado.conDudas}</span>{/if}</span
+						>
+					{/if}
+					<!-- HU 7 de HITL (NEX-624): una ejecución terminó en una salida que requiere decisión humana y nadie ha decidido. -->
+					{#if porDecidir}
+						<a
+							href="?pestana=ejecuciones"
+							class="ml-1.5 inline-flex shrink-0 items-center gap-1 rounded-sm border border-primary/30 bg-primary/5 px-1.5 py-px text-[11px] font-medium text-primary hover:bg-primary/10 dark:border-primary/50 dark:bg-primary/15"
+							title={porDecidir.ayuda}
+							data-testid="expediente-por-decidir"
+							data-cuantos={expediente.porDecidir?.length ?? 0}>{porDecidir.etiqueta}{#if (expediente.porDecidir?.length ?? 0) > 1}<span class="tabular-nums">{` · ${expediente.porDecidir?.length}`}</span>{/if}</a
 						>
 					{/if}
 				</div>

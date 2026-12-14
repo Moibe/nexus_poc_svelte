@@ -103,8 +103,12 @@
 							href={`/expediente/${expediente.id}`}
 							class="block outline-none after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
 						>
-							<span class="block truncate font-medium text-foreground" data-testid="expediente-nombre" title={expediente.nombre}>
-								{expediente.nombre}
+							<span class="flex min-w-0 items-center">
+								<span class="block truncate font-medium text-foreground" data-testid="expediente-nombre" title={expediente.nombre}>
+									{expediente.nombre}
+								</span>
+								<!-- HU 7 de HITL: alguna ejecución espera que una persona decida el resultado. -->
+								{#if expediente.porDecidir}<span class="ml-1.5 inline-flex shrink-0 items-center rounded-sm border border-primary/30 bg-primary/5 px-1.5 py-px text-[11px] font-medium text-primary dark:border-primary/50 dark:bg-primary/15" title="Una ejecución terminó en una salida que requiere decisión humana" data-testid="expediente-por-decidir">Por decidir{#if expediente.porDecidir > 1}<span class="tabular-nums">{` · ${expediente.porDecidir}`}</span>{/if}</span>{/if}
 							</span>
 						</a>
 					</td>

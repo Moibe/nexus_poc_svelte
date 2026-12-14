@@ -26,7 +26,7 @@ import { COOKIE_VISTA_DOCUMENTOS, vistaDeDocumentos, type DocumentoDescartado, t
 import { leerHistorialDeExpediente, leerProcesosOfrecidos } from '$lib/server/ejecuciones';
 import { leerDeNexus, listaDe } from '$lib/server/expediente';
 import { tenantDe } from '$lib/server/nexus';
-import { puedeOrganizar } from '$lib/usuarios/permisos';
+import { puedeDecidir, puedeOrganizar } from '$lib/usuarios/permisos';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ cookies, locals, params, url }) => {
@@ -75,6 +75,8 @@ export const load: PageServerLoad = async ({ cookies, locals, params, url }) => 
 			descartados: listaDe<DocumentoDescartado>(cuerpo, 'descartados')
 		} as unknown as ExpedienteConDocumentos,
 		puedeOrganizar: organiza,
+		// HU 7 de HITL: decidir el resultado final de una ejecución (Administrador, Supervisor y Analista).
+		puedeDecidir: puedeDecidir(locals.usuario),
 		tiposActivos: tipos,
 		procesos: ofrecidos.procesos,
 		procesosFallo: ofrecidos.fallo,

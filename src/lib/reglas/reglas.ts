@@ -363,7 +363,16 @@ export type PalabrasDelResultado = Record<CasoDelResultado, string>;
  * Lo que lleva el nodo «Resultado»: la palabra de cada caso, escrita por la organización («Aprobado», «Certificado»…). La de `alerta` es opcional al
  * guardar: solo la traen los procesos que la usan (`serializarDibujo`), así un Resultado de antes se guarda igual.
  */
-export type DatosNodoResultado = Record<'si' | 'no' | 'sin', string> & { alerta?: string };
+export type DatosNodoResultado = Record<'si' | 'no' | 'sin', string> & { alerta?: string; decidir?: CasoDelResultado[] };
+
+/**
+ * HU 7 de HITL (NEX-624, 2026-12-14): las salidas del Resultado marcadas «Requiere decisión humana», tal como se guardan: solo casos que existen, en el
+ * orden de los casos y sin repetir; la de `alerta` solo si el proceso la usa. Una ejecución que termina en una de ellas deja el expediente «Por decidir».
+ */
+export function salidasPorDecidir(marcadas: unknown, usaAlerta = true): CasoDelResultado[] {
+	if (!Array.isArray(marcadas)) return [];
+	return (['si', 'no', 'sin', 'alerta'] as const).filter((c) => marcadas.includes(c) && (c !== 'alerta' || usaAlerta));
+}
 
 // ── «Consultar API» (2026-12-04, Moibe: «haz que el motor de reglas pueda consultar un conector») ─────────────────────────────
 //
@@ -2763,7 +2772,9 @@ export function serializarDibujo(nodes: readonly NodoDeLienzo[], edges: readonly
 			// NEX-650: la palabra de «alerta» se guarda solo si la usa (su entrada tiene cable) o si se escribió otra que la de siempre; así un Resultado
 			// de antes, que no la tiene, se guarda exactamente igual (y su huella no cambia al abrirlo).
 			const usaAlerta = edges.some((e) => e.target === n.id && e.targetHandle === ENTRADA_ALERTA) || alerta !== TEXTOS_DEL_RESULTADO.alerta;
-			nodos.push({ id: n.id, type: NODO_RESULTADO, position, data: { si, no, sin, ...(usaAlerta ? { alerta } : {}) } });
+			// HU 7 de HITL: las salidas que «Requieren decisión humana», solo si marca alguna (un Resultado sin marcas se guarda como antes).
+			const decidir = salidasPorDecidir((n.data as Partial<DatosNodoResultado>).decidir, usaAlerta);
+			nodos.push({ id: n.id, type: NODO_RESULTADO, position, data: { si, no, sin, ...(usaAlerta ? { alerta } : {}), ...(decidir.length ? { decidir } : {}) } });
 		} else if (n.type === NODO_CONSULTA) {
 			nodos.push({ id: n.id, type: NODO_CONSULTA, position, data: datosDeConsultaLimpios(n.data) });
 		}
@@ -2866,7 +2877,13 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 			nodes.push({ id: n.id, type: NODO_CONSULTA, position, data: datosDeConsultaLimpios(n.data) });
 		} else if (n.type === NODO_RESULTADO && !nodes.some((o) => o.type === NODO_RESULTADO)) {
 			// Un proceso termina con UNA palabra: si lo guardado trae más de un nodo de resultado (a mano), solo se abre el primero.
-			nodes.push({ id: n.id, type: NODO_RESULTADO, position, data: textosDelResultado(n.data as Partial<Record<CasoDelResultado, unknown>>) });
+			const decidir = salidasPorDecidir((n.data as { decidir?: unknown }).decidir);
+			nodes.push({
+				id: n.id,
+				type: NODO_RESULTADO,
+				position,
+				data: { ...textosDelResultado(n.data as Partial<Record<CasoDelResultado, unknown>>), ...(decidir.length ? { decidir } : {}) }
+			});
 		}
 	}
 	const existentes = new Set(nodes.map((n) => n.id));

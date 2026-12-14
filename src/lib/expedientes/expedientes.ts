@@ -18,7 +18,19 @@ export type Expediente = {
 	totalDocumentos: number;
 	/** Cuánto pesan en total, en bytes. Puede faltar si el servidor es anterior a este campo. */
 	tamanoBytes?: number;
+	/** HU 7 de HITL (NEX-624): cuántas ejecuciones lo dejan «Por decidir» (la más reciente de su proceso, en una salida que pide decisión, sin decidir). */
+	porDecidir?: number;
 };
+
+/** HU 7 de HITL: una ejecución que deja el expediente «Por decidir». */
+export type PorDecidir = { ejecucionId: string; proceso: string; resultado: string };
+
+/** «Por decidir · 2», con quién lo pide en el título. `null` si no hay nada por decidir. */
+export function textoPorDecidir(lista: PorDecidir[] | null | undefined): { etiqueta: string; ayuda: string } | null {
+	if (!lista?.length) return null;
+	const cuales = lista.map((x) => `«${x.proceso}» terminó en «${x.resultado}»`).join('; ');
+	return { etiqueta: 'Por decidir', ayuda: `${cuales}: requiere decisión humana. Se decide en el detalle de la ejecución (pestaña «Procesos»).` };
+}
 
 /** Un documento tal como lo guarda nexus_back al entrar al sistema. */
 export type DocumentoDeExpediente = {
@@ -376,7 +388,9 @@ export type TipoDeDocumento = {
  * El expediente abierto: lo mismo que en la lista, sus documentos (en el orden en que se agregaron) y los tipos documentales de los que trae
  * DOS O MÁS (`duplicados` en el cable; vacío si ninguno; en pantalla, «tipos documentales repetidos»). Los documentos de esos tipos llevan además `duplicado`.
  */
-export type ExpedienteConDocumentos = Expediente & {
+export type ExpedienteConDocumentos = Omit<Expediente, 'porDecidir'> & {
+	/** HU 7 de HITL: las ejecuciones que lo dejan «Por decidir». Vacío con un servidor anterior. */
+	porDecidir?: PorDecidir[];
 	documentos: DocumentoDeExpediente[];
 	duplicados: DuplicadoDeTipo[];
 	/** Los que salieron del expediente y siguen a la vista (HU 4 de HITL), del más reciente al más viejo. Vacío con un servidor anterior. */

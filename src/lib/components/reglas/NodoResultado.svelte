@@ -12,6 +12,9 @@
 	 *
 	 * NEX-650 «BS-25» (2026-12-10): una segunda entrada, «Alerta», opcional. Si la condición se cumple pero la regla de «Alerta» no (o le faltan datos),
 	 * termina con la cuarta palabra («Alerta»): lo que pide atención sin rechazar. Cuando no termina en «se cumple», el pie dice por qué reglas.
+	 *
+	 * HU 7 de HITL (NEX-624, 2026-12-14): cada salida se puede marcar «Requiere decisión humana» (`decidir`). Una ejecución que termina en una salida
+	 * marcada deja el expediente «Por decidir», y alguien con permiso elige el resultado final con su justificación.
 	 */
 	import { Handle, Position, useSvelteFlow, type Node, type NodeProps } from '@xyflow/svelte';
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
@@ -29,6 +32,7 @@
 		ENTRADA_FINAL,
 		MAX_TEXTO_RESULTADO,
 		TEXTOS_DEL_RESULTADO,
+		salidasPorDecidir,
 		type CasoDelResultado,
 		type DatosNodoResultado,
 		type EvaluadoDelLienzo
@@ -54,6 +58,13 @@
 		sin: 'text-muted-foreground'
 	};
 	const SELLO: Record<CasoDelResultado, 'pasa' | 'no_pasa' | 'sin_dato' | 'alerta'> = { si: 'pasa', alerta: 'alerta', no: 'no_pasa', sin: 'sin_dato' };
+
+	/** HU 7 de HITL: marcar o desmarcar una salida como «Requiere decisión humana». */
+	function alternarDecision(caso: CasoDelResultado, marcada: boolean) {
+		const antes = Array.isArray(data.decidir) ? data.decidir : [];
+		const despues = marcada ? [...antes.filter((c) => c !== caso), caso] : antes.filter((c) => c !== caso);
+		updateNodeData(id, { decidir: salidasPorDecidir(despues) });
+	}
 
 	/** Al salir de la caja, una palabra vacía vuelve a la de siempre. */
 	function alSalir(caso: CasoDelResultado, texto: string) {
@@ -129,6 +140,17 @@
 					onblur={(e) => alSalir(c.caso, e.currentTarget.value)}
 					onkeydown={(e) => e.stopPropagation()}
 				/>
+				<label class="nodrag mt-1.5 flex cursor-pointer items-center gap-1.5 text-[11px] text-muted-foreground select-none" data-testid="resultado-decidir-etiqueta" data-caso={c.caso}>
+					<input
+						type="checkbox"
+						data-testid="resultado-decidir"
+						data-caso={c.caso}
+						class="size-3.5 accent-primary"
+						checked={Array.isArray(data.decidir) && data.decidir.includes(c.caso)}
+						onchange={(e) => alternarDecision(c.caso, e.currentTarget.checked)}
+					/>
+					Requiere decisión humana
+				</label>
 			</div>
 		{/each}
 	</div>

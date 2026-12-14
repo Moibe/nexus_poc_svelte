@@ -72,3 +72,16 @@ export function puedeOrganizar(usuario: Pick<Usuario, 'esAdminPlataforma' | 'rol
 	if (!usuario) return false;
 	return usuario.esAdminPlataforma || (usuario.rol !== null && ROLES_QUE_ORGANIZAN.has(usuario.rol));
 }
+
+/**
+ * Quién puede DECIDIR el resultado final de una ejecución (HU 7 de HITL, NEX-624, 2026-12-14): elegirlo cuando el proceso terminó en una salida que
+ * «Requiere decisión humana», o cuestionar uno que no la pedía. Espejo de `roles.PUEDEN_DECIDIR` de nexus_back, que es quien MANDA: Administrador,
+ * Supervisor y Analista (el catálogo dice que «resuelve casos estándar»), y el administrador de plataforma. Los demás ven la decisión, no deciden.
+ * Decisión mía, por confirmar con Moibe; si cambia, cambia en los tres lados (back, front y la tabla de Roles del Monitor).
+ */
+const ROLES_QUE_DECIDEN = new Set(['ADMIN', 'SUPERVISOR', 'ANALISTA']);
+
+export function puedeDecidir(usuario: Pick<Usuario, 'esAdminPlataforma' | 'rol'> | null | undefined): boolean {
+	if (!usuario) return false;
+	return usuario.esAdminPlataforma || (usuario.rol !== null && ROLES_QUE_DECIDEN.has(usuario.rol));
+}

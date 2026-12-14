@@ -21,6 +21,9 @@
 	 * Desde el 2026-12-04 (Moibe: las tres pestañas del expediente) vive en la pestaña «Ejecuciones» y ahí se monta SIEMPRE: sin ejecuciones dice «Todavía no
 	 * hay ejecuciones», en vez de dejar la pestaña en blanco. Elegir otra pestaña quita `?ejecucion=` de la dirección, y si el mismo enlace vuelve a traerla,
 	 * la ejecución se abre otra vez.
+	 *
+	 * HU 7 de HITL (NEX-624): una ejecución decidida por una persona enseña el resultado FINAL, con «Decidido manualmente» y el original tachado al lado
+	 * (en el título, quién, cuándo y por qué); una que espera decisión dice «Por decidir».
 	 */
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -31,7 +34,9 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import {
 		CLASE_DEL_CASO,
+		DECIDIDO_MANUALMENTE,
 		cuantosSinRevisar,
+		resultadoFinal,
 		fechaYHora,
 		textoDeDesactualizada,
 		type AccionesDeEjecucion,
@@ -171,11 +176,13 @@
 					</tr>
 				{:else}
 					{#each filas as e (e.id)}
+						{@const final = resultadoFinal(e)}
 						<tr
 							class="cursor-pointer border-b border-border transition-colors last:border-0 hover:bg-muted/50"
 							data-testid="fila-ejecucion"
 							data-ejecucion-id={e.id}
-							data-caso={e.resultado.caso}
+							data-caso={final.caso}
+							data-original={e.resultado.caso}
 							data-estado={e.estado}
 							onclick={() => abrir(e.id)}
 						>
@@ -198,11 +205,23 @@
 								{/if}
 							</td>
 							<td class="py-3 pr-4" data-testid="celda-resultado">
-								<span class="inline-block max-w-full truncate rounded-md px-2 py-0.5 text-xs font-medium align-middle {CLASE_DEL_CASO[e.resultado.caso]}" title={e.resultado.texto}>{e.resultado.texto}</span>
-								{#if e.estado === 'incompleta'}<span class="ml-1.5 text-xs text-muted-foreground">Incompleta</span>{/if}
-								<!-- HU 6 de HITL: se hizo con documentos sin revisar, o ya no refleja el expediente. -->
-								{#if e.sinRevisar || e.desactualizada}
+								<span class="inline-block max-w-full truncate rounded-md px-2 py-0.5 text-xs font-medium align-middle {CLASE_DEL_CASO[final.caso]}" title={final.texto} data-testid="historial-palabra">{final.texto}</span>
+								{#if e.decision}
+									<!-- HU 7 de HITL: el original, tachado; quién, cuándo y por qué, en el título. -->
+									<span class="ml-1.5 text-xs text-muted-foreground line-through" title="Resultado original" data-testid="historial-original">{e.decision.original.texto}</span>
+								{:else if e.estado === 'incompleta'}<span class="ml-1.5 text-xs text-muted-foreground">Incompleta</span>{/if}
+								<!-- HU 6 de HITL: se hizo con documentos sin revisar, o ya no refleja el expediente. HU 7: decidida o por decidir. -->
+								{#if e.sinRevisar || e.desactualizada || e.decision || e.porDecidir}
 									<span class="mt-1 flex flex-wrap gap-1.5">
+										{#if e.decision}
+											<span
+												class="rounded bg-primary/5 px-1.5 py-0.5 text-[11px] font-medium text-primary ring-1 ring-primary/30 ring-inset dark:bg-primary/15 dark:ring-primary/50"
+												title={`${e.decision.tipo === 'cuestionamiento' ? 'Cuestionado' : 'Decidido'} por ${e.decision.por.nombre ?? 'alguien'} el ${fechaYHora(e.decision.en)}: ${e.decision.justificacion}`}
+												data-testid="historial-decidido">{DECIDIDO_MANUALMENTE}</span
+											>
+										{:else if e.porDecidir}
+											<span class="rounded bg-primary/5 px-1.5 py-0.5 text-[11px] font-medium text-primary ring-1 ring-primary/30 ring-inset dark:bg-primary/15 dark:ring-primary/50" title="Terminó en una salida que requiere decisión humana" data-testid="historial-por-decidir">Por decidir</span>
+										{/if}
 										{#if e.sinRevisar}
 											<span class="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200 ring-inset dark:bg-amber-950 dark:text-amber-200 dark:ring-amber-900" title={`Se ejecutó con ${cuantosSinRevisar(e.sinRevisar)}.`} data-testid="historial-sin-revisar">{`Con ${e.sinRevisar} sin revisar`}</span>
 										{/if}

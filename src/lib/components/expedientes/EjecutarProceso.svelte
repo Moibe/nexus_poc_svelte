@@ -54,7 +54,9 @@
 		type EjecucionCompleta,
 		type EjecucionResumen,
 		type NoSeEjecuto,
-		type ProcesoOfrecido
+		type ProcesoOfrecido,
+		DECIDIDO_MANUALMENTE,
+		resultadoFinal
 	} from '$lib/ejecuciones/ejecuciones';
 	import type { DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 
@@ -177,6 +179,9 @@
 	}
 	/** Lo que acaba de salir, según el historial recién leído: si después cambió un documento que usó, ya no refleja el expediente. */
 	const desactualizada = $derived(ultima ? (historial?.find((e) => e.id === ultima?.id)?.desactualizada ?? null) : null);
+	/** HU 7 de HITL: la decisión que se tomó sobre lo que acaba de salir (desde «Ver el detalle»), según el historial recién leído. */
+	const decisionDeUltima = $derived(ultima ? (historial?.find((e) => e.id === ultima?.id)?.decision ?? ultima.decision ?? null) : null);
+	const finalDeUltima = $derived(ultima ? resultadoFinal({ resultado: ultima.resultado, decision: decisionDeUltima }) : null);
 
 	/** Lo que dice el selector cerrado. */
 	const textoDelSelector = $derived(elegido?.nombre ?? (procesosFallo ? 'No se pudieron leer los procesos' : procesos.length === 0 ? 'Sin procesos que ofrecer' : 'Elige un proceso'));
@@ -291,11 +296,21 @@
 
 		<!-- Lo que acaba de salir. -->
 		{#if ultima}
-			<div class="mt-3 rounded-lg border border-border bg-card px-4 py-3" data-testid="ejecutar-resultado" data-caso={ultima.resultado.caso} data-estado={ultima.estado} role="status">
-				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Resultado de esta ejecución</p>
+			{@const final = finalDeUltima ?? ultima.resultado}
+			<div class="mt-3 rounded-lg border border-border bg-card px-4 py-3" data-testid="ejecutar-resultado" data-caso={final.caso} data-original={ultima.resultado.caso} data-estado={ultima.estado} data-decidida={Boolean(decisionDeUltima)} data-por-decidir={Boolean(ultima.porDecidir && !decisionDeUltima)} role="status">
+				<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">{decisionDeUltima ? 'Resultado final de esta ejecución' : 'Resultado de esta ejecución'}</p>
 				<div class="mt-1.5 flex flex-wrap items-center gap-3">
-					<span class="rounded-md px-3 py-1 text-base font-semibold {CLASE_DEL_CASO[ultima.resultado.caso]}" data-testid="ejecutar-resultado-palabra">{ultima.resultado.texto}</span>
-					<span class="text-sm text-muted-foreground">{TEXTO_DEL_CASO[ultima.resultado.caso]}</span>
+					<span class="rounded-md px-3 py-1 text-base font-semibold {CLASE_DEL_CASO[final.caso]}" data-testid="ejecutar-resultado-palabra">{final.texto}</span>
+					{#if decisionDeUltima}
+						<!-- HU 7 de HITL: lo decidió una persona; el original se conserva. -->
+						<span class="rounded border border-primary/30 bg-primary/5 px-1.5 py-0.5 text-[11px] font-medium text-primary dark:border-primary/50 dark:bg-primary/15" data-testid="ejecutar-resultado-decidido">{DECIDIDO_MANUALMENTE}</span>
+						<span class="text-sm text-muted-foreground">Original: <span class="line-through">{decisionDeUltima.original.texto}</span></span>
+					{:else}
+						{#if ultima.porDecidir}
+							<span class="rounded border border-primary/30 bg-primary/5 px-1.5 py-0.5 text-[11px] font-medium text-primary dark:border-primary/50 dark:bg-primary/15" data-testid="ejecutar-resultado-por-decidir">Por decidir</span>
+						{/if}
+						<span class="text-sm text-muted-foreground">{ultima.porDecidir ? 'Requiere decisión humana: en «Ver el detalle» se elige el resultado final.' : TEXTO_DEL_CASO[ultima.resultado.caso]}</span>
+					{/if}
 					<span class="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">{ETIQUETA_DE_ESTADO[ultima.estado]}</span>
 					<span class="ml-auto flex items-center gap-3">
 						<a href="#historial-ejecuciones" class="text-sm text-primary underline-offset-2 hover:underline dark:text-blue-300" data-testid="ejecutar-ver-historial">Ver el historial</a>
