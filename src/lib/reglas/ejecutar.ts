@@ -253,6 +253,11 @@ export type DetalleDeCorrida = {
 	faltas?: FaltaDeCorrida[];
 	/** Las consultas a APIs de la corrida (solo si el proceso tiene alguna). */
 	consultas?: ConsultaDeCorrida[];
+	/**
+	 * HU 6 de HITL (NEX-623): los documentos del expediente que pedían revisión al ejecutarse (los que cuenta «Con dudas · N»). Lo pone el BFF, no
+	 * `correr`; sin él (las corridas de antes, o si no se pudo leer el expediente) no se sabe.
+	 */
+	sinRevisar?: { id: string; nombre: string }[];
 };
 
 export type Corrida = {

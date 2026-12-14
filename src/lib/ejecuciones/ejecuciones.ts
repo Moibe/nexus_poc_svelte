@@ -4,6 +4,7 @@
  */
 import type { CasoDelResultado } from '$lib/reglas/reglas';
 import type { DetalleDeCorrida, Duplicado, FaltaDeCorrida, MotivoDeFalta, ValorFinalDeCorrida } from '$lib/reglas/ejecutar';
+import { requiereRevisionEnExpediente, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 
 /** Un renglón del historial: lo de la tabla, sin la foto pesada. */
 export type EjecucionResumen = {
@@ -20,7 +21,63 @@ export type EjecucionResumen = {
 	proceso: { id: string; nombre: string; revision: number };
 	resultado: { caso: CasoDelResultado; texto: string };
 	estado: 'completa' | 'incompleta';
+	/** HU 6 de HITL (NEX-623): cuántos documentos del expediente pedían revisión al ejecutarse; `null` (o ausente) en las de antes: no se sabe. */
+	sinRevisar?: number | null;
+	/** HU 6 de HITL: algún documento que usó cambió DESPUÉS de ejecutarse (se calcula al leer; la foto no cambia). `null` si no. */
+	desactualizada?: Desactualizacion | null;
 };
+
+/** Qué le pasó a un documento que una ejecución usó, después de ejecutarse. */
+export type CambioDeDocumento = 'corregido' | 'descartado' | 'procesado' | 'clasificado';
+/** Los documentos que una ejecución usó y que cambiaron después, del cambio más reciente al más viejo. */
+export type Desactualizacion = { documentos: { id: string; nombre: string; cambio: CambioDeDocumento; en: string }[] };
+
+const TEXTO_DEL_CAMBIO: Record<CambioDeDocumento, string> = {
+	corregido: 'se corrigió',
+	descartado: 'salió del expediente',
+	procesado: 'se volvió a procesar',
+	clasificado: 'se volvió a clasificar'
+};
+
+/** Nombres entre comillas, los primeros `tope` y «y N más». */
+function nombres(lista: string[], tope = 3): string {
+	const vistos = lista.slice(0, tope).map((n) => `«${n}»`);
+	const resto = lista.length - vistos.length;
+	if (resto > 0) return `${vistos.join(', ')} y ${resto} más`;
+	return vistos.length > 1 ? `${vistos.slice(0, -1).join(', ')} y ${vistos.at(-1)}` : (vistos[0] ?? '');
+}
+
+/** «Después de ejecutarse, «ine.pdf» se corrigió y «poliza.pdf» salió del expediente.» */
+export function textoDeDesactualizada(d: Desactualizacion | null | undefined): string {
+	if (!d?.documentos.length) return '';
+	const partes = d.documentos.slice(0, 3).map((x) => `«${x.nombre}» ${TEXTO_DEL_CAMBIO[x.cambio] ?? 'cambió'}`);
+	const resto = d.documentos.length - partes.length;
+	const juntas = resto > 0 ? `${partes.join(', ')} y ${resto} más cambiaron` : partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}` : partes[0];
+	return `Después de ejecutarse, ${juntas}.`;
+}
+
+/** «1 documento sin revisar» / «3 documentos sin revisar». */
+export const cuantosSinRevisar = (n: number) => `${n} ${n === 1 ? 'documento' : 'documentos'} sin revisar`;
+
+/**
+ * HU 6 de HITL: los documentos del expediente que piden revisión ahora (los mismos que cuenta «Con dudas · N»), con su nombre. El aviso antes de ejecutar
+ * los dice, y el BFF los guarda con la ejecución.
+ */
+export function documentosSinRevisar(documentos: DocumentoDeExpediente[] | null | undefined): { id: string; nombre: string }[] {
+	return (documentos ?? []).filter(requiereRevisionEnExpediente).map((d) => ({ id: d.id, nombre: d.nombreOriginal }));
+}
+
+/** Lo que dice el aviso antes de ejecutar con dudas pendientes. */
+export function textoDelAvisoDeDudas(pendientes: { nombre: string }[]): string {
+	const n = pendientes.length;
+	return `${nombres(pendientes.map((p) => p.nombre))} ${n === 1 ? 'todavía pide' : 'todavía piden'} revisión. Si ejecutas ahora, el resultado puede cambiar cuando ${n === 1 ? 'se revise' : 'se revisen'}, y la ejecución quedará marcada como hecha con documentos sin revisar.`;
+}
+
+/** «Se ejecutó con 2 documentos sin revisar: «a» y «b».» (los nombres, si la ejecución los trae). */
+export function textoDeEjecutadaSinRevisar(n: number, lista?: { nombre: string }[]): string {
+	const cuales = lista?.length ? `: ${nombres(lista.map((x) => x.nombre))}` : '';
+	return `Se ejecutó con ${cuantosSinRevisar(n)}${cuales}.`;
+}
 
 /** Una ejecución abierta: el resumen, sus valores finales, cómo salió cada regla y el proceso tal como estaba. */
 export type EjecucionCompleta = EjecucionResumen & {
@@ -158,4 +215,6 @@ export type AccionesDeEjecucion = {
 	/** ¿Ese proceso se ofrece y se puede ejecutar hoy? */
 	puedeEjecutar: (procesoId: string) => boolean;
 	ejecutar: (procesoId: string) => Promise<SalidaDeEjecutar>;
+	/** HU 6 de HITL: abre los documentos que piden revisión, uno tras otro; al cerrarlos se vuelve (`volver`). */
+	revisarPendientes?: (volver: () => void) => void;
 };

@@ -21,10 +21,16 @@
  * (HU11). Quién puede ejecutar lo decide el back (`roles.PUEDEN_ORGANIZAR`): a los demás roles responde 403 `sin_permiso` y aquí se reenvía tal cual.
  *
  * El historial de un expediente se lee en el `load` de `/expediente/[id]` (que ya corre en el servidor); el GET de aquí solo trae las páginas siguientes («Ver más»).
+ *
+ * HU 6 de HITL (NEX-623): junto con `preparar` se lee el expediente, y el detalle que se guarda lleva `sinRevisar`: los documentos que pedían revisión al
+ * ejecutarse, con la MISMA regla que cuenta «Con dudas · N» (`documentosSinRevisar`). Si el expediente no se pudo leer, no va: la ejecución no dice
+ * cuántos eran, pero se ejecuta igual. El aviso de «Ejecutar de todos modos» es de la pantalla; aquí no se pide.
  */
 
 import { json, type RequestHandler } from '@sveltejs/kit';
 
+import { documentosSinRevisar } from '$lib/ejecuciones/ejecuciones';
+import type { DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 import { consultasPorPedir, correr, paresPorMedir, parecidosMedidos, type Preparacion } from '$lib/reglas/ejecutar';
 import type { Consultas, Parecidos, RespuestaDeConsulta } from '$lib/reglas/reglas';
 import { consultarConector } from '$lib/server/conectores';
@@ -47,7 +53,8 @@ export const POST: RequestHandler = async ({ cookies, request, locals }) => {
 	}
 	const tenant = tenantDe(locals);
 
-	// 1 · Preparar: el proceso y los datos reales.
+	// 1 · Preparar: el proceso y los datos reales. A la vez, el expediente (HU 6 de HITL): qué documentos piden revisión ahora.
+	const sinRevisar = leerSinRevisar(cookies, tenant, expedienteId as string);
 	let preparada: Response;
 	try {
 		const consulta = new URLSearchParams({ tenant, expediente: expedienteId as string, proceso: procesoId as string });
@@ -108,6 +115,7 @@ export const POST: RequestHandler = async ({ cookies, request, locals }) => {
 	}
 
 	// 5 · Guardar en el historial.
+	const pendientes = await sinRevisar;
 	let guardada: Response;
 	try {
 		guardada = await fetch(urlNexus('/ejecuciones/'), {
@@ -120,7 +128,7 @@ export const POST: RequestHandler = async ({ cookies, request, locals }) => {
 				procesoRevision: (preparacion as Preparacion).proceso.revision,
 				resultado: salida.corrida.resultado,
 				valoresFinales: salida.corrida.valoresFinales,
-				detalle: salida.corrida.detalle
+				detalle: pendientes ? { ...salida.corrida.detalle, sinRevisar: pendientes } : salida.corrida.detalle
 			}),
 			signal: AbortSignal.timeout(ESPERA_MS)
 		});
@@ -131,6 +139,21 @@ export const POST: RequestHandler = async ({ cookies, request, locals }) => {
 	if (!guardada.ok) return json({ mensaje: mensajeDeError(cuerpo, guardada.status), codigo: codigoDe(cuerpo) }, { status: guardada.status });
 	return json(cuerpo, { status: 201, headers: { 'Cache-Control': 'no-store' } });
 };
+
+/** Los documentos del expediente que piden revisión ahora, o `null` si no se pudo saber (eso no impide ejecutar). */
+async function leerSinRevisar(cookies: Parameters<typeof cabecerasConSesion>[0], tenant: string, expedienteId: string): Promise<{ id: string; nombre: string }[] | null> {
+	try {
+		const r = await fetch(urlNexus(`/expedientes/${encodeURIComponent(expedienteId)}?tenant=${encodeURIComponent(tenant)}`), {
+			headers: cabecerasConSesion(cookies),
+			signal: AbortSignal.timeout(ESPERA_MS)
+		});
+		if (!r.ok) return null;
+		const cuerpo = (await r.json().catch(() => null)) as { documentos?: unknown } | null;
+		return Array.isArray(cuerpo?.documentos) ? documentosSinRevisar(cuerpo.documentos as DocumentoDeExpediente[]) : null;
+	} catch {
+		return null;
+	}
+}
 
 /**
  * El historial: más renglones (`?expediente=<id>&antes=<id de la última que ya se vio>&limite=`). Desde el 2026-11-07 el historial se ve DENTRO de cada expediente

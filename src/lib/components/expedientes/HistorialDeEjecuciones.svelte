@@ -29,7 +29,16 @@
 
 	import EjecucionModal from '$lib/components/ejecuciones/EjecucionModal.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
-	import { CLASE_DEL_CASO, fechaYHora, type AccionesDeEjecucion, type EjecucionCompleta, type EjecucionResumen, type Historial } from '$lib/ejecuciones/ejecuciones';
+	import {
+		CLASE_DEL_CASO,
+		cuantosSinRevisar,
+		fechaYHora,
+		textoDeDesactualizada,
+		type AccionesDeEjecucion,
+		type EjecucionCompleta,
+		type EjecucionResumen,
+		type Historial
+	} from '$lib/ejecuciones/ejecuciones';
 	import type { DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 
 	let {
@@ -191,6 +200,17 @@
 							<td class="py-3 pr-4" data-testid="celda-resultado">
 								<span class="inline-block max-w-full truncate rounded-md px-2 py-0.5 text-xs font-medium align-middle {CLASE_DEL_CASO[e.resultado.caso]}" title={e.resultado.texto}>{e.resultado.texto}</span>
 								{#if e.estado === 'incompleta'}<span class="ml-1.5 text-xs text-muted-foreground">Incompleta</span>{/if}
+								<!-- HU 6 de HITL: se hizo con documentos sin revisar, o ya no refleja el expediente. -->
+								{#if e.sinRevisar || e.desactualizada}
+									<span class="mt-1 flex flex-wrap gap-1.5">
+										{#if e.sinRevisar}
+											<span class="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200 ring-inset dark:bg-amber-950 dark:text-amber-200 dark:ring-amber-900" title={`Se ejecutó con ${cuantosSinRevisar(e.sinRevisar)}.`} data-testid="historial-sin-revisar">{`Con ${e.sinRevisar} sin revisar`}</span>
+										{/if}
+										{#if e.desactualizada}
+											<span class="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200 ring-inset dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700" title={textoDeDesactualizada(e.desactualizada)} data-testid="historial-desactualizada">Desactualizada</span>
+										{/if}
+									</span>
+								{/if}
 							</td>
 						</tr>
 					{/each}

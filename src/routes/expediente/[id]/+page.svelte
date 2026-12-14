@@ -288,6 +288,11 @@
 						volverTrasRevisar = volver;
 						datosDe = { ...abrible(documento), vista: 'revisar' };
 					},
+					revisarPendientes: (volver) => {
+						if (!pendientes.length) return volver();
+						volverTrasRevisar = volver;
+						revisarPendientes();
+					},
 					puedeEjecutar: (procesoId) => data.procesos.some((p) => p.id === procesoId && p.ejecutable),
 					ejecutar: async (procesoId) => {
 						const salida = await ejecutarProceso(expediente.id, procesoId);
@@ -625,6 +630,8 @@
 					alVerDocumentos={() => elegir('documentos')}
 					documentos={expediente.documentos}
 					acciones={accionesDeEjecucion}
+					historial={data.historial.ejecuciones}
+					alRevisarPendientes={revisarPendientes}
 				/>
 			{:else}
 				<div class="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-border px-4 py-3" data-testid="ejecutar-sin-documentos">

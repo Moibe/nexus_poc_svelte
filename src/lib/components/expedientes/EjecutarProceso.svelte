@@ -23,11 +23,18 @@
 	 * para «arrancar limpio» vació formularios el 2026-11-05): lo que salió se quita solo cuando se elige OTRO proceso o cuando los documentos del expediente
 	 * cambian (`huella`, un texto: solo avisa si CAMBIA), porque era el resultado de lo que había. Mientras corre, el selector se apaga: así lo que llega es
 	 * siempre de lo que se eligió.
+	 *
+	 * HU 6 de HITL (NEX-623): si el expediente tiene documentos que piden revisión (los de «Con dudas · N»), «Ejecutar» primero lo avisa, con cuántos y
+	 * cuáles, y ofrece «Revisar» (los abre uno tras otro, `alRevisarPendientes`) o «Ejecutar de todos modos». Con el expediente Listo no hay aviso. Lo que
+	 * salió dice si se hizo con documentos sin revisar y, si después cambió un documento que usó (según el historial recién leído), que está desactualizada,
+	 * con «Ejecutar de nuevo».
 	 */
 	import { untrack } from 'svelte';
 	import { invalidateAll } from '$app/navigation';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import Play from '@lucide/svelte/icons/play';
+	import RotateCw from '@lucide/svelte/icons/rotate-cw';
+	import ScanSearch from '@lucide/svelte/icons/scan-search';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 
 	import EjecucionModal from '$lib/components/ejecuciones/EjecucionModal.svelte';
@@ -37,10 +44,15 @@
 		CLASE_DEL_CASO,
 		ETIQUETA_DE_ESTADO,
 		TEXTO_DEL_CASO,
+		cuantosSinRevisar,
+		documentosSinRevisar,
 		motivoSinEjecutar,
+		textoDeDesactualizada,
 		textoDeMotivos,
+		textoDelAvisoDeDudas,
 		type AccionesDeEjecucion,
 		type EjecucionCompleta,
+		type EjecucionResumen,
 		type NoSeEjecuto,
 		type ProcesoOfrecido
 	} from '$lib/ejecuciones/ejecuciones';
@@ -54,7 +66,9 @@
 		huella = '',
 		alVerDocumentos,
 		documentos,
-		acciones
+		acciones,
+		historial,
+		alRevisarPendientes
 	}: {
 		expedienteId: string;
 		expedienteNombre: string;
@@ -70,6 +84,10 @@
 		documentos?: DocumentoDeExpediente[];
 		/** HU 5 de HITL: cargar, revisar y ejecutar de nuevo desde el detalle. */
 		acciones?: AccionesDeEjecucion;
+		/** HU 6 de HITL: el historial recién leído, para saber si lo que acaba de salir ya está desactualizado. */
+		historial?: EjecucionResumen[];
+		/** HU 6 de HITL: abre los documentos que piden revisión, uno tras otro. */
+		alRevisarPendientes?: () => void;
 	} = $props();
 
 	let procesoId = $state('');
@@ -83,6 +101,8 @@
 	let ultima = $state<EjecucionCompleta | null>(null);
 	/** Por qué NO se ejecutó, con sus palabras (y, con tipos repetidos, cuáles). */
 	let noSeEjecuto = $state<NoSeEjecuto | null>(null);
+	/** HU 6 de HITL: se pidió ejecutar con documentos que piden revisión; se espera «Revisar» o «Ejecutar de todos modos». */
+	let dudas = $state<{ id: string; nombre: string }[] | null>(null);
 
 	// Lo que salió (o por qué no) es de ESA elección y de ESOS documentos: al cambiar alguno se quita. Las dos llaves son texto: la recarga del layout trae `data`
 	// entero con lo mismo y eso no debe borrar lo que acaba de salir.
@@ -92,6 +112,7 @@
 		untrack(() => {
 			ultima = null;
 			noSeEjecuto = null;
+			dudas = null;
 		});
 	});
 
@@ -101,13 +122,21 @@
 		if (procesoId) untrack(() => (faltaElegir = false));
 	});
 
-	async function ejecutar() {
+	async function ejecutar(deTodosModos = false) {
 		if (ejecutando) return;
 		if (!elegido) {
 			if (procesos.length > 0) faltaElegir = true;
 			return;
 		}
 		if (motivoApagado) return;
+		// HU 6 de HITL: con documentos que piden revisión, primero se avisa (con el expediente Listo, nada).
+		const pendientes = documentosSinRevisar(documentos);
+		if (!deTodosModos && pendientes.length > 0) {
+			dudas = pendientes;
+			noSeEjecuto = null;
+			return;
+		}
+		dudas = null;
 		ejecutando = true;
 		ultima = null;
 		noSeEjecuto = null;
@@ -142,6 +171,13 @@
 		modalAbierto = true;
 	}
 
+	function revisarDudas() {
+		dudas = null;
+		alRevisarPendientes?.();
+	}
+	/** Lo que acaba de salir, según el historial recién leído: si después cambió un documento que usó, ya no refleja el expediente. */
+	const desactualizada = $derived(ultima ? (historial?.find((e) => e.id === ultima?.id)?.desactualizada ?? null) : null);
+
 	/** Lo que dice el selector cerrado. */
 	const textoDelSelector = $derived(elegido?.nombre ?? (procesosFallo ? 'No se pudieron leer los procesos' : procesos.length === 0 ? 'Sin procesos que ofrecer' : 'Elige un proceso'));
 </script>
@@ -173,7 +209,7 @@
 				aria-disabled={!elegido || Boolean(motivoApagado) || ejecutando}
 				data-testid="ejecutar-proceso"
 				title={!elegido ? 'Elige primero el proceso que quieres ejecutar' : (motivoApagado ?? 'Ejecutar el proceso con los datos de los documentos de este expediente')}
-				onclick={ejecutar}
+				onclick={() => ejecutar()}
 			>
 				{#if ejecutando}
 					<LoaderCircle class="size-4 animate-spin" />
@@ -202,6 +238,24 @@
 				<TriangleAlert class="mt-0.5 size-4 shrink-0" />
 				<span>{motivoApagado}</span>
 			</p>
+		{/if}
+
+		<!-- HU 6 de HITL: hay documentos sin revisar; se decide antes de ejecutar. -->
+		{#if dudas}
+			<div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" role="alert" data-testid="ejecutar-aviso-dudas" data-cuantos={dudas.length}>
+				<p class="flex items-center gap-2 font-medium"><TriangleAlert class="size-4 shrink-0" />{`${cuantosSinRevisar(dudas.length).replace(/^./, (c) => c.toUpperCase())} en «${expedienteNombre}»`}</p>
+				<p class="mt-1" data-testid="ejecutar-aviso-dudas-texto">{textoDelAvisoDeDudas(dudas)}</p>
+				<div class="mt-3 flex flex-wrap items-center gap-2">
+					{#if alRevisarPendientes}
+						<Button size="sm" class="h-8 gap-1.5 px-3" data-testid="ejecutar-dudas-revisar" onclick={revisarDudas}>
+							<ScanSearch class="size-4" />
+							Revisar
+						</Button>
+					{/if}
+					<Button size="sm" variant="outline" class="h-8 px-3" data-testid="ejecutar-de-todos-modos" onclick={() => ejecutar(true)}>Ejecutar de todos modos</Button>
+					<Button size="sm" variant="link" class="h-8 px-2 text-muted-foreground" data-testid="ejecutar-dudas-cancelar" onclick={() => (dudas = null)}>Cancelar</Button>
+				</div>
+			</div>
 		{/if}
 
 		<!-- Por qué NO se ejecutó. Con tipos repetidos, cuáles son: el expediente ya los trae marcados. -->
@@ -251,6 +305,22 @@
 				<!-- NEX-650: qué reglas lo causaron, cuando no se cumplió, faltaron datos o terminó con alerta. -->
 				{#if textoDeMotivos(ultima.detalle?.motivos)}
 					<p class="mt-2 text-sm text-muted-foreground" data-testid="ejecutar-resultado-motivos">{textoDeMotivos(ultima.detalle?.motivos)}</p>
+				{/if}
+				<!-- HU 6 de HITL: con qué confianza salió, y si ya no refleja el expediente. -->
+				{#if ultima.sinRevisar}
+					<p class="mt-2 flex items-center gap-2 text-xs text-amber-800 dark:text-amber-200" data-testid="ejecutar-resultado-sin-revisar">
+						<TriangleAlert class="size-3.5 shrink-0" />{`Se ejecutó con ${cuantosSinRevisar(ultima.sinRevisar)}.`}
+					</p>
+				{/if}
+				{#if desactualizada}
+					<div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="ejecutar-resultado-desactualizada">
+						<span class="rounded bg-amber-100 px-1.5 py-0.5 font-medium dark:bg-amber-900/60">Desactualizada</span>
+						<span class="min-w-0 flex-1 basis-60">{textoDeDesactualizada(desactualizada)}</span>
+						<Button size="sm" variant="outline" class="h-7 shrink-0 gap-1.5 px-3" data-testid="ejecutar-resultado-de-nuevo" disabled={ejecutando} onclick={() => ejecutar()}>
+							<RotateCw class="size-3.5" />
+							Ejecutar de nuevo
+						</Button>
+					</div>
 				{/if}
 			</div>
 		{/if}

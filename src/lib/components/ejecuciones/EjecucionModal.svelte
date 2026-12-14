@@ -14,13 +14,18 @@
 	 * (`acciones`), le ofrece resolverla desde aquí: «Cargar documento» abre la subida del expediente y «Revisar», el documento en «Revisar campos»; al
 	 * terminar, este detalle vuelve a abrirse y cada falta dice cómo está AHORA (la foto no cambia). «Ejecutar de nuevo» corre el mismo proceso con lo que
 	 * el expediente tenga entonces, y el detalle pasa a enseñar la ejecución nueva (`alEjecutarDeNuevo`).
+	 *
+	 * HU 6 de HITL (NEX-623): dice si se ejecutó con documentos sin revisar y si está «Desactualizada» (un documento que usó cambió después). Eso último se
+	 * vuelve a leer cada vez que se abre, así al volver de «Revisar» ya lo dice. «Ejecutar de nuevo» con documentos que piden revisión primero lo avisa,
+	 * con «Revisar» y «Ejecutar de todos modos», igual que «Ejecutar» en el expediente.
 	 */
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import Flag from '@lucide/svelte/icons/flag';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import RotateCw from '@lucide/svelte/icons/rotate-cw';
 	import ScanSearch from '@lucide/svelte/icons/scan-search';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import Upload from '@lucide/svelte/icons/upload';
 
 	import CancelSquareIcon from '$lib/components/icons/CancelSquareIcon.svelte';
@@ -33,6 +38,12 @@
 		TEXTO_DE_FALTA,
 		TEXTO_DEL_CASO,
 		camposDeFalta,
+		cuantosSinRevisar,
+		documentosSinRevisar,
+		textoDeDesactualizada,
+		textoDeEjecutadaSinRevisar,
+		textoDelAvisoDeDudas,
+		type Desactualizacion,
 		fechaYHora,
 		textoDeMotivos,
 		valorParaVer,
@@ -81,8 +92,25 @@
 		abierto = false;
 		acciones.revisar(documentoId, () => (abierto = true));
 	}
-	async function ejecutarDeNuevo() {
+	/** HU 6 de HITL: se pidió ejecutar de nuevo con documentos que piden revisión; se espera «Revisar» o «Ejecutar de todos modos». */
+	let dudas = $state<{ id: string; nombre: string }[] | null>(null);
+	function revisarDudas() {
+		if (!acciones?.revisarPendientes) return;
+		dudas = null;
+		abierto = false;
+		acciones.revisarPendientes(() => (abierto = true));
+	}
+	async function ejecutarDeNuevo(deTodosModos = false) {
 		if (!acciones || !ejecucion || reejecutando) return;
+		const pendientes = documentosSinRevisar(documentos);
+		if (!deTodosModos && pendientes.length > 0) {
+			dudas = pendientes;
+			// Se pudo pedir desde el aviso de «Desactualizada», arriba: el aviso va al pie, a la vista.
+			await tick();
+			contenido?.querySelector('[data-testid="ejecucion-aviso-dudas"]')?.scrollIntoView({ block: 'nearest' });
+			return;
+		}
+		dudas = null;
 		reejecutando = true;
 		errorAlEjecutar = '';
 		const salida = await acciones.ejecutar(ejecucion.proceso.id);
@@ -114,6 +142,28 @@
 		return { texto: `Ahora: ${estado.etiqueta}.`, resuelto };
 	}
 	const conFaltas = $derived(Boolean(ejecucion?.detalle.faltas?.length || ejecucion?.detalle.faltantes.length));
+
+	// HU 6 de HITL: «Desactualizada» se calcula al leer; al abrir (también al volver de «Revisar» o de la subida) se vuelve a pedir.
+	let fresca = $state<{ id: string; desactualizada: Desactualizacion | null } | null>(null);
+	async function refrescar(id: string) {
+		try {
+			const r = await fetch(`/api/ejecuciones/${encodeURIComponent(id)}`);
+			if (!r.ok) return;
+			const cuerpo = (await r.json().catch(() => null)) as { desactualizada?: Desactualizacion | null } | null;
+			if (cuerpo && ejecucion?.id === id) fresca = { id, desactualizada: cuerpo.desactualizada ?? null };
+		} catch {
+			// Sin red se queda lo que ya traía.
+		}
+	}
+	$effect(() => {
+		if (!abierto || !ejecucion) return;
+		const id = ejecucion.id;
+		untrack(() => {
+			dudas = null;
+			void refrescar(id);
+		});
+	});
+	const desactualizada = $derived(ejecucion ? (fresca?.id === ejecucion.id ? fresca.desactualizada : (ejecucion.desactualizada ?? null)) : null);
 	const puedeEjecutar = $derived(Boolean(ejecucion && acciones?.puedeEjecutar(ejecucion.proceso.id)));
 
 	/** Sobre qué se corrió, para la descripción: el expediente y, solo en una ejecución VIEJA, su expediente virtual. En un texto, y no con un bloque `{#if}`, para no depender de cómo se recortan los espacios de ese bloque. */
@@ -182,6 +232,24 @@
 					<!-- NEX-650: qué reglas lo causaron (las corridas de antes no lo traen). -->
 					{#if textoDeMotivos(ejecucion.detalle.motivos)}
 						<p class="mt-2 text-sm text-muted-foreground" data-testid="ejecucion-motivos">{textoDeMotivos(ejecucion.detalle.motivos)}</p>
+					{/if}
+					<!-- HU 6 de HITL: con qué confianza salió y si todavía refleja el expediente. -->
+					{#if ejecucion.sinRevisar}
+						<p class="mt-2 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200" data-testid="ejecucion-sin-revisar">
+							<TriangleAlert class="mt-px size-3.5 shrink-0" />{textoDeEjecutadaSinRevisar(ejecucion.sinRevisar, ejecucion.detalle.sinRevisar)}
+						</p>
+					{/if}
+					{#if desactualizada}
+						<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="ejecucion-desactualizada">
+							<span class="rounded bg-amber-100 px-1.5 py-0.5 font-medium dark:bg-amber-900/60">Desactualizada</span>
+							<span class="min-w-0 flex-1 basis-60" data-testid="ejecucion-desactualizada-texto">{textoDeDesactualizada(desactualizada)} El resultado puede ser otro.</span>
+							{#if puedeEjecutar}
+								<Button size="sm" variant="outline" class="h-7 shrink-0 gap-1.5 px-3" disabled={reejecutando} data-testid="ejecucion-desactualizada-de-nuevo" onclick={() => ejecutarDeNuevo()}>
+									<RotateCw class="size-3.5" />
+									Ejecutar de nuevo
+								</Button>
+							{/if}
+						</div>
 					{/if}
 					{#if ejecucion.detalle.faltas?.length}
 						<!-- HU 5 de HITL: cada falta con su motivo, cómo está ahora y qué hacer. -->
@@ -388,12 +456,28 @@
 					{/if}
 				</section>
 
+				{#if dudas}
+					<div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" role="alert" data-testid="ejecucion-aviso-dudas" data-cuantos={dudas.length}>
+						<p class="font-medium">{`${cuantosSinRevisar(dudas.length).replace(/^./, (c) => c.toUpperCase())}`}</p>
+						<p class="mt-0.5">{textoDelAvisoDeDudas(dudas)}</p>
+						<div class="mt-2 flex flex-wrap items-center gap-2">
+							{#if acciones?.revisarPendientes}
+								<Button size="sm" class="h-7 gap-1.5 px-3" data-testid="ejecucion-dudas-revisar" onclick={revisarDudas}>
+									<ScanSearch class="size-3.5" />
+									Revisar
+								</Button>
+							{/if}
+							<Button size="sm" variant="outline" class="h-7 px-3" data-testid="ejecucion-de-todos-modos" onclick={() => ejecutarDeNuevo(true)}>Ejecutar de todos modos</Button>
+							<Button size="sm" variant="link" class="h-7 px-2 text-muted-foreground" data-testid="ejecucion-dudas-cancelar" onclick={() => (dudas = null)}>Cancelar</Button>
+						</div>
+					</div>
+				{/if}
 				<div class="flex shrink-0 flex-wrap items-center justify-end gap-2 pt-2">
 					{#if errorAlEjecutar}
 						<p class="mr-auto min-w-0 flex-1 basis-60 text-xs text-destructive" role="alert" data-testid="ejecutar-de-nuevo-error">{errorAlEjecutar}</p>
 					{/if}
 					{#if puedeEjecutar}
-						<Button variant={conFaltas ? 'default' : 'outline'} class="gap-1.5" disabled={reejecutando} data-testid="ejecutar-de-nuevo" onclick={ejecutarDeNuevo}>
+						<Button variant={conFaltas ? 'default' : 'outline'} class="gap-1.5" disabled={reejecutando} data-testid="ejecutar-de-nuevo" onclick={() => ejecutarDeNuevo()}>
 							{#if reejecutando}
 								<LoaderCircle class="size-4 animate-spin" />
 								Ejecutando…
