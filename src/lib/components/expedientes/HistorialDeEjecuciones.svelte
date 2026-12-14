@@ -29,18 +29,25 @@
 
 	import EjecucionModal from '$lib/components/ejecuciones/EjecucionModal.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
-	import { CLASE_DEL_CASO, fechaYHora, type EjecucionCompleta, type EjecucionResumen, type Historial } from '$lib/ejecuciones/ejecuciones';
+	import { CLASE_DEL_CASO, fechaYHora, type AccionesDeEjecucion, type EjecucionCompleta, type EjecucionResumen, type Historial } from '$lib/ejecuciones/ejecuciones';
+	import type { DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 
 	let {
 		expedienteId,
 		historial,
-		fallo = false
+		fallo = false,
+		documentos,
+		acciones
 	}: {
 		expedienteId: string;
 		/** Las primeras ejecuciones de este expediente, como las lee el servidor. */
 		historial: Historial;
 		/** No se pudo leer el historial: se dice, en vez de afirmar que no hay ejecuciones. */
 		fallo?: boolean;
+		/** HU 5 de HITL: los documentos de ahora, para que el detalle diga cómo está cada falta. */
+		documentos?: DocumentoDeExpediente[];
+		/** HU 5 de HITL: solo quien organiza (cargar, revisar y ejecutar de nuevo desde el detalle). */
+		acciones?: AccionesDeEjecucion;
 	} = $props();
 
 	const COLUMNAS = ['Fecha de ejecución', 'Proceso', 'Resultado'];
@@ -203,4 +210,4 @@
 	{/if}
 </section>
 
-<EjecucionModal bind:abierto={modalAbierto} ejecucion={modalEjecucion} error={modalError} />
+<EjecucionModal bind:abierto={modalAbierto} ejecucion={modalEjecucion} error={modalError} {documentos} {acciones} alEjecutarDeNuevo={(nueva) => (modalEjecucion = nueva)} />

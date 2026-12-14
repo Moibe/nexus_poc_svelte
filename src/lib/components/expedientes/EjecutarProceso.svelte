@@ -39,10 +39,12 @@
 		TEXTO_DEL_CASO,
 		motivoSinEjecutar,
 		textoDeMotivos,
+		type AccionesDeEjecucion,
 		type EjecucionCompleta,
 		type NoSeEjecuto,
 		type ProcesoOfrecido
 	} from '$lib/ejecuciones/ejecuciones';
+	import type { DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 
 	let {
 		expedienteId,
@@ -50,7 +52,9 @@
 		procesos,
 		procesosFallo = false,
 		huella = '',
-		alVerDocumentos
+		alVerDocumentos,
+		documentos,
+		acciones
 	}: {
 		expedienteId: string;
 		expedienteNombre: string;
@@ -62,6 +66,10 @@
 		huella?: string;
 		/** Lleva a la pestaña «Documentos» del expediente (2026-12-04): ahí están marcados los que tienen el tipo repetido. */
 		alVerDocumentos?: () => void;
+		/** HU 5 de HITL: los documentos de ahora, para que el detalle diga cómo está cada falta. */
+		documentos?: DocumentoDeExpediente[];
+		/** HU 5 de HITL: cargar, revisar y ejecutar de nuevo desde el detalle. */
+		acciones?: AccionesDeEjecucion;
 	} = $props();
 
 	let procesoId = $state('');
@@ -249,4 +257,13 @@
 	</div>
 </section>
 
-<EjecucionModal bind:abierto={modalAbierto} ejecucion={enLaVentana} />
+<EjecucionModal
+	bind:abierto={modalAbierto}
+	ejecucion={enLaVentana}
+	{documentos}
+	{acciones}
+	alEjecutarDeNuevo={(nueva) => {
+		enLaVentana = nueva;
+		if (nueva.proceso.id === procesoId) ultima = nueva;
+	}}
+/>

@@ -134,6 +134,7 @@
 		type PestanaDeExpediente
 	} from '$lib/expedientes/pestanas';
 	import { avisoDeSubida } from '$lib/expedientes/subida';
+	import { ejecutarProceso, type AccionesDeEjecucion } from '$lib/ejecuciones/ejecuciones';
 
 	let { data } = $props();
 
@@ -254,6 +255,48 @@
 	let quitando = $state<string | null>(null);
 	/** El descartado que se está devolviendo. */
 	let devolviendo = $state<string | null>(null);
+
+	/**
+	 * HU 5 de HITL (NEX-622): lo que el detalle de una ejecución puede hacer aquí, solo para quien organiza. «Cargar documento» abre la subida y «Revisar»
+	 * el documento en «Revisar campos»; al cerrarse (se haya subido o revisado algo o no) se vuelve a abrir el detalle de donde se vino. «Ejecutar de
+	 * nuevo» corre el mismo proceso y recarga el historial.
+	 */
+	let volverTrasSubir: (() => void) | null = null;
+	let volverTrasRevisar: (() => void) | null = null;
+	$effect(() => {
+		if (subida || !volverTrasSubir) return;
+		const volver = volverTrasSubir;
+		volverTrasSubir = null;
+		untrack(volver);
+	});
+	$effect(() => {
+		if (datosDe !== null || !volverTrasRevisar) return;
+		const volver = volverTrasRevisar;
+		volverTrasRevisar = null;
+		untrack(volver);
+	});
+	const accionesDeEjecucion = $derived<AccionesDeEjecucion | undefined>(
+		data.puedeOrganizar
+			? {
+					cargar: (volver) => {
+						volverTrasSubir = volver;
+						subida = true;
+					},
+					revisar: (id, volver) => {
+						const documento = expediente.documentos.find((d) => d.id === id);
+						if (!documento) return volver();
+						volverTrasRevisar = volver;
+						datosDe = { ...abrible(documento), vista: 'revisar' };
+					},
+					puedeEjecutar: (procesoId) => data.procesos.some((p) => p.id === procesoId && p.ejecutable),
+					ejecutar: async (procesoId) => {
+						const salida = await ejecutarProceso(expediente.id, procesoId);
+						if (salida.ok) await invalidateAll().catch(() => {});
+						return salida;
+					}
+				}
+			: undefined
+	);
 
 	const rutaDelDocumento = (id: string) => `/api/expedientes/${encodeURIComponent(expediente.id)}/documentos/${encodeURIComponent(id)}`;
 
@@ -580,6 +623,8 @@
 					procesosFallo={data.procesosFallo}
 					huella={huellaDeDocumentos}
 					alVerDocumentos={() => elegir('documentos')}
+					documentos={expediente.documentos}
+					acciones={accionesDeEjecucion}
 				/>
 			{:else}
 				<div class="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-border px-4 py-3" data-testid="ejecutar-sin-documentos">
@@ -590,7 +635,13 @@
 		{/if}
 		<!-- El historial de ESTE expediente (Moibe, 2026-11-07), para todos los roles. En su pestaña va siempre: sin ejecuciones lo dice, en vez de dejar la
 		     pestaña en blanco. «Ver el historial» de la tarjeta de ejecutar lleva aquí. -->
-		<HistorialDeEjecuciones expedienteId={expediente.id} historial={data.historial} fallo={data.historialFallo} />
+		<HistorialDeEjecuciones
+			expedienteId={expediente.id}
+			historial={data.historial}
+			fallo={data.historialFallo}
+			documentos={expediente.documentos}
+			acciones={accionesDeEjecucion}
+		/>
 	</div>
 
 	<!-- ── Preguntar (NEX-612): la búsqueda en lenguaje natural acotada a este expediente, para todos los roles (solo lee) ── -->

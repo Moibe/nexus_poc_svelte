@@ -9,25 +9,112 @@
 	 *
 	 * Los renglones del historial no traen esta foto: se pide al abrirla (`/api/ejecuciones/<id>`), y quien lo abre le pasa `ejecucion` (o `null` mientras
 	 * carga, o `error` si no se pudo).
+	 *
+	 * HU 5 de HITL (NEX-622): «Lo que faltó» dice el motivo de cada falta (Ausente, Ilegible, Sin leer, En duda o «No lo trae») y, a quien organiza
+	 * (`acciones`), le ofrece resolverla desde aquí: «Cargar documento» abre la subida del expediente y «Revisar», el documento en «Revisar campos»; al
+	 * terminar, este detalle vuelve a abrirse y cada falta dice cómo está AHORA (la foto no cambia). «Ejecutar de nuevo» corre el mismo proceso con lo que
+	 * el expediente tenga entonces, y el detalle pasa a enseñar la ejecución nueva (`alEjecutarDeNuevo`).
 	 */
+	import { tick } from 'svelte';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import Flag from '@lucide/svelte/icons/flag';
+	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+	import RotateCw from '@lucide/svelte/icons/rotate-cw';
+	import ScanSearch from '@lucide/svelte/icons/scan-search';
+	import Upload from '@lucide/svelte/icons/upload';
 
 	import CancelSquareIcon from '$lib/components/icons/CancelSquareIcon.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
-	import { CLASE_DEL_CASO, ETIQUETA_DE_ESTADO, TEXTO_DEL_CASO, fechaYHora, textoDeMotivos, valorParaVer, type EjecucionCompleta } from '$lib/ejecuciones/ejecuciones';
+	import {
+		CLASE_DE_FALTA,
+		CLASE_DEL_CASO,
+		ETIQUETA_DE_ESTADO,
+		ETIQUETA_DE_FALTA,
+		TEXTO_DE_FALTA,
+		TEXTO_DEL_CASO,
+		camposDeFalta,
+		fechaYHora,
+		textoDeMotivos,
+		valorParaVer,
+		type AccionesDeEjecucion,
+		type EjecucionCompleta
+	} from '$lib/ejecuciones/ejecuciones';
+	import { requiereRevisionEnExpediente, textoDeVerificacion, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
+	import type { FaltaDeCorrida } from '$lib/reglas/ejecutar';
 
 	let {
 		abierto = $bindable(false),
 		ejecucion,
-		error = ''
+		error = '',
+		documentos,
+		acciones,
+		alEjecutarDeNuevo
 	}: {
 		abierto: boolean;
 		/** La ejecución, o `null` mientras se lee. */
 		ejecucion: EjecucionCompleta | null;
 		/** Por qué no se pudo abrir; vacío si no hubo problema. */
 		error?: string;
+		/** Los documentos que el expediente tiene AHORA, para decir cómo está cada falta (HU 5 de HITL). Sin ellos no se dice. */
+		documentos?: DocumentoDeExpediente[];
+		/** Solo quien organiza: cargar, revisar y ejecutar de nuevo desde aquí. */
+		acciones?: AccionesDeEjecucion;
+		/** Se ejecutó de nuevo: quien abrió el detalle pasa a enseñar la ejecución nueva. */
+		alEjecutarDeNuevo?: (nueva: EjecucionCompleta) => void;
 	} = $props();
+
+	// ── HU 5 de HITL: completar el expediente desde aquí ──
+	let reejecutando = $state(false);
+	let errorAlEjecutar = $state('');
+	/** La ejecución que salió de «Ejecutar de nuevo», para decirlo arriba mientras se ve. */
+	let nuevaId = $state<string | null>(null);
+	/** La caja del detalle, para subir al principio tras «Ejecutar de nuevo». */
+	let contenido = $state<HTMLElement | null>(null);
+
+	function cargar() {
+		if (!acciones) return;
+		abierto = false;
+		acciones.cargar(() => (abierto = true));
+	}
+	function revisar(documentoId: string) {
+		if (!acciones) return;
+		abierto = false;
+		acciones.revisar(documentoId, () => (abierto = true));
+	}
+	async function ejecutarDeNuevo() {
+		if (!acciones || !ejecucion || reejecutando) return;
+		reejecutando = true;
+		errorAlEjecutar = '';
+		const salida = await acciones.ejecutar(ejecucion.proceso.id);
+		reejecutando = false;
+		if (!salida.ok) {
+			errorAlEjecutar = salida.error.mensaje;
+			return;
+		}
+		nuevaId = salida.ejecucion.id;
+		alEjecutarDeNuevo?.(salida.ejecucion);
+		// Se ejecutó desde el pie del detalle: se sube al principio, donde se dice que esta es la nueva y con qué terminó.
+		await tick();
+		contenido?.scrollTo({ top: 0 });
+	}
+	const presente = (id: string | null) => Boolean(id && documentos?.some((d) => d.id === id));
+	/** Cómo está AHORA lo que faltó: el documento ya se cargó, ya se revisó, sigue en duda o salió del expediente. `null` si no se sabe. */
+	function ahora(f: FaltaDeCorrida): { texto: string; resuelto: boolean } | null {
+		if (!documentos) return null;
+		if (f.motivo === 'ausente') {
+			const ya = documentos.filter((d) => d.tipoDocumental?.id === f.tipoId);
+			return ya.length ? { texto: `Ya está en el expediente: ${ya.map((d) => `«${d.nombreOriginal}»`).join(', ')}.`, resuelto: true } : null;
+		}
+		if (!f.documentoId) return null;
+		const d = documentos.find((x) => x.id === f.documentoId);
+		if (!d) return { texto: 'Ese documento ya no está en el expediente.', resuelto: false };
+		const estado = textoDeVerificacion(d.verificacion);
+		if (!estado) return null;
+		const resuelto = !requiereRevisionEnExpediente(d);
+		return { texto: `Ahora: ${estado.etiqueta}.`, resuelto };
+	}
+	const conFaltas = $derived(Boolean(ejecucion?.detalle.faltas?.length || ejecucion?.detalle.faltantes.length));
+	const puedeEjecutar = $derived(Boolean(ejecucion && acciones?.puedeEjecutar(ejecucion.proceso.id)));
 
 	/** Sobre qué se corrió, para la descripción: el expediente y, solo en una ejecución VIEJA, su expediente virtual. En un texto, y no con un bloque `{#if}`, para no depender de cómo se recortan los espacios de ese bloque. */
 	const sobreQue = $derived(
@@ -47,6 +134,7 @@
 	<DialogPrimitive.Portal>
 		<DialogPrimitive.Overlay class="supports-backdrop-filter:backdrop-blur-xs fixed inset-0 z-60 bg-black/10" />
 		<DialogPrimitive.Content
+			bind:ref={contenido}
 			data-testid="modal-ejecucion"
 			class="fixed top-1/2 left-1/2 z-60 flex max-h-[92vh] w-[92vw] max-w-171 -translate-x-1/2 -translate-y-1/2 flex-col gap-2 overflow-y-auto rounded-xl border border-border bg-card p-6 shadow-lg"
 		>
@@ -77,6 +165,12 @@
 					</div>
 				</div>
 
+				{#if nuevaId === ejecucion.id}
+					<p class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200" role="status" data-testid="ejecucion-nueva">
+						Se ejecutó de nuevo con lo que el expediente tiene ahora. Esta es la ejecución nueva; la anterior sigue en el historial.
+					</p>
+				{/if}
+
 				<!-- La palabra con la que terminó el proceso. -->
 				<section class="rounded-lg border border-border px-4 py-3" data-testid="ejecucion-resultado" data-caso={ejecucion.resultado.caso} data-estado={ejecucion.estado}>
 					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Resultado</p>
@@ -89,7 +183,46 @@
 					{#if textoDeMotivos(ejecucion.detalle.motivos)}
 						<p class="mt-2 text-sm text-muted-foreground" data-testid="ejecucion-motivos">{textoDeMotivos(ejecucion.detalle.motivos)}</p>
 					{/if}
-					{#if ejecucion.detalle.faltantes.length > 0}
+					{#if ejecucion.detalle.faltas?.length}
+						<!-- HU 5 de HITL: cada falta con su motivo, cómo está ahora y qué hacer. -->
+						<div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="ejecucion-faltantes">
+							<p class="font-medium">Lo que faltó</p>
+							<ul class="mt-1.5 flex flex-col gap-1.5">
+								{#each ejecucion.detalle.faltas as f, i (i)}
+									{@const hoy = ahora(f)}
+									<li class="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-amber-200 bg-card px-2.5 py-2 dark:border-amber-900" data-testid="falta" data-motivo={f.motivo} data-documento-id={f.documentoId ?? ''}>
+										<span class="min-w-0 flex-1 basis-60">
+											<span class="block text-sm font-medium text-foreground" data-testid="falta-que">
+												{f.tipoNombre ?? f.etiqueta ?? 'Dato'}{#if f.documentoNombre}<span class="font-normal text-muted-foreground">{` · ${f.documentoNombre}`}</span>{/if}
+											</span>
+											<span class="block text-xs text-muted-foreground" data-testid="falta-por-que">
+												{f.campos.length ? `Faltó: ${camposDeFalta(f)}. ` : ''}{f.motivo === 'consulta' ? (f.detalle ?? TEXTO_DE_FALTA.consulta) : TEXTO_DE_FALTA[f.motivo]}
+											</span>
+											{#if hoy}
+												<span class="block text-xs {hoy.resuelto ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-800 dark:text-amber-200'}" data-testid="falta-ahora">{hoy.texto}</span>
+											{/if}
+										</span>
+										<span class="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium {CLASE_DE_FALTA[f.motivo]}" data-testid="falta-motivo">{ETIQUETA_DE_FALTA[f.motivo]}</span>
+										{#if acciones && f.motivo === 'ausente'}
+											<Button size="sm" variant="outline" class="h-7 shrink-0 gap-1.5 px-3" data-testid="falta-cargar" onclick={cargar}>
+												<Upload class="size-3.5" />
+												Cargar documento
+											</Button>
+										{:else if acciones && f.documentoId && presente(f.documentoId)}
+											<Button size="sm" variant="outline" class="h-7 shrink-0 gap-1.5 px-3" data-testid="falta-revisar" onclick={() => revisar(f.documentoId ?? '')}>
+												<ScanSearch class="size-3.5" />
+												Revisar
+											</Button>
+										{/if}
+									</li>
+								{/each}
+							</ul>
+							{#if puedeEjecutar}
+								<p class="mt-2" data-testid="faltantes-ayuda">Cuando lo resuelvas, «Ejecutar de nuevo» (abajo) corre el proceso con lo que el expediente tenga entonces.</p>
+							{/if}
+						</div>
+					{:else if ejecucion.detalle.faltantes.length > 0}
+						<!-- Las ejecuciones de antes de la HU 5 solo traen las faltas en palabras. -->
 						<div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="ejecucion-faltantes">
 							<p class="font-medium">Lo que faltó</p>
 							<ul class="mt-1 list-disc pl-4">
@@ -255,7 +388,21 @@
 					{/if}
 				</section>
 
-				<div class="flex shrink-0 justify-end pt-2">
+				<div class="flex shrink-0 flex-wrap items-center justify-end gap-2 pt-2">
+					{#if errorAlEjecutar}
+						<p class="mr-auto min-w-0 flex-1 basis-60 text-xs text-destructive" role="alert" data-testid="ejecutar-de-nuevo-error">{errorAlEjecutar}</p>
+					{/if}
+					{#if puedeEjecutar}
+						<Button variant={conFaltas ? 'default' : 'outline'} class="gap-1.5" disabled={reejecutando} data-testid="ejecutar-de-nuevo" onclick={ejecutarDeNuevo}>
+							{#if reejecutando}
+								<LoaderCircle class="size-4 animate-spin" />
+								Ejecutando…
+							{:else}
+								<RotateCw class="size-4" />
+								Ejecutar de nuevo
+							{/if}
+						</Button>
+					{/if}
 					<DialogPrimitive.Close>
 						{#snippet child({ props })}
 							<Button {...props} variant="outline">Cerrar</Button>

@@ -3,7 +3,7 @@
  * proceso vive en `$lib/reglas/ejecutar`; esto es lo que nexus_back devuelve después de guardarlo (`GET /ejecuciones`) y cómo se enseña.
  */
 import type { CasoDelResultado } from '$lib/reglas/reglas';
-import type { DetalleDeCorrida, Duplicado, ValorFinalDeCorrida } from '$lib/reglas/ejecutar';
+import type { DetalleDeCorrida, Duplicado, FaltaDeCorrida, MotivoDeFalta, ValorFinalDeCorrida } from '$lib/reglas/ejecutar';
 
 /** Un renglón del historial: lo de la tabla, sin la foto pesada. */
 export type EjecucionResumen = {
@@ -89,3 +89,72 @@ export function valorParaVer(f: Pick<ValorFinalDeCorrida, 'estado' | 'valor'>): 
 	return f.estado === 'sin_valores' ? 'Sin valor (faltó el dato)' : 'Sin conectar';
 }
 
+
+// ── HU 5 de HITL (NEX-622): completar el expediente desde el detalle de una ejecución ──
+
+/** Cómo se llama cada motivo de una falta, en la insignia («Ausente», «Ilegible», «Sin leer», «En duda»: las palabras de la HU). */
+export const ETIQUETA_DE_FALTA: Record<MotivoDeFalta, string> = {
+	ausente: 'Ausente',
+	ilegible: 'Ilegible',
+	sin_leer: 'Sin leer',
+	en_duda: 'En duda',
+	sin_dato: 'No lo trae',
+	consulta: 'Sin respuesta'
+};
+
+/** Qué quiere decir cada motivo, en una frase. */
+export const TEXTO_DE_FALTA: Record<MotivoDeFalta, string> = {
+	ausente: 'El expediente no trae este documento.',
+	ilegible: 'El documento no se pudo leer: no quedó ningún dato.',
+	sin_leer: 'El documento solo se clasificó: todavía no se leen sus datos.',
+	en_duda: 'La extracción no encontró el dato y nadie lo ha revisado.',
+	sin_dato: 'El documento ya se revisó y no trae el dato.',
+	consulta: 'La API no dio el dato.'
+};
+
+/** Los colores de la insignia de cada motivo (clases completas de Tailwind). */
+export const CLASE_DE_FALTA: Record<MotivoDeFalta, string> = {
+	ausente: 'bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-100',
+	ilegible: 'bg-red-100 text-red-800 dark:bg-red-950 dark:text-red-200',
+	sin_leer: 'bg-muted text-muted-foreground',
+	en_duda: 'bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-100',
+	sin_dato: 'bg-muted text-muted-foreground',
+	consulta: 'bg-muted text-muted-foreground'
+};
+
+/** «Nombre, CURP»; con muchos, los primeros y cuántos más. */
+export function camposDeFalta(f: Pick<FaltaDeCorrida, 'campos'>, tope = 4): string {
+	if (f.campos.length <= tope) return f.campos.join(', ');
+	return `${f.campos.slice(0, tope).join(', ')} y ${f.campos.length - tope} más`;
+}
+
+/** Lo que sale de pedir una ejecución: la ejecución guardada, o por qué no se ejecutó. */
+export type SalidaDeEjecutar = { ok: true; ejecucion: EjecucionCompleta } | { ok: false; error: NoSeEjecuto };
+
+/** Corre un proceso sobre un expediente (`POST /api/ejecuciones`) y devuelve lo que salió. No recarga nada: eso lo decide quien llama. */
+export async function ejecutarProceso(expedienteId: string, procesoId: string): Promise<SalidaDeEjecutar> {
+	try {
+		const respuesta = await fetch('/api/ejecuciones', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ expedienteId, procesoId })
+		});
+		const cuerpo = await respuesta.json().catch(() => null);
+		if (respuesta.ok) return { ok: true, ejecucion: cuerpo as EjecucionCompleta };
+		return { ok: false, error: { mensaje: cuerpo?.mensaje ?? 'No se pudo ejecutar el proceso.', codigo: cuerpo?.codigo, duplicados: cuerpo?.duplicados } };
+	} catch {
+		return { ok: false, error: { mensaje: 'No se pudo contactar al servidor. Intenta de nuevo.' } };
+	}
+}
+
+/**
+ * Lo que el detalle de una ejecución puede hacer dentro del expediente (HU 5 de HITL), solo para quien organiza. `cargar` y `revisar` cierran el detalle y
+ * abren la subida o el documento; `volver` lo abre otra vez al terminar. `ejecutar` corre el mismo proceso de nuevo.
+ */
+export type AccionesDeEjecucion = {
+	cargar: (volver: () => void) => void;
+	revisar: (documentoId: string, volver: () => void) => void;
+	/** ¿Ese proceso se ofrece y se puede ejecutar hoy? */
+	puedeEjecutar: (procesoId: string) => boolean;
+	ejecutar: (procesoId: string) => Promise<SalidaDeEjecutar>;
+};

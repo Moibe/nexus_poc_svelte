@@ -95,13 +95,19 @@ export type ValoresDeCampo = {
 	confianza: number | null;
 	pagina: number | null;
 	filas?: Record<string, string | null>[];
+	/** HU 5 de HITL (NEX-622): algún campo de este punto sigue pidiendo revisión (sin valor o con poca confianza, y nadie lo ha revisado). */
+	enDuda?: boolean;
 };
 
 /** Un tipo documental del proceso y lo que el expediente trae de él. `valores` solo hay si es UN documento; por el nombre de cada punto del lienzo. */
 export type DocumentoDeTipo = {
 	tipoId: string;
 	tipoNombre: string;
-	encontrados: { id: string; nombre: string | null; origenTipo: string | null }[];
+	/**
+	 * El primero es el que se usa. HU 5 de HITL (NEX-622): ese trae su `estado` (el de la verificación: `requiere_verificacion`, `no_se_pudo_leer`…;
+	 * `null` si nunca se extrajo); un nexus_back de antes no lo manda.
+	 */
+	encontrados: { id: string; nombre: string | null; origenTipo: string | null; estado?: string | null }[];
 	valores: Record<string, ValoresDeCampo> | null;
 };
 
@@ -189,6 +195,28 @@ export type EvidenciaDeCorrida = {
 	campos: { campo: string; forma: ValoresDeCampo['forma']; valores: string[]; confianza: number | null; pagina: number | null }[];
 };
 
+/**
+ * Por qué faltó algo (HU 5 de HITL, NEX-622): el expediente no trae el documento (`ausente`), el documento no se pudo leer (`ilegible`), todavía no se
+ * ha leído (`sin_leer`: solo se clasificó), el dato está en duda (`en_duda`: la extracción no lo encontró y nadie lo ha revisado), el documento ya
+ * revisado no lo trae (`sin_dato`) o no se pudo consultar una API (`consulta`).
+ */
+export type MotivoDeFalta = 'ausente' | 'ilegible' | 'sin_leer' | 'en_duda' | 'sin_dato' | 'consulta';
+
+/** Una falta de la corrida, para enseñarla con su motivo y lo que se puede hacer (cargar el documento o revisarlo). */
+export type FaltaDeCorrida = {
+	motivo: MotivoDeFalta;
+	tipoId: string | null;
+	tipoNombre: string | null;
+	/** El documento que se usó (el que no se pudo leer, el que está en duda…); `null` si faltó el documento entero o es una consulta. */
+	documentoId: string | null;
+	documentoNombre: string | null;
+	/** Los datos que faltaron, por su nombre en el lienzo; vacío si faltó el documento entero. */
+	campos: string[];
+	/** Solo de una consulta: cómo se llama («Consulta a «Padrón SAT» #1») y por qué no hubo dato. */
+	etiqueta?: string;
+	detalle?: string;
+};
+
 /** Una consulta a una API que hizo la corrida («Consultar API», 2026-12-04): qué se pidió, qué respondió y qué dato se tomó. */
 export type ConsultaDeCorrida = {
 	id: string;
@@ -220,6 +248,8 @@ export type DetalleDeCorrida = {
 	motivos?: string[];
 	/** Lo que faltó, en palabras: un documento que el expediente no trae o un campo que el documento no tiene. */
 	faltantes: string[];
+	/** HU 5 de HITL (NEX-622): lo mismo, con su motivo y de qué documento. Las corridas de antes no lo traen. */
+	faltas?: FaltaDeCorrida[];
 	/** Las consultas a APIs de la corrida (solo si el proceso tiene alguna). */
 	consultas?: ConsultaDeCorrida[];
 };
@@ -555,6 +585,7 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 
 	// La evidencia: por cada tipo del proceso, de qué documento se tomó y qué campos se leyeron (los que tienen cable).
 	const faltantes: string[] = [];
+	const faltas: FaltaDeCorrida[] = [];
 	const evidencia: EvidenciaDeCorrida[] = [];
 	for (const n of nodos) {
 		if (n.type !== NODO_TIPO) continue;
@@ -576,13 +607,37 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 			)
 		];
 		const usaDocumento = aristas.some((a) => a.source === n.id && a.sourceHandle === HANDLE_DOCUMENTO);
-		if (!encontrado && (usados.length > 0 || usaDocumento)) faltantes.push(`${tipo.nombre}: el expediente no trae el documento`);
+		if (!encontrado && (usados.length > 0 || usaDocumento)) {
+			faltantes.push(`${tipo.nombre}: el expediente no trae el documento`);
+			faltas.push({ motivo: 'ausente', tipoId, tipoNombre: tipo.nombre, documentoId: null, documentoNombre: null, campos: usados });
+		}
+		// HU 5 de HITL (NEX-622): por qué falta cada dato. Si el documento no se pudo leer o todavía no se lee, es por el documento entero (una falta con
+		// todos sus datos); si no, el dato está en duda (la extracción no lo encontró y nadie lo ha revisado) o el documento no lo trae.
+		const motivoDelDocumento: MotivoDeFalta | null = !encontrado
+			? null
+			: encontrado.estado === 'no_se_pudo_leer'
+				? 'ilegible'
+				: encontrado.origenTipo === 'clasificacion' || encontrado.estado === null
+					? 'sin_leer'
+					: null;
+		const porMotivo = new Map<MotivoDeFalta, string[]>();
+		const TEXTO_DE_LA_FALTA: Record<'ilegible' | 'sin_leer' | 'en_duda' | 'sin_dato', string> = {
+			ilegible: 'no se pudo leer el documento',
+			sin_leer: 'el documento todavía no se ha leído',
+			en_duda: 'el dato está en duda: la extracción no lo encontró y nadie lo ha revisado',
+			sin_dato: 'el documento no trae el dato'
+		};
 		const campos = usados.map((punto) => {
 			const v = doc?.valores?.[punto];
-			if (encontrado && v && v.valores.length === 0) faltantes.push(`${tipo.nombre} · ${punto}: el documento no trae el dato`);
-			else if (encontrado && !v) faltantes.push(`${tipo.nombre} · ${punto}: el documento no trae el dato`);
+			if (encontrado && (!v || v.valores.length === 0)) {
+				const motivo = motivoDelDocumento ?? (v?.enDuda ? 'en_duda' : 'sin_dato');
+				faltantes.push(`${tipo.nombre} · ${punto}: ${TEXTO_DE_LA_FALTA[motivo as keyof typeof TEXTO_DE_LA_FALTA]}`);
+				porMotivo.set(motivo, [...(porMotivo.get(motivo) ?? []), punto]);
+			}
 			return { campo: punto, forma: v?.forma ?? 'valor', valores: v?.valores ?? [], confianza: v?.confianza ?? null, pagina: v?.pagina ?? null };
 		});
+		for (const [motivo, puntos] of porMotivo)
+			faltas.push({ motivo, tipoId, tipoNombre: tipo.nombre, documentoId: encontrado?.id ?? null, documentoNombre: encontrado?.nombre ?? null, campos: puntos });
 		evidencia.push({ tipoId, tipoNombre: tipo.nombre, documentoId: encontrado?.id ?? null, documentoNombre: encontrado?.nombre ?? null, origenTipo: encontrado?.origenTipo ?? null, campos });
 	}
 
@@ -593,7 +648,10 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 			const d = n.data as DatosNodoConsulta;
 			const c = ev.consultas[n.id] ?? { estado: 'sin_conexion' as const };
 			const etiqueta = nombreDeConsulta(n.id, d);
-			if (c.estado !== 'listo') faltantes.push(`${etiqueta}: ${c.motivo ?? 'no se pudo consultar'}`);
+			if (c.estado !== 'listo') {
+				faltantes.push(`${etiqueta}: ${c.motivo ?? 'no se pudo consultar'}`);
+				faltas.push({ motivo: 'consulta', tipoId: null, tipoNombre: null, documentoId: null, documentoNombre: null, campos: [], etiqueta, detalle: c.motivo ?? 'no se pudo consultar' });
+			}
 			return {
 				id: n.id,
 				etiqueta,
@@ -619,6 +677,7 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 				...(ev.resultado.alerta !== null ? { alerta: ev.resultado.alerta } : {}),
 				...(ev.resultado.motivos.length ? { motivos: ev.resultado.motivos } : {}),
 				faltantes,
+				faltas,
 				...(consultasDeCorrida.length ? { consultas: consultasDeCorrida } : {})
 			}
 		}
