@@ -108,7 +108,8 @@ export const TEXTO_DE_FALTA: Record<MotivoDeFalta, string> = {
 	ilegible: 'El documento no se pudo leer: no quedó ningún dato.',
 	sin_leer: 'El documento solo se clasificó: todavía no se leen sus datos.',
 	en_duda: 'La extracción no encontró el dato y nadie lo ha revisado.',
-	sin_dato: 'El documento ya se revisó y no trae el dato.',
+	// Sin duda pendiente: un campo opcional que la extracción no encontró (no deja renglón) o uno que ya se revisó y se dejó sin valor.
+	sin_dato: 'El documento no trae el dato.',
 	consulta: 'La API no dio el dato.'
 };
 

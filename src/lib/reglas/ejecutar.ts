@@ -197,8 +197,9 @@ export type EvidenciaDeCorrida = {
 
 /**
  * Por qué faltó algo (HU 5 de HITL, NEX-622): el expediente no trae el documento (`ausente`), el documento no se pudo leer (`ilegible`), todavía no se
- * ha leído (`sin_leer`: solo se clasificó), el dato está en duda (`en_duda`: la extracción no lo encontró y nadie lo ha revisado), el documento ya
- * revisado no lo trae (`sin_dato`) o no se pudo consultar una API (`consulta`).
+ * ha leído (`sin_leer`: solo se clasificó), el dato está en duda (`en_duda`: la extracción no lo encontró y nadie lo ha revisado), el documento no
+ * lo trae sin que quede duda (`sin_dato`: un campo opcional que no apareció, o uno que se revisó y se dejó sin valor) o no se pudo consultar una API
+ * (`consulta`).
  */
 export type MotivoDeFalta = 'ausente' | 'ilegible' | 'sin_leer' | 'en_duda' | 'sin_dato' | 'consulta';
 
