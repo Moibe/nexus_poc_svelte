@@ -18,6 +18,10 @@
 	 * «Está bien» (HU 3 de HITL, NEX-620, 2026-12-14): en un campo que pide revisión, si el valor es correcto se da por bueno sin cambiarlo (también uno sin
 	 * valor: el documento no lo trae). No es una corrección; queda quién y cuándo. Escribir otro valor cambia el botón por «Guardar». Cuando ya no queda
 	 * ninguno por revisar, el servidor da el documento por «Revisado».
+	 *
+	 * Con el documento ya «Revisado» (`revisado`; 2026-12-14, Moibe: «que deje de decir «por revisar» cuando ya está Revisado»), nada se presenta como
+	 * pendiente: los campos que pedían revisión siguen arriba, con «Pedía revisión» en vez de «Motivo» y sin el aviso ámbar ni «Está bien» (marcar el
+	 * documento ya dio por buenos sus datos). Se pueden seguir corrigiendo; «Reabrir» los vuelve a poner en duda.
 	 */
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -45,8 +49,11 @@
 		alCorregir,
 		alVerEnDocumento,
 		rutaVista = null,
+		revisado = false,
 		cambiosSinGuardar = $bindable(0)
 	}: {
+		/** El documento ya está «Revisado»: nada se presenta como pendiente (ver el docstring). */
+		revisado?: boolean;
 		/** Si viene, «Ver en el documento» abre el original a un lado con la zona del campo resaltada (en vez de abrirlo en otra pestaña). */
 		alVerEnDocumento?: (campo: Campo) => void;
 		/** El campo que se está viendo en el original, para marcar su enlace. */
@@ -193,9 +200,11 @@
 			{#if motivoRevision}
 				<div class="mb-3 grid grid-cols-2 gap-3" data-testid="campo-corregir-motivo">
 					<div class="border-r border-border pr-3">
-						<p class="text-xs text-muted-foreground">Motivo</p>
+						<p class="text-xs text-muted-foreground">{revisado ? 'Pedía revisión' : 'Motivo'}</p>
 						<p class="mt-0.5 flex items-center gap-1.5 text-sm text-foreground">
-							<TriangleAlert class="size-3.5 shrink-0 fill-amber-300 text-amber-600 dark:fill-amber-400/30 dark:text-amber-300" aria-hidden="true" />
+							{#if !revisado}
+								<TriangleAlert class="size-3.5 shrink-0 fill-amber-300 text-amber-600 dark:fill-amber-400/30 dark:text-amber-300" aria-hidden="true" />
+							{/if}
 							{motivoRevision}
 						</p>
 					</div>
@@ -245,7 +254,7 @@
 						Está bien
 					</span>
 				{:else}
-					{#if motivoRevision && !cambio && !c.revision}
+					{#if motivoRevision && !cambio && !c.revision && !revisado}
 						<!-- HU 3 de HITL: el valor (o su ausencia) es correcto; no cambia nada. -->
 						<Button
 							type="button"
@@ -333,9 +342,13 @@
 	{#if campos.length === 0}
 		<p class="py-10 text-center text-sm text-muted-foreground">Este documento todavía no tiene datos extraídos que revisar.</p>
 	{:else}
-		<p class="mt-3 text-xs leading-relaxed text-muted-foreground">
-			Confirma que el valor extraído sea correcto con «Está bien». En caso de detectar diferencias o errores, actualiza el contenido con la información
-			correspondiente del documento.
+		<p class="mt-3 text-xs leading-relaxed text-muted-foreground" data-testid="corregir-campos-intro">
+			{#if revisado}
+				Este documento ya está revisado. Si algún valor está mal, todavía puedes corregirlo.
+			{:else}
+				Confirma que el valor extraído sea correcto con «Está bien». En caso de detectar diferencias o errores, actualiza el contenido con la información
+				correspondiente del documento.
+			{/if}
 		</p>
 
 		{#if pendientes.length > 0}

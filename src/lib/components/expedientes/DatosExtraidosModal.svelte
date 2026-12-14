@@ -114,8 +114,11 @@
 
 	let vista = $state<'pdf' | 'json' | 'revisar'>('pdf');
 	let datos = $state<Datos | null>(null);
-	/** Cuántos piden revisión hoy (la insignia de la pestaña). */
-	const porRevisar = $derived(datos ? revisionDeCampos(datos.campos).pendientes.length : 0);
+	/**
+	 * Cuántos piden revisión hoy (la insignia de la pestaña). Un documento ya «Revisado» no pide nada aunque tenga campos sin resolver uno por uno
+	 * («Marcar como verificado» da por buenos los datos; Moibe, 2026-12-14: «que deje de decir «por revisar» cuando ya está Revisado»).
+	 */
+	const porRevisar = $derived.by(() => (datos && !estaRevisado(verificacion) ? revisionDeCampos(datos.campos).pendientes.length : 0));
 	const conRevisar = $derived(puedeCorregir && !!datos && Array.isArray(datos.campos) && datos.campos.length > 0);
 	const pestanas = $derived<[typeof vista, string][]>([['pdf', 'PDF'], ['json', 'JSON'], ...(conRevisar ? [['revisar', 'Revisar campos'] as [typeof vista, string]] : [])]);
 
@@ -444,7 +447,8 @@
 							{texto}
 							{#if clave === 'revisar' && porRevisar > 0}
 								<span class="rounded-full bg-amber-100 px-1.5 text-[11px] font-medium text-amber-800 tabular-nums dark:bg-amber-950 dark:text-amber-200" data-testid="datos-por-revisar">
-									{porRevisar}<span class="sr-only"> por revisar</span>
+									<!-- El espacio va como expresión: Svelte 5 quita el que queda al inicio de una etiqueta y el lector de pantalla leía «2por revisar». -->
+									{porRevisar}<span class="sr-only">{' por revisar'}</span>
 								</span>
 							{/if}
 						</button>
@@ -461,7 +465,7 @@
 				{:else if vista === 'revisar' && documento}
 					<div class="max-h-[56vh] overflow-auto pr-1">
 						{#key vueltas}
-							<CorregirCampos bind:this={corregir} bind:cambiosSinGuardar documentoId={documento.id} campos={datos.campos} {alCorregir} alVerEnDocumento={(c) => (rutaVista = c.ruta)} {rutaVista} />
+							<CorregirCampos bind:this={corregir} bind:cambiosSinGuardar documentoId={documento.id} campos={datos.campos} revisado={estaRevisado(verificacion)} {alCorregir} alVerEnDocumento={(c) => (rutaVista = c.ruta)} {rutaVista} />
 						{/key}
 						{#if historial.length > 0}
 							<!-- HU 3 de HITL: «conserva el historial de lo anterior». Plegado: lo de todos los días es revisar, no auditar. -->
