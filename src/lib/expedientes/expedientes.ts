@@ -79,6 +79,9 @@ export type VerificacionDeDocumento = {
 	/** De los campos que SIGUEN pidiendo revisión, cuántos vinieron sin valor y cuántos con confianza menor a su umbral (HU 2 de HITL). Falta en un servidor anterior. */
 	sinValor?: number;
 	confianzaBaja?: number;
+	/** Si se reabrió en su extracción vigente (HU 3 de HITL), cuándo y quién. Falta en un servidor anterior. */
+	reabiertoEn?: string | null;
+	reabiertoPorNombre?: string | null;
 };
 
 /** Lo que dice una extracción que falló, si se puede enseñar: el motivo crudo de un proveedor no (igual que `motivoDeFalla` de datosExtraidos.ts). */
@@ -142,14 +145,23 @@ export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefine
 	const quien = (pre: string) => [v.verificadoPorNombre && `${pre} ${v.verificadoPorNombre}`, v.verificadoEn && `el ${fechaCorta(v.verificadoEn)}`].filter(Boolean).join(' ');
 	const campos = (n: number) => (n === 1 ? '1 campo' : `${n} campos`);
 	switch (v.estado) {
-		case 'requiere_verificacion':
-			return { etiqueta: 'En duda', tono: 'duda', ayuda: `${campos(v.pendientes)} sin valor o con confianza menor a su umbral. Revísalos en Detalle › Revisar campos.` };
+		case 'requiere_verificacion': {
+			// HU 3 de HITL: si alguien lo reabrió, se dice (por eso volvió a pedir revisión).
+			const reabierto = v.reabiertoEn
+				? ` Lo reabrió ${[v.reabiertoPorNombre, `el ${fechaCorta(v.reabiertoEn)}`].filter(Boolean).join(' ')}.`
+				: '';
+			return {
+				etiqueta: 'En duda',
+				tono: 'duda',
+				ayuda: `${campos(v.pendientes)} sin valor o con confianza menor a su umbral. Revísalos en Detalle › Revisar campos.${reabierto}`
+			};
+		}
 		case 'verificado':
 			return {
 				etiqueta: 'Revisado',
 				tono: 'revisado',
 				ayuda: v.porCorrecciones
-					? `Se corrigió todo lo que pedía revisión. Corregido ${quien('por')}.`.replace(' .', '.')
+					? `Se resolvió campo por campo todo lo que pedía revisión${quien('por') ? `: lo último, ${quien('por')}` : ''}.`
 					: `Pedía revisión (${campos(v.solicitados)}). Revisado ${quien('por')}.`.replace(' .', '.')
 			};
 		case 'verificado_sin_solicitud':

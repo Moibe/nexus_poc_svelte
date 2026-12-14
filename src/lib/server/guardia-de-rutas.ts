@@ -49,6 +49,9 @@ const REGLAS: readonly Regla[] = [
 	// Corregir un dato extraído (HU073, 2026-11-26): lo mismo que exige el back (`exigir_organizar`).
 	{ patron: /^\/api\/documentos\/[^/]+\/datos\/correcciones$/, metodos: 'todos', exige: 'organizar' },
 	{ patron: /^\/api\/documentos\/[^/]+\/datos\/verificacion$/, metodos: 'todos', exige: 'organizar' },
+	// «Está bien» por campo y «Reabrir» (HU 3 de HITL, NEX-620): lo mismo que exige el back.
+	{ patron: /^\/api\/documentos\/[^/]+\/datos\/confirmaciones$/, metodos: 'todos', exige: 'organizar' },
+	{ patron: /^\/api\/documentos\/[^/]+\/datos\/reapertura$/, metodos: 'todos', exige: 'organizar' },
 	{ patron: /^\/api\/ejecuciones(\/.*)?$/, metodos: 'escritura', exige: 'organizar' }
 ];
 

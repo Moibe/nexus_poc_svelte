@@ -23,6 +23,11 @@
 	 * Los pendientes uno tras otro (HU 2 de HITL, NEX-619, 2026-12-11): quien lo abre puede pasarle `cola`, los pendientes de su lista. Entonces el título dice
 	 * «Pendiente 2 de 5», el pie ofrece «Siguiente pendiente» y «Marcar como verificado» pasa al siguiente en vez de cerrar; con el último, cierra y lo dice.
 	 *
+	 * «Está bien» y «Reabrir» (HU 3 de HITL, NEX-620, 2026-12-14): tras cada corrección o «Está bien» el detalle vuelve a pedir los datos al servidor, que
+	 * dice el estado del documento (resolver todo lo deja «Revisado») y su historial. Un documento «Revisado» ofrece «Reabrir» en lugar de «Marcar como
+	 * verificado»: vuelve a «En duda» y «Revisar campos» se arma de nuevo con lo que pide revisión. «Historial de la revisión», plegado al final, dice
+	 * quién verificó, reabrió, corrigió o dio por bueno cada cosa.
+	 *
 	 * NEX-614 (2026-11-20): una corrección a mano se conserva cuando el documento se vuelve a extraer. El campo lo dice («corregido; se conservó al volver a
 	 * extraer» y lo que leyó la extracción nueva), y lo que NO se pudo conservar sale como aviso al final, con su motivo (`avisoDeCorreccionesSinTrasladar`).
 	 */
@@ -30,7 +35,9 @@
 	import { invalidateAll } from '$app/navigation';
 	import { SvelteSet } from 'svelte/reactivity';
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Download from '@lucide/svelte/icons/download';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import ScanText from '@lucide/svelte/icons/scan-text';
@@ -43,8 +50,17 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { avisarExito } from '$lib/state/avisos.svelte';
 	import { descargarBlob, descargarPdf, sinExtension } from '$lib/documentos/descargar';
-	import { construirInformeDeDatos, nombreDeCampo, revisionDeCampos, zonaDe, type Campo, type Datos } from '$lib/expedientes/datosExtraidos';
-	import { fechaCorta, textoDeVerificacion, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
+	import {
+		construirInformeDeDatos,
+		fechaHoraDe,
+		nombreDeCampo,
+		revisionDeCampos,
+		textoDeEvento,
+		zonaDe,
+		type Campo,
+		type Datos
+	} from '$lib/expedientes/datosExtraidos';
+	import { estaRevisado, fechaCorta, textoDeVerificacion, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 
 	/**
 	 * `contexto` es de dónde se abrió, para la migaja de arriba («Archivos procesados» por omisión) y, si viene, el expediente que sale en el informe. `detalle` es el documento
@@ -78,7 +94,9 @@
 		const i = cola.findIndex((d) => d.id === id);
 		return lista.find((d) => cola.findIndex((x) => x.id === d.id) > i) ?? lista[0];
 	}
-	const siguiente = $derived(posicionEnCola >= 0 ? siguienteDe(documento?.id) : null);
+	/** Si el abierto es de la lista de pendientes (aunque ya se haya atendido en esta visita: sigue ofreciendo el siguiente). */
+	const enCola = $derived(!!documento && cola.some((d) => d.id === documento!.id));
+	const siguiente = $derived(enCola ? siguienteDe(documento?.id) : null);
 
 	/** «Siguiente pendiente»: guarda antes lo escrito en «Revisar campos» (como «Marcar como verificado») y abre el siguiente, sin cerrar. */
 	async function irAlSiguiente() {
@@ -113,11 +131,38 @@
 	let preguntarAlCerrar = $state(false);
 	let corregidosEnLaSesion = $state(0);
 
-	/** El campo como quedó tras corregirlo: el informe (PDF, JSON) lo enseña ya corregido sin volver a pedir todo. */
+	/**
+	 * El campo como quedó tras corregirlo o darlo por bueno: se enseña al instante y luego se piden otra vez los datos, que traen el estado del documento
+	 * (HU 3 de HITL: resolver todo lo deja «Revisado») y su historial.
+	 */
 	function alCorregir(nuevo: Campo) {
 		if (!datos) return;
 		datos.campos = datos.campos.map((c) => (c.ruta === nuevo.ruta ? { ...c, ...nuevo } : c));
-		corregidosEnLaSesion++;
+		if (nuevo.revision?.como !== 'esta_bien') corregidosEnLaSesion++;
+		void refrescar();
+	}
+
+	/** Vuelve a pedir los datos del documento abierto, sin cambiar de pestaña. Si quedó «Revisado» por sus campos, lo avisa y la lista se pone al día. */
+	let pedidas = 0;
+	async function refrescar() {
+		const doc = documento;
+		if (!doc) return;
+		const esta = ++pedidas;
+		try {
+			const r = await fetch(`/api/documentos/${encodeURIComponent(doc.id)}/datos`);
+			const cuerpo = await r.json().catch(() => null);
+			if (esta !== pedidas || documento?.id !== doc.id || !r.ok || !cuerpo) return;
+			const antes = verificacion;
+			datos = cuerpo as Datos;
+			if (datos.verificacion !== undefined) verificacion = datos.verificacion;
+			if (estaRevisado(verificacion) && !estaRevisado(antes)) {
+				atendidos.add(doc.id);
+				avisarExito('Documento revisado', `«${doc.nombre}» quedó como «Revisado»: ya no queda ningún campo por revisar.`);
+				void invalidateAll();
+			}
+		} catch {
+			// Lo ya enseñado sigue valiendo; la próxima acción vuelve a intentarlo.
+		}
 	}
 
 	function cerrar() {
@@ -206,6 +251,57 @@
 		}
 	}
 
+	/** «Reabrir» (HU 3 de HITL): un documento «Revisado» vuelve a lo que digan sus campos. «Revisar campos» se arma de nuevo con lo que pide revisión. */
+	let reabriendo = $state(false);
+	/** Cambia cada vez que se reabre: «Revisar campos» vuelve a fijar lo que pide revisión. */
+	let vueltas = $state(0);
+	async function reabrir() {
+		const doc = documento;
+		if (!doc || reabriendo || verificando || guardandoTodo) return;
+		errorVerificar = '';
+		if (cambiosSinGuardar > 0) {
+			errorVerificar = 'Primero guarda o descarta lo que escribiste.';
+			return;
+		}
+		reabriendo = true;
+		try {
+			const r = await fetch(`/api/documentos/${encodeURIComponent(doc.id)}/datos/reapertura`, { method: 'POST' });
+			const cuerpo = await r.json().catch(() => null);
+			if (!r.ok || !cuerpo) {
+				errorVerificar =
+					r.status === 409 ? 'Este documento ya no está revisado.' : (cuerpo?.mensaje ?? cuerpo?.detail ?? 'No se pudo reabrir. Intenta de nuevo.');
+				return;
+			}
+			// Los datos de nuevo (con lo que pide revisión y el historial) antes de cambiar la pantalla, para que todo cambie a la vez.
+			const rd = await fetch(`/api/documentos/${encodeURIComponent(doc.id)}/datos`).catch(() => null);
+			const nuevos = rd?.ok ? await rd.json().catch(() => null) : null;
+			const quedo = cuerpo as VerificacionDeDocumento;
+			if (documento?.id === doc.id) {
+				verificacion = quedo;
+				if (nuevos) {
+					datos = nuevos as Datos;
+					vueltas++;
+				}
+			}
+			atendidos.delete(doc.id);
+			const n = quedo.pendientes;
+			avisarExito(
+				'Documento reabierto',
+				quedo.estado === 'requiere_verificacion'
+					? `«${doc.nombre}» volvió a «En duda»: ${n === 1 ? '1 campo pide' : `${n} campos piden`} revisión. Lo anterior se conserva en su historial.`
+					: `«${doc.nombre}» volvió a «Procesado»: ningún campo pide revisión.`
+			);
+			await invalidateAll();
+		} catch {
+			errorVerificar = 'No se pudo contactar al servidor. Revisa tu conexión e intenta de nuevo.';
+		} finally {
+			reabriendo = false;
+		}
+	}
+
+	let historialAbierto = $state(false);
+	const historial = $derived(datos?.historialRevision ?? []);
+
 	function descartarYCerrar() {
 		corregir?.descartarTodo();
 		preguntarAlCerrar = false;
@@ -260,6 +356,7 @@
 		preguntarAlCerrar = false;
 		corregidosEnLaSesion = 0;
 		errorVerificar = '';
+		historialAbierto = false;
 		verificacion = doc?.detalle?.verificacion ?? null;
 		if (!doc) return;
 		let vigente = true;
@@ -270,6 +367,8 @@
 				if (!r.ok || !cuerpo) error = cuerpo?.message ?? cuerpo?.mensaje ?? 'No se pudieron leer los datos del documento.';
 				else {
 					datos = cuerpo as Datos;
+					// HU 3 de HITL: el servidor dice el estado del documento (más al día que el de la lista).
+					if (datos.verificacion !== undefined) verificacion = datos.verificacion;
 					// «Revisar» y «Siguiente pendiente» lo abren en «Revisar campos», si existe para quien mira (sin campos, como «No se pudo leer», se queda en el PDF).
 					if (doc.vista === 'revisar' && puedeCorregir && Array.isArray(datos.campos) && datos.campos.length > 0) vista = 'revisar';
 				}
@@ -361,7 +460,32 @@
 					<p class="py-10 text-center text-sm text-muted-foreground">Cargando…</p>
 				{:else if vista === 'revisar' && documento}
 					<div class="max-h-[56vh] overflow-auto pr-1">
-						<CorregirCampos bind:this={corregir} bind:cambiosSinGuardar documentoId={documento.id} campos={datos.campos} {alCorregir} alVerEnDocumento={(c) => (rutaVista = c.ruta)} {rutaVista} />
+						{#key vueltas}
+							<CorregirCampos bind:this={corregir} bind:cambiosSinGuardar documentoId={documento.id} campos={datos.campos} {alCorregir} alVerEnDocumento={(c) => (rutaVista = c.ruta)} {rutaVista} />
+						{/key}
+						{#if historial.length > 0}
+							<!-- HU 3 de HITL: «conserva el historial de lo anterior». Plegado: lo de todos los días es revisar, no auditar. -->
+							<button
+								type="button"
+								class="mt-4 flex w-full items-center gap-2 rounded-md py-1 text-left text-sm font-medium text-foreground hover:text-primary"
+								aria-expanded={historialAbierto}
+								data-testid="historial-revision"
+								onclick={() => (historialAbierto = !historialAbierto)}
+							>
+								<ChevronDown class="size-4 shrink-0 transition-transform {historialAbierto ? '' : '-rotate-90'}" aria-hidden="true" />
+								Historial de la revisión ({historial.length})
+							</button>
+							{#if historialAbierto}
+								<ol class="mt-1 flex flex-col border-l border-border pl-3" data-testid="historial-revision-lista">
+									{#each historial as e, i (i)}
+										<li class="py-1.5 text-xs" data-testid="historial-evento" data-accion={e.accion}>
+											<p class="text-foreground">{textoDeEvento(e)}</p>
+											{#if e.en}<p class="text-muted-foreground tabular-nums">{fechaHoraDe(e.en)}</p>{/if}
+										</li>
+									{/each}
+								</ol>
+							{/if}
+						{/if}
 					</div>
 				{:else if vista === 'json'}
 					<pre class="mt-3 max-h-[50vh] overflow-auto rounded-lg border border-border bg-muted/40 p-3 text-xs leading-relaxed text-foreground" data-testid="json-datos-extraidos">{json}</pre>
@@ -468,19 +592,35 @@
 							</Button>
 						{/if}
 					{/if}
-					<!-- Da por verificado el documento entero (guarda antes lo escrito). Con campos sin corregir, quien lo pulsa los da por buenos. -->
-					<Button
-						type="button"
-						variant="outline"
-						class="h-9.5 gap-2 px-4"
-						data-testid="marcar-verificado"
-						disabled={verificando || guardandoTodo}
-						title={porRevisar > 0 ? `Da por buenos los ${porRevisar === 1 ? 'datos; 1 campo pide' : `datos; ${porRevisar} campos piden`} revisión` : 'Ningún campo pide revisión: quedará como «Revisado»'}
-						onclick={marcarVerificado}
-					>
-						{#if verificando}<LoaderCircle class="size-4 animate-spin" />{:else}<BadgeCheck class="size-4" />{/if}
-						Marcar como verificado
-					</Button>
+					{#if estaRevisado(verificacion)}
+						<!-- HU 3 de HITL: ya está «Revisado»; reabrirlo lo devuelve a lo que digan sus campos, sin borrar lo anterior. -->
+						<Button
+							type="button"
+							variant="outline"
+							class="h-9.5 gap-2 px-4"
+							data-testid="reabrir"
+							disabled={reabriendo || guardandoTodo}
+							title="Vuelve a «En duda» si algún campo pedía revisión; lo revisado antes se conserva en el historial"
+							onclick={reabrir}
+						>
+							{#if reabriendo}<LoaderCircle class="size-4 animate-spin" />{:else}<RotateCcw class="size-4" />{/if}
+							Reabrir
+						</Button>
+					{:else}
+						<!-- Da por verificado el documento entero (guarda antes lo escrito). Con campos sin corregir, quien lo pulsa los da por buenos. -->
+						<Button
+							type="button"
+							variant="outline"
+							class="h-9.5 gap-2 px-4"
+							data-testid="marcar-verificado"
+							disabled={verificando || guardandoTodo}
+							title={porRevisar > 0 ? `Da por buenos los ${porRevisar === 1 ? 'datos; 1 campo pide' : `datos; ${porRevisar} campos piden`} revisión` : 'Ningún campo pide revisión: quedará como «Revisado»'}
+							onclick={marcarVerificado}
+						>
+							{#if verificando}<LoaderCircle class="size-4 animate-spin" />{:else}<BadgeCheck class="size-4" />{/if}
+							Marcar como verificado
+						</Button>
+					{/if}
 					<Button type="button" class="h-9.5 gap-2 px-4" data-testid="guardar-y-cerrar" disabled={guardandoTodo || verificando} onclick={guardarYCerrar}>
 						{#if guardandoTodo}<LoaderCircle class="size-4 animate-spin" />{/if}
 						Guardar y cerrar
