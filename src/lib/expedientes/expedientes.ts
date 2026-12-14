@@ -60,8 +60,8 @@ export type DocumentoDeExpediente = {
  *  - `verificado_sin_solicitud` → «Revisado» también (la ayuda dice que nada lo pedía);
  *  - `sin_pendientes` → «Procesado»: nada lo pide y nadie lo ha verificado;
  *  - `no_se_pudo_leer` → «No se pudo leer»: se intentó extraer y no quedó ningún dato (`motivo`, si la extracción falló y lo dijo).
- * Sin ningún intento de extracción viene `null` y la pantalla pone una raya. «Descartado» llegará con la HU 4 (hoy «Quitar» saca el documento del
- * expediente y ya no hay renglón que marcar). Volver a extraer el documento lo deja sin verificar.
+ * Sin ningún intento de extracción viene `null` y la pantalla pone una raya. «Descartado» (HU 4 de HITL) no es un estado de aquí: un descartado ya no está
+ * entre los documentos del expediente, va aparte (`descartados`). Volver a extraer el documento lo deja sin verificar.
  */
 export type EstadoDeVerificacion = 'requiere_verificacion' | 'verificado' | 'verificado_sin_solicitud' | 'sin_pendientes' | 'no_se_pudo_leer';
 
@@ -181,15 +181,91 @@ export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefine
  * El estado del EXPEDIENTE (HU 1 de HITL): «Con dudas» si algún documento está «En duda» o «No se pudo leer»; si no, «Listo». Un expediente sin
  * documentos, o sin ninguno que se haya intentado extraer, no dice nada (`null`). Los documentos que nunca se intentaron extraer no cuentan.
  */
-export function estadoDeExpediente(documentos: Pick<DocumentoDeExpediente, 'verificacion'>[]): { etiqueta: 'Listo' | 'Con dudas'; conDudas: number; ayuda: string } | null {
-	// Sin documentos, o si de ninguno se ha intentado extraer nada, no hay de qué decir «Listo».
-	if (!Array.isArray(documentos) || !documentos.some((d) => d.verificacion)) return null;
-	const enDuda = documentos.filter((d) => d.verificacion?.estado === 'requiere_verificacion').length;
-	const sinLeer = documentos.filter((d) => d.verificacion?.estado === 'no_se_pudo_leer').length;
-	const conDudas = enDuda + sinLeer;
+export function estadoDeExpediente(documentos: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado'>[]): { etiqueta: 'Listo' | 'Con dudas'; conDudas: number; ayuda: string } | null {
+	// Sin documentos, o si de ninguno se ha intentado extraer nada (ni hay un tipo repetido), no hay de qué decir «Listo».
+	if (!Array.isArray(documentos) || !documentos.some((d) => d.verificacion || d.duplicado)) return null;
+	const conDudas = documentos.filter(requiereRevisionEnExpediente).length;
 	if (conDudas === 0) return { etiqueta: 'Listo', conDudas: 0, ayuda: 'Ningún documento está en duda ni quedó sin leer.' };
-	const partes = [enDuda ? `${enDuda} en duda` : '', sinLeer ? `${sinLeer} que no se ${sinLeer === 1 ? 'pudo' : 'pudieron'} leer` : ''].filter(Boolean);
-	return { etiqueta: 'Con dudas', conDudas, ayuda: `${conDudas === 1 ? 'Un documento necesita' : `${conDudas} documentos necesitan`} revisión: ${partes.join(' y ')}.` };
+	return {
+		etiqueta: 'Con dudas',
+		conDudas,
+		ayuda: `${conDudas === 1 ? 'Un documento necesita' : `${conDudas} documentos necesitan`} revisión: ${desgloseDeRevision(documentos).join(' y ')}.`
+	};
+}
+
+/**
+ * ¿El documento necesita que alguien lo atienda DENTRO del expediente? Lo de `requiereRevision` y, además (HU 4 de HITL, NEX-621), ser de un tipo documental
+ * repetido: el tipo admite uno solo y el expediente trae más de uno, así que alguien tiene que elegir cuál se usa.
+ */
+export const requiereRevisionEnExpediente = (d: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado'>): boolean => d.duplicado === true || requiereRevision(d.verificacion);
+
+/**
+ * Las partes del aviso «N documentos necesitan revisión», cada documento contado una vez: primero el tipo repetido (es lo que hay que decidir antes), luego
+ * los que no se pudieron leer y luego los que están en duda por sus campos. Ej.: `['2 con tipo documental repetido', '1 en duda']`.
+ */
+export function desgloseDeRevision(documentos: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado'>[]): string[] {
+	const repetidos = documentos.filter((d) => d.duplicado === true).length;
+	const resto = documentos.filter((d) => d.duplicado !== true);
+	const sinLeer = resto.filter((d) => d.verificacion?.estado === 'no_se_pudo_leer').length;
+	const enDuda = resto.filter((d) => d.verificacion?.estado === 'requiere_verificacion').length;
+	return [
+		repetidos ? `${repetidos} con tipo documental repetido` : '',
+		enDuda ? `${enDuda} en duda` : '',
+		sinLeer ? `${sinLeer} que no se ${sinLeer === 1 ? 'pudo' : 'pudieron'} leer` : ''
+	].filter(Boolean);
+}
+
+/** La ayuda del estado de un documento de tipo repetido: qué pasa y dónde se decide. */
+export function ayudaDeTipoRepetido(tipo: string | null | undefined): string {
+	return `Tipo documental repetido: el expediente trae más de un documento${tipo ? ` de «${tipo}»` : ' de este tipo'} y ese tipo admite uno solo. Elige cuál se usa en Detalle; los demás quedan descartados.`;
+}
+
+// ── Descartados (HU 4 de HITL, NEX-621; migración 0030 del back) ─────────────────────────────────────────────────────────────────────
+
+/** Por qué salió un documento del expediente: alguien lo descartó, se eligió otro de su mismo tipo, o se subió otro archivo en su lugar. */
+export type TipoDeDescarte = 'manual' | 'otro_elegido' | 'reemplazado';
+export type Descarte = {
+	tipo: TipoDeDescarte;
+	motivo: string | null;
+	descartadoEn: string | null;
+	descartadoPor: string | null;
+	descartadoPorNombre: string | null;
+	/** Con `otro_elegido`, el que se usa; con `reemplazado`, el archivo nuevo. */
+	aFavorDe: { id: string; nombre: string | null } | null;
+};
+/** Un documento que SALIÓ del expediente y sigue a la vista: no cuenta para el estado, los procesos ni el tipo repetido, y se puede devolver. */
+export type DocumentoDescartado = DocumentoDeExpediente & { descarte: Descarte };
+
+/** El tope del motivo de un descarte: el mismo que impone nexus_back. */
+export const MAX_MOTIVO_DESCARTE = 500;
+
+/** Lo que dice el renglón de un descartado: por qué salió y quién lo decidió, cuándo. */
+export function textoDeDescarte(d: Pick<DocumentoDescartado, 'descarte'>): { porque: string; quien: string } {
+	const x = d.descarte;
+	const otro = x.aFavorDe?.nombre ? `«${x.aFavorDe.nombre}»` : 'otro documento';
+	const porque =
+		x.tipo === 'otro_elegido' ? `Se usa ${otro} en su lugar` : x.tipo === 'reemplazado' ? `Se reemplazó por ${otro}` : x.motivo ? `Motivo: ${x.motivo}` : 'Se descartó sin motivo';
+	const quien = ['Descartado', x.descartadoPorNombre && `por ${x.descartadoPorNombre}`, x.descartadoEn && `el ${fechaCorta(x.descartadoEn)}`].filter(Boolean).join(' ');
+	return { porque, quien };
+}
+
+/** El aviso verde tras volver a procesar un documento (`clasificacion` y `extraccion` como los devuelve nexus_back). */
+export function avisoDeReproceso(nombre: string, r: { clasificacion?: { estado?: string; tipo?: { nombre?: string | null } | null } | null; extraccion?: { estado?: string } | null }): { titulo: string; cuerpo: string; bien: boolean } {
+	const tipo = r.clasificacion?.tipo?.nombre;
+	switch (r.extraccion?.estado) {
+		case 'extraido':
+			return { titulo: 'Documento procesado', cuerpo: `«${nombre}» se volvió a procesar${tipo ? ` como «${tipo}»` : ''} y ya tiene sus datos.`, bien: true };
+		case 'no_reconocido':
+			return { titulo: 'Procesado, sin datos reconocidos', cuerpo: `«${nombre}» se volvió a procesar, pero no se reconocieron sus campos. Puedes reemplazar el archivo o descartarlo.`, bien: false };
+		case 'sin_tipo':
+			return { titulo: 'Sigue sin tipo documental', cuerpo: `«${nombre}» se volvió a clasificar y no corresponde a ninguno de los tipos documentales activos de tu organización.`, bien: false };
+		case 'tipo_no_activo':
+			return { titulo: 'El tipo no está activo', cuerpo: `«${nombre}» es${tipo ? ` «${tipo}»` : ' de un tipo'} que está desactivado o en edición. Actívalo en Configuración y vuelve a intentarlo.`, bien: false };
+		case 'sin_procesador':
+			return { titulo: 'Al tipo le falta configuración', cuerpo: `${tipo ? `«${tipo}»` : 'Su tipo documental'} todavía no tiene con qué extraer datos. Revísalo en Configuración.`, bien: false };
+		default:
+			return { titulo: 'No se pudo leer otra vez', cuerpo: `«${nombre}» se volvió a procesar y la extracción no dejó datos. Puedes reemplazar el archivo o descartarlo.`, bien: false };
+	}
 }
 
 /** Un tipo documental del que un expediente trae DOS O MÁS documentos, con esos documentos (nexus_back lo llama `duplicados`; en pantalla, «tipo documental repetido»). */
@@ -241,6 +317,8 @@ export type TipoDeDocumento = {
 export type ExpedienteConDocumentos = Expediente & {
 	documentos: DocumentoDeExpediente[];
 	duplicados: DuplicadoDeTipo[];
+	/** Los que salieron del expediente y siguen a la vista (HU 4 de HITL), del más reciente al más viejo. Vacío con un servidor anterior. */
+	descartados?: DocumentoDescartado[];
 };
 
 /** El tope del nombre: el mismo que impone nexus_back (`servicios/expedientes.py`). */

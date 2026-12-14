@@ -33,6 +33,7 @@
 	 */
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import { invalidateAll } from '$app/navigation';
+	import type { Snippet } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -70,8 +71,14 @@
 	let {
 		documento = $bindable(),
 		puedeCorregir = false,
-		cola = []
+		cola = [],
+		acciones
 	}: {
+		/**
+		 * Lo que se puede hacer con el documento desde donde se abrió (HU 4 de HITL, NEX-621: en el expediente, resolver su tipo repetido, volver a procesarlo,
+		 * reemplazarlo o descartarlo). Va entre la cabecera y las pestañas.
+		 */
+		acciones?: Snippet<[DocumentoAbierto]>;
 		/** `vista: 'revisar'` lo abre en «Revisar campos» (si quien mira puede corregir y hay campos; si no, en el PDF). */
 		documento: DocumentoAbierto | null;
 		/** Si quien mira puede corregir datos (su rol organiza): sin esto no ve «Revisar campos». El servidor lo exige igual. */
@@ -428,6 +435,10 @@
 					</DialogPrimitive.Description>
 				</div>
 			</div>
+
+			{#if acciones && documento}
+				<div class="max-h-[40%] shrink-0 overflow-y-auto pb-3" data-testid="datos-acciones">{@render acciones(documento)}</div>
+			{/if}
 
 			<!-- Dos pestañas: el PDF (lo que diría el informe) y el JSON. Sin datos no hay nada que cambiar. -->
 			{#if datos}

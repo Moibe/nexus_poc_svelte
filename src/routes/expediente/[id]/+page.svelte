@@ -48,6 +48,12 @@
 	 * tarjeta. Pregunta antes con la confirmación de la casa (`ConfirmarAccion`). Sacarlo NO borra el archivo: sigue siendo de la organización
 	 * (en Archivos procesados) y en otros expedientes donde esté; si era el único, vuelve al void. El historial de Ejecuciones no cambia.
 	 *
+	 * **Descartar, devolver y resolver dudas (HU 4 de HITL, NEX-621, 2026-12-14; Moibe: «si, adelante»).** «Quitar» pasó a ser «Descartar»: pide un
+	 * motivo opcional, y el documento sale de la lista y de las cuentas (estado, procesos, tipo repetido) pero queda a la vista en «Descartados», con
+	 * quién, cuándo y por qué, y con «Devolver». En el detalle de un documento, quien organiza tiene además `ResolverDuda`: si es de un tipo documental
+	 * repetido, elegir cuál se usa (los demás se descartan a favor de ese); si no se pudo leer, volver a procesarlo o reemplazar el archivo. El aviso de
+	 * «necesitan revisión» cuenta también los de tipo repetido.
+	 *
 	 * **Ejecutar un proceso (2026-11-06, Moibe: «Ejecuciones ahora existirá dentro del Expediente [...] solo tenemos que escoger el proceso y darle Play.
 	 * Ubícalo en un lugar que tú consideres apropiado»).** Debajo del encabezado y antes de los avisos y los documentos va `EjecutarProceso`: un selector con
 	 * los procesos activos y el botón Play, que corre el proceso con los datos de los documentos de ESTE expediente y enseña el resultado ahí mismo. Es una
@@ -78,12 +84,14 @@
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Folder from '@lucide/svelte/icons/folder';
 	import MessageSquareText from '@lucide/svelte/icons/message-square-text';
 	import Play from '@lucide/svelte/icons/play';
+	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Upload from '@lucide/svelte/icons/upload';
 
 	import ConversacionBusqueda from '$lib/components/busqueda/ConversacionBusqueda.svelte';
@@ -91,6 +99,7 @@
 	import DatosExtraidosModal from '$lib/components/expedientes/DatosExtraidosModal.svelte';
 	import EjecutarProceso from '$lib/components/expedientes/EjecutarProceso.svelte';
 	import HistorialDeEjecuciones from '$lib/components/expedientes/HistorialDeEjecuciones.svelte';
+	import ResolverDuda from '$lib/components/expedientes/ResolverDuda.svelte';
 	import OrdenarMenu from '$lib/components/expedientes/OrdenarMenu.svelte';
 	import SubirArchivosModal from '$lib/components/expedientes/SubirArchivosModal.svelte';
 	import AlternarVista from '$lib/components/expedientes/AlternarVista.svelte';
@@ -100,16 +109,20 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { ConfirmarAccion } from '$lib/components/ui/confirmar/index.js';
 	import { nuevoEstadoDeConversacion, preguntasDelExpediente } from '$lib/busqueda/busqueda';
-		import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
-		import {
+	import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
+	import {
 		archivosRepetidos,
 		COOKIE_VISTA_DOCUMENTOS,
+		desgloseDeRevision,
 		estadoDeExpediente,
+		MAX_MOTIVO_DESCARTE,
 		normalizar,
 		OPCIONES_ORDEN_DOCUMENTOS,
 		ordenarDocumentos,
-		requiereRevision,
+		requiereRevisionEnExpediente,
+		textoDeDescarte,
 		type DocumentoDeExpediente,
+		type DocumentoDescartado,
 		type OrdenDocumentos,
 		type VistaExpedientes
 	} from '$lib/expedientes/expedientes';
@@ -204,22 +217,28 @@
 	}
 	/**
 	 * Los documentos que necesitan revisión («En duda» o «No se pudo leer»; HU 2 de HITL, NEX-619), en el orden elegido (sin el filtro del buscador: el aviso
-	 * cuenta los del expediente entero). «Revisar» abre el primero y el detalle sigue con los demás.
+	 * cuenta los del expediente entero). «Revisar» abre el primero y el detalle sigue con los demás. Desde la HU 4 (NEX-621) también los de un tipo documental
+	 * repetido: hasta elegir cuál se usa, los procesos que usan ese tipo no se ejecutan.
 	 */
-	const pendientes = $derived(ordenarDocumentos(expediente.documentos, orden).filter((d) => requiereRevision(d.verificacion)));
+	const pendientes = $derived(ordenarDocumentos(expediente.documentos, orden).filter(requiereRevisionEnExpediente));
 	const colaDePendientes = $derived(pendientes.map(abrible));
 	const desgloseDePendientes = $derived.by(() => {
-		const enDuda = pendientes.filter((d) => d.verificacion?.estado === 'requiere_verificacion').length;
-		const sinLeer = pendientes.length - enDuda;
-		const partes = [enDuda ? `${enDuda} en duda` : '', sinLeer ? `${sinLeer} que no se ${sinLeer === 1 ? 'pudo' : 'pudieron'} leer` : ''].filter(Boolean);
-		return `${partes.join(' y ').replace(/^./, (c) => c.toUpperCase())}. «Revisar» los abre uno tras otro.`;
+		const partes = desgloseDeRevision(pendientes);
+		const juntas = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}` : (partes[0] ?? '');
+		return `${juntas.replace(/^./, (c) => c.toUpperCase())}. «Revisar» los abre uno tras otro.`;
 	});
+	/** El grupo de tipo repetido en el que está un documento, si está en uno: el detalle ofrece elegir cuál se usa. */
+	const repetidoDe = (id: string) => expediente.duplicados.find((g) => g.documentos.some((d) => d.id === id)) ?? null;
+	/** Los descartados (HU 4 de HITL): fuera de la lista y de las cuentas, a la vista en su sección, con quién y cuándo. */
+	const descartados = $derived<DocumentoDescartado[]>(expediente.descartados ?? []);
+	let verDescartados = $state(false);
 	function revisarPendientes() {
 		if (pendientes.length) datosDe = { ...abrible(pendientes[0]), vista: 'revisar' };
 	}
 	function pedirQuitar(documento: DocumentoDeExpediente) {
 		aviso = null;
 		error = '';
+		motivoDescarte = '';
 		aQuitar = documento;
 	}
 	let subida = $state(false);
@@ -227,39 +246,77 @@
 	let datosDe = $state<{ id: string; nombre: string; contexto?: string; detalle?: DocumentoDeExpediente; vista?: 'revisar' } | null>(null);
 	let aviso = $state<{ testid: string; titulo: string; cuerpo: string } | null>(null);
 	let error = $state('');
-	/** El documento que se va a quitar, mientras la confirmación está abierta. */
+	/** El documento que se va a descartar, mientras la confirmación está abierta. */
 	let aQuitar = $state<DocumentoDeExpediente | null>(null);
-	/** El que se está quitando (su botón gira). */
+	/** El motivo (opcional) que se escribe en la confirmación. */
+	let motivoDescarte = $state('');
+	/** El que se está descartando (su botón gira). */
 	let quitando = $state<string | null>(null);
+	/** El descartado que se está devolviendo. */
+	let devolviendo = $state<string | null>(null);
 
-	async function quitar(documento: DocumentoDeExpediente) {
+	const rutaDelDocumento = (id: string) => `/api/expedientes/${encodeURIComponent(expediente.id)}/documentos/${encodeURIComponent(id)}`;
+
+	/**
+	 * Descartar (HU 4 de HITL, NEX-621; antes «Quitar»): sale del expediente y de sus cuentas, pero queda a la vista en «Descartados» con quién, cuándo y el
+	 * motivo, y se puede devolver. El archivo no se borra.
+	 */
+	async function quitar(documento: DocumentoDeExpediente, motivo: string) {
 		if (quitando) return;
 		quitando = documento.id;
 		aviso = null;
 		error = '';
 		try {
-			const r = await fetch(
-				`/api/expedientes/${encodeURIComponent(expediente.id)}/documentos/${encodeURIComponent(documento.id)}`,
-				{ method: 'DELETE' }
-			);
+			const r = await fetch(`${rutaDelDocumento(documento.id)}/descarte`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ motivo: motivo.trim() || undefined })
+			});
 			const datos = await r.json().catch(() => null);
 			if (!r.ok) {
-				error = `No se pudo quitar «${documento.nombreOriginal}»: ${mensajeDeFallo(datos, r.status, 'al quitar')}`;
-				// Si ya no estaba (otra persona lo quitó), la página se pone al día para que deje de mostrarlo.
+				error = `No se pudo descartar «${documento.nombreOriginal}»: ${mensajeDeFallo(datos, r.status, 'al descartar')}`;
+				// Si ya no estaba (otra persona lo descartó), la página se pone al día para que deje de mostrarlo.
 				if (r.status === 404) await invalidateAll();
 				return;
 			}
 			// El documento YA salió: el aviso se pone antes de recargar, y si recargar fallara seguiría siendo verdad.
 			aviso = {
-				testid: 'documento-quitado-del-expediente',
-				titulo: 'Documento quitado',
-				cuerpo: `«${documento.nombreOriginal}» ya no está en «${expediente.nombre}». El archivo no se borró: sigue en Archivos procesados.`
+				testid: 'documento-descartado',
+				titulo: 'Documento descartado',
+				cuerpo: `«${documento.nombreOriginal}» salió de «${expediente.nombre}» y quedó en «Descartados». El archivo no se borró: puedes devolverlo.`
 			};
 			await invalidateAll();
 		} catch {
 			error = 'No se pudo contactar al servidor. Revisa tu conexión e intenta de nuevo.';
 		} finally {
 			quitando = null;
+		}
+	}
+
+	/** «Devolver»: el descartado vuelve al expediente con la fecha y la persona de entrada que tenía. */
+	async function devolver(documento: DocumentoDescartado) {
+		if (devolviendo) return;
+		devolviendo = documento.id;
+		aviso = null;
+		error = '';
+		try {
+			const r = await fetch(`${rutaDelDocumento(documento.id)}/devolucion`, { method: 'POST' });
+			const datos = await r.json().catch(() => null);
+			if (!r.ok) {
+				error = `No se pudo devolver «${documento.nombreOriginal}»: ${mensajeDeFallo(datos, r.status, 'al devolverlo')}`;
+				if (r.status === 404) await invalidateAll();
+				return;
+			}
+			aviso = {
+				testid: 'documento-devuelto',
+				titulo: 'Documento devuelto',
+				cuerpo: `«${documento.nombreOriginal}» volvió a «${expediente.nombre}» y cuenta otra vez para su estado y sus procesos.`
+			};
+			await invalidateAll();
+		} catch {
+			error = 'No se pudo contactar al servidor. Revisa tu conexión e intenta de nuevo.';
+		} finally {
+			devolviendo = null;
 		}
 	}
 
@@ -456,10 +513,57 @@
 							reservarDuplicado={conDuplicado}
 							alQuitar={data.puedeOrganizar ? () => pedirQuitar(documento) : undefined}
 							quitando={quitando === documento.id}
+							etiquetaQuitar="Descartar"
+							testidQuitar="descartar-del-expediente"
+							ayudaQuitar="Descartar «{documento.nombreOriginal}» de este expediente"
 						/>
 					</li>
 				{/each}
 			</ul>
+		{/if}
+
+		<!-- Los descartados (HU 4 de HITL, NEX-621): plegados al final, con por qué salieron, quién y cuándo, y «Devolver» para quien organiza. -->
+		{#if descartados.length > 0}
+			<section class="mt-6 border-t border-border pt-3" data-testid="descartados">
+				<button
+					type="button"
+					class="flex items-center gap-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+					aria-expanded={verDescartados}
+					aria-controls="lista-descartados"
+					onclick={() => (verDescartados = !verDescartados)}
+					data-testid="descartados-alternar"
+				>
+					<ChevronDown class="size-4 transition-transform {verDescartados ? '' : '-rotate-90'}" aria-hidden="true" />
+					Descartados ({descartados.length})
+				</button>
+				{#if verDescartados}
+					<ul id="lista-descartados" class="mt-2 flex flex-col divide-y divide-border rounded-lg border border-border bg-card" data-testid="lista-descartados">
+						{#each descartados as d (d.id)}
+							{@const t = textoDeDescarte(d)}
+							<li class="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3 py-2.5" data-testid="descartado" data-documento-id={d.id}>
+								<div class="min-w-0 flex-1 basis-64">
+									<p class="truncate text-sm text-foreground" title={d.nombreOriginal}>{d.nombreOriginal}</p>
+									<p class="text-xs text-muted-foreground"><span data-testid="descartado-porque">{t.porque}</span> · <span data-testid="descartado-quien">{t.quien}</span></p>
+								</div>
+								{#if data.puedeOrganizar}
+									<Button
+										variant="outline"
+										size="sm"
+										class="h-7 gap-1.5 px-3"
+										disabled={devolviendo !== null}
+										onclick={() => devolver(d)}
+										data-testid="devolver-descartado"
+										aria-label="Devolver «{d.nombreOriginal}» al expediente"
+									>
+										<RotateCcw class="size-3.5 {devolviendo === d.id ? 'animate-spin' : ''}" />
+										Devolver
+									</Button>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</section>
 		{/if}
 	</div>
 
@@ -517,20 +621,50 @@
 	</div>
 </div>
 
-<DatosExtraidosModal bind:documento={datosDe} puedeCorregir={data.puedeOrganizar} cola={colaDePendientes} />
+<!-- En el detalle, quien organiza resuelve las dudas del documento ahí mismo (HU 4 de HITL, NEX-621). -->
+{#snippet resolver(abierto: { id: string })}
+	{@const documento = expediente.documentos.find((d) => d.id === abierto.id)}
+	{#if documento}
+		<ResolverDuda
+			{documento}
+			expediente={{ id: expediente.id, nombre: expediente.nombre }}
+			repetido={repetidoDe(documento.id)}
+			alTerminar={async (dicho) => {
+				aviso = dicho;
+				error = '';
+				datosDe = null;
+				await invalidateAll();
+			}}
+		/>
+	{/if}
+{/snippet}
+<DatosExtraidosModal bind:documento={datosDe} puedeCorregir={data.puedeOrganizar} cola={colaDePendientes} acciones={data.puedeOrganizar ? resolver : undefined} />
 
-<!-- Antes de sacar un documento del expediente: dice que el archivo NO se borra. -->
+<!-- Antes de descartar un documento: dice que el archivo NO se borra y que se puede devolver; el motivo es opcional. -->
 <ConfirmarAccion
 	abierto={aQuitar !== null}
-	titulo="Quitar el documento del expediente"
-	mensaje={aQuitar ? `«${aQuitar.nombreOriginal}» saldrá de «${expediente.nombre}». El archivo no se borra: sigue en Archivos procesados.` : ''}
-	etiquetaConfirmar="Quitar"
+	titulo="Descartar el documento"
+	mensaje={aQuitar
+		? `«${aQuitar.nombreOriginal}» saldrá de «${expediente.nombre}» y quedará en «Descartados», con tu nombre y la fecha. El archivo no se borra y lo puedes devolver.`
+		: ''}
+	etiquetaConfirmar="Descartar"
 	onConfirmar={() => {
 		const documento = aQuitar;
-		if (documento) void quitar(documento);
+		if (documento) void quitar(documento, motivoDescarte);
 	}}
 	onCerrar={() => (aQuitar = null)}
-/>
+>
+	<label class="block text-xs text-muted-foreground" for="motivo-descarte-pagina">Motivo (opcional)</label>
+	<input
+		id="motivo-descarte-pagina"
+		type="text"
+		maxlength={MAX_MOTIVO_DESCARTE}
+		bind:value={motivoDescarte}
+		placeholder="Por ejemplo: es de otro cliente"
+		class="mt-1 h-9 w-full rounded-md border border-border bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+		data-testid="motivo-descarte"
+	/>
+</ConfirmarAccion>
 
 <SubirArchivosModal
 	bind:open={subida}

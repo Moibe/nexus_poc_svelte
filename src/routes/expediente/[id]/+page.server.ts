@@ -22,7 +22,7 @@
 import { error } from '@sveltejs/kit';
 
 import type { ProcesoOfrecido } from '$lib/ejecuciones/ejecuciones';
-import { COOKIE_VISTA_DOCUMENTOS, vistaDeDocumentos, type DuplicadoDeTipo, type ExpedienteConDocumentos } from '$lib/expedientes/expedientes';
+import { COOKIE_VISTA_DOCUMENTOS, vistaDeDocumentos, type DocumentoDescartado, type DuplicadoDeTipo, type ExpedienteConDocumentos } from '$lib/expedientes/expedientes';
 import { leerHistorialDeExpediente, leerProcesosOfrecidos } from '$lib/server/ejecuciones';
 import { leerDeNexus, listaDe } from '$lib/server/expediente';
 import { tenantDe } from '$lib/server/nexus';
@@ -49,7 +49,9 @@ export const load: PageServerLoad = async ({ cookies, locals, params, url }) => 
 		expediente: {
 			...cuerpo,
 			documentos: listaDe(cuerpo, 'documentos'),
-			duplicados: listaDe<DuplicadoDeTipo>(cuerpo, 'duplicados')
+			duplicados: listaDe<DuplicadoDeTipo>(cuerpo, 'duplicados'),
+			// Los descartados (HU 4 de HITL, NEX-621): fuera de la lista y de las cuentas, con quién y cuándo; se pueden devolver. Un servidor anterior no los manda.
+			descartados: listaDe<DocumentoDescartado>(cuerpo, 'descartados')
 		} as unknown as ExpedienteConDocumentos,
 		puedeOrganizar: organiza,
 		procesos: ofrecidos.procesos,

@@ -2,7 +2,7 @@
 	/**
 	 * Los documentos de un expediente abierto como LISTA (Moibe, 2026-12-08: «en expedientes también quiero vista de lista, no solo de mosaico»). Una fila
 	 * por documento con lo mismo que dice su tarjeta: nombre, tipo, formato y peso, fecha, su estado (0027; «Procesado», «En duda»… desde el 2026-12-11) y las dos marcas (tipo documental repetido, duplicado), más
-	 * «Detalle» y «Quitar». Picar la fila abre el detalle, igual que el icono de la tarjeta; «Detalle» sigue siendo el camino con el teclado.
+	 * «Detalle» y «Descartar» (hasta la HU 4 de HITL, «Quitar»). Picar la fila abre el detalle, igual que el icono de la tarjeta; «Detalle» sigue siendo el camino con el teclado.
 	 * El orden lo pone el «Ordenar» de la barra, el mismo para las dos vistas.
 	 */
 	import Copy from '@lucide/svelte/icons/copy';
@@ -24,13 +24,14 @@
 		/** Los ids de los documentos que tienen una copia idéntica en el expediente («Duplicado»). */
 		conCopia: Set<string>;
 		alVerDetalle: (documento: DocumentoDeExpediente) => void;
-		/** Si viene, cada fila ofrece «Quitar» (del expediente). */
+		/** Si viene, cada fila ofrece «Descartar» (HU 4 de HITL: sale del expediente, queda a la vista y se puede devolver). */
 		alQuitar?: (documento: DocumentoDeExpediente) => void;
 		/** El id del que se está quitando (su botón gira). */
 		quitando?: string | null;
 	} = $props();
 
-	const ayudaDelTipoRepetido = 'Hay otro documento de este tipo en este expediente: los procesos que usan este tipo no se ejecutan sobre el expediente hasta que quede uno.';
+	const ayudaDelTipoRepetido =
+		'Hay otro documento de este tipo en este expediente y el tipo admite uno solo: los procesos que lo usan no se ejecutan hasta que se elija cuál se usa (en Detalle).';
 	const ayudaDelDuplicado = 'Hay otro archivo idéntico a este en este expediente (mismo contenido, aunque se llame distinto). Quita la copia que sobre.';
 
 	function ayudaDelTipo(d: DocumentoDeExpediente): string | undefined {
@@ -93,7 +94,7 @@
 					<td class="py-2.5 pr-4 text-xs text-muted-foreground" data-testid="documento-fecha">{fechaCorta(documento.recibidoEn)}</td>
 					<!-- El estado del documento (HU 1 de HITL, NEX-618): Procesado, En duda, No se pudo leer o Revisado; una raya si nunca se intentó extraer. -->
 					<td class="py-2.5 pr-4" data-testid="documento-verificacion" data-estado={documento.verificacion?.estado ?? 'sin_datos'}>
-						<EstadoDeDocumento verificacion={documento.verificacion} />
+						<EstadoDeDocumento verificacion={documento.verificacion} tipoRepetido={tipoRepetido ? (tipo?.nombre ?? '') : null} />
 					</td>
 					<td class="py-2.5 pr-4">
 						{#if tipoRepetido || copia}
@@ -132,11 +133,11 @@
 									class="flex items-center gap-1 text-xs text-destructive underline-offset-2 hover:underline disabled:opacity-50 dark:text-red-300"
 									disabled={quitando === documento.id}
 									onclick={() => alQuitar?.(documento)}
-									aria-label="Quitar «{documento.nombreOriginal}» de este expediente"
-									data-testid="quitar-del-expediente"
+									aria-label="Descartar «{documento.nombreOriginal}» de este expediente"
+									data-testid="descartar-del-expediente"
 								>
 									{#if quitando === documento.id}<LoaderCircle class="size-3 animate-spin" />{/if}
-									Quitar
+									Descartar
 								</button>
 							{/if}
 						</div>

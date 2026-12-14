@@ -1008,6 +1008,12 @@ export type TipoDocumentalGuardado = {
 	 *  hace nada más que recordarse: no hay ejemplo que adjuntar ni a dónde
 	 *  mandarlo. Se persiste para que el interruptor no mienta al reabrir. */
 	ejemploDocumental: boolean;
+	/**
+	 * «Admite varios por expediente» (HU 4 de HITL, NEX-621, 2026-12-14): apagado (lo de siempre), un expediente con dos o más documentos de este tipo
+	 * tiene un «tipo documental repetido» y los procesos que lo usan no se ejecutan hasta elegir cuál se usa. Encendido, varios no es una duda: el proceso
+	 * toma el agregado más recientemente al expediente y la ejecución dice cuál. No es parte de la definición, así que se cambia también con el tipo activo.
+	 */
+	admiteVarios: boolean;
 	/** ISO-8601 de cuándo se publicó la versión VIGENTE (`version`, arriba).
 	 *  Es lo que pasa a `publicadoEn` en `historialVersiones` el día que esta
 	 *  versión se reemplace por una nueva. `null` mientras nunca se ha
@@ -1263,6 +1269,7 @@ function leerTipoGuardado(crudo: unknown): TipoDocumentalGuardado | null {
 		procesadorId: typeof d.procesadorId === 'string' ? d.procesadorId : '',
 		procesadorVersion: typeof d.procesadorVersion === 'string' ? d.procesadorVersion : '',
 		ejemploDocumental: d.ejemploDocumental === true,
+		admiteVarios: d.admiteVarios === true,
 		activadoEn: typeof d.activadoEn === 'string' ? d.activadoEn : null,
 		historialVersiones: Array.isArray(d.historialVersiones)
 			? (d.historialVersiones.map(leerVersionPublicada).filter(Boolean) as VersionPublicada[])
@@ -1791,6 +1798,7 @@ export function guardarTipoDocumental(): string | null {
 			procesadorId: '',
 			procesadorVersion: '',
 			ejemploDocumental: false,
+			admiteVarios: false,
 			activadoEn: null,
 			historialVersiones: [],
 			versionEnEdicion: null,
@@ -2160,6 +2168,14 @@ export function alternarEjemploDocumental(id: string, valor: boolean) {
 	const tipo = tiposDocumentales.find((t) => t.id === id);
 	if (!tipo) return;
 	tipo.ejemploDocumental = valor;
+	guardarBiblioteca();
+}
+
+/** El interruptor «Admite varios por expediente» del menú ⋮ de la tarjeta (HU 4 de HITL, NEX-621): ver `TipoDocumentalGuardado.admiteVarios`. */
+export function alternarAdmiteVarios(id: string, valor: boolean) {
+	const tipo = tiposDocumentales.find((t) => t.id === id);
+	if (!tipo) return;
+	tipo.admiteVarios = valor;
 	guardarBiblioteca();
 }
 

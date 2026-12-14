@@ -45,6 +45,7 @@
 	import Paperclip from '@lucide/svelte/icons/paperclip';
 	import FlaskConical from '@lucide/svelte/icons/flask-conical';
 	import Plus from '@lucide/svelte/icons/plus';
+	import Layers from '@lucide/svelte/icons/layers';
 	import Share2 from '@lucide/svelte/icons/share-2';
 	import Calendar from '@lucide/svelte/icons/calendar';
 	import Clock from '@lucide/svelte/icons/clock';
@@ -88,6 +89,7 @@
 		recordarEjemplos,
 		agregarValorLista,
 		alCambiarTipoDato,
+		alternarAdmiteVarios,
 		alternarEjemploDocumental,
 		borrarDocumentoEjemplo,
 		borrarRecorteEjemplo,
@@ -1912,6 +1914,27 @@
 														</Tooltip.Content>
 													</Tooltip.Root>
 												</Tooltip.Provider>
+											</DropdownMenu.Item>
+
+											<!-- «Admite varios por expediente» (HU 4 de HITL, NEX-621, 2026-12-14): picar el renglón lo alterna y el menú se queda abierto para
+											     que se vea el cambio. Apagado, dos o más documentos de este tipo en un expediente son un «tipo documental repetido»;
+											     encendido, el proceso usa el agregado más recientemente. Se puede cambiar con el tipo activo. -->
+											<DropdownMenu.Item
+												class="h-11.5 gap-3 px-2 whitespace-nowrap"
+												closeOnSelect={false}
+												role="menuitemcheckbox"
+												aria-checked={tipo.admiteVarios}
+												data-testid="admite-varios"
+												onSelect={() => alternarAdmiteVarios(tipo.id, !tipo.admiteVarios)}
+											>
+												<Layers class="size-4 text-muted-foreground" />
+												<span>Admite varios por expediente</span>
+												<span
+													aria-hidden="true"
+													class="ml-auto inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors {tipo.admiteVarios ? 'bg-primary' : 'bg-input'}"
+												>
+													<span class="size-4 rounded-full bg-background shadow-sm transition-transform {tipo.admiteVarios ? 'translate-x-4.5' : 'translate-x-0.5'}"></span>
+												</span>
 											</DropdownMenu.Item>
 
 											<!-- Habilitado SOLO con historial real (mismo criterio que

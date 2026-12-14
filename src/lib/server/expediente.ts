@@ -20,14 +20,14 @@ const ESPERA_ESCRITURA_MS = 30_000;
  * pantallas, más su `codigo` si lo trae (`ya_existe`, `sin_permiso`…: algunas pantallas dicen esos casos con sus palabras). La ruta ya
  * trae el `?tenant=` cuando va en la URL; el tenant lo fija siempre quien llama desde la sesión (`tenantDe`), nunca el navegador (HU11).
  */
-export async function reenviarANexus(cookies: Cookies, metodo: 'POST' | 'PUT' | 'DELETE', ruta: string, cuerpo?: unknown): Promise<Response> {
+export async function reenviarANexus(cookies: Cookies, metodo: 'POST' | 'PUT' | 'DELETE', ruta: string, cuerpo?: unknown, esperaMs = ESPERA_ESCRITURA_MS): Promise<Response> {
 	let respuesta: Response;
 	try {
 		respuesta = await fetch(urlNexus(ruta), {
 			method: metodo,
 			headers: cabecerasConSesion(cookies, cuerpo === undefined ? {} : { 'Content-Type': 'application/json' }),
 			body: cuerpo === undefined ? undefined : JSON.stringify(cuerpo),
-			signal: AbortSignal.timeout(ESPERA_ESCRITURA_MS)
+			signal: AbortSignal.timeout(esperaMs)
 		});
 	} catch {
 		return json({ mensaje: 'No se pudo contactar a nexus_back.' }, { status: 504 });

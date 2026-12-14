@@ -57,7 +57,8 @@
 		reservarDuplicado = false,
 		quitando = false,
 		ayudaQuitar = `Quitar «${documento.nombreOriginal}» de este expediente`,
-		testidQuitar = 'quitar-del-expediente'
+		testidQuitar = 'quitar-del-expediente',
+		etiquetaQuitar = 'Quitar'
 	}: {
 		documento: DocumentoDeExpediente;
 		/** Si viene, la tarjeta ofrece «Quitar» (del expediente). */
@@ -75,12 +76,15 @@
 		/** Lo que el botón dice a un lector de pantalla: de DÓNDE se quita. */
 		ayudaQuitar?: string;
 		testidQuitar?: string;
+		/** Lo que dice el botón: en el expediente, «Descartar» (HU 4 de HITL: el documento sale pero queda a la vista y se puede devolver). */
+		etiquetaQuitar?: string;
 	} = $props();
 
 	const tipo = $derived(documento.tipoDocumental ?? null);
 	/** ¿Su tipo documental está repetido? Hay otro documento del mismo tipo en el expediente (lo calcula nexus_back al leerlo; en el cable se llama `duplicado`). */
 	const tipoRepetido = $derived(Boolean(documento.duplicado));
-	const ayudaDelTipoRepetido = 'Hay otro documento de este tipo en este expediente: los procesos que usan este tipo no se ejecutan sobre el expediente hasta que quede uno.';
+	const ayudaDelTipoRepetido =
+		'Hay otro documento de este tipo en este expediente y el tipo admite uno solo: los procesos que lo usan no se ejecutan hasta que se elija cuál se usa (en Detalle).';
 	const ayudaDelDuplicado = 'Hay otro archivo idéntico a este en este expediente (mismo contenido, aunque se llame distinto). Quita la copia que sobre.';
 	/** Cualquiera de las dos marcas pone la tarjeta en ámbar. */
 	const conMarca = $derived(tipoRepetido || archivoRepetido);
@@ -137,7 +141,7 @@
 		{/if}
 		<!-- Su estado (HU 1 de HITL, NEX-618, 2026-12-11): el mismo de la columna «Estado» de la lista. Sin intento de extracción su renglón queda vacío, para que las tarjetas sigan alineadas. -->
 		<p class="flex h-5 min-w-0 items-center" data-testid="documento-verificacion" data-estado={documento.verificacion?.estado ?? 'sin_datos'}>
-			<EstadoDeDocumento verificacion={documento.verificacion} sinRaya recortar />
+			<EstadoDeDocumento verificacion={documento.verificacion} tipoRepetido={tipoRepetido ? (tipo?.nombre ?? '') : null} sinRaya recortar />
 		</p>
 		<!-- Las dos marcas, juntas si hacen falta (2026-11-06): el tipo repetido frena procesos; el duplicado es solo una copia que sobra. -->
 		<!-- «Detalle» (2026-11-06, Moibe): un solo botón gris y discreto que abre los datos extraídos (PDF y JSON, con «Descargar»). Lo ve quien vea el expediente. -->
@@ -166,7 +170,7 @@
 					data-testid={testidQuitar}
 				>
 					{#if quitando}<LoaderCircle class="size-3 animate-spin" />{/if}
-					Quitar
+					{etiquetaQuitar}
 				</button>
 			{/if}
 		</div>
