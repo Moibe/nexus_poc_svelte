@@ -19,7 +19,7 @@
  * (`historial`, y `historialFallo` si no se pudo leer). Lo ven todos los roles que ven el expediente, no solo quien organiza.
  */
 
-import { error } from '@sveltejs/kit';
+import { error, isRedirect } from '@sveltejs/kit';
 
 import type { ProcesoOfrecido } from '$lib/ejecuciones/ejecuciones';
 import { COOKIE_VISTA_DOCUMENTOS, vistaDeDocumentos, type DocumentoDescartado, type DuplicadoDeTipo, type ExpedienteConDocumentos } from '$lib/expedientes/expedientes';
@@ -34,7 +34,27 @@ export const load: PageServerLoad = async ({ cookies, locals, params, url }) => 
 	const organiza = puedeOrganizar(locals.usuario);
 	// Las tres lecturas van juntas (no dependen una de otra) y con `Promise.all`: si el expediente no existe y esa lectura falla, las otras no quedan colgadas
 	// con un rechazo que nadie atiende.
-	const [cuerpo, ofrecidos, leido] = await Promise.all([
+	/**
+	 * Los tipos documentales ACTIVOS con su procesador (HU 4 de HITL, entrega 2): con ellos quien organiza elige otro tipo para un documento con
+	 * clasificación dudosa. Solo a quien organiza; si la lectura falla, ninguno (el detalle ofrece igual los tipos cercanos).
+	 */
+	async function tiposActivos(): Promise<{ id: string; nombre: string }[]> {
+		if (!organiza) return [];
+		try {
+			const tipos = listaDe<{ id: string; datos?: { estado?: string; nombre?: string; procesadorId?: string } }>(
+				await leerDeNexus(`/tipos-documentales/?tenant=${tenant}`, { cookies, url }, 'No se pudo leer.'),
+				'tipos'
+			);
+			return tipos
+				.filter((t) => t.datos?.estado === 'activo' && t.datos.procesadorId && t.datos.nombre?.trim())
+				.map((t) => ({ id: t.id, nombre: t.datos!.nombre!.trim() }))
+				.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+		} catch (err) {
+			if (isRedirect(err)) throw err;
+			return [];
+		}
+	}
+	const [cuerpo, ofrecidos, leido, tipos] = await Promise.all([
 		leerDeNexus(
 			`/expedientes/${encodeURIComponent(params.id)}?tenant=${tenant}`,
 			{ cookies, url },
@@ -42,7 +62,8 @@ export const load: PageServerLoad = async ({ cookies, locals, params, url }) => 
 			'Ese expediente no existe.'
 		),
 		organiza ? leerProcesosOfrecidos(tenant, { cookies, url }) : Promise.resolve({ procesos: [] as ProcesoOfrecido[], fallo: false }),
-		leerHistorialDeExpediente(tenant, params.id, { cookies, url })
+		leerHistorialDeExpediente(tenant, params.id, { cookies, url }),
+		tiposActivos()
 	]);
 	if (typeof cuerpo?.id !== 'string') error(502, 'La respuesta del servidor no es válida.');
 	return {
@@ -54,6 +75,7 @@ export const load: PageServerLoad = async ({ cookies, locals, params, url }) => 
 			descartados: listaDe<DocumentoDescartado>(cuerpo, 'descartados')
 		} as unknown as ExpedienteConDocumentos,
 		puedeOrganizar: organiza,
+		tiposActivos: tipos,
 		procesos: ofrecidos.procesos,
 		procesosFallo: ofrecidos.fallo,
 		historial: leido.historial,

@@ -9,7 +9,7 @@
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import FileX from '@lucide/svelte/icons/file-x';
 
-	import { ayudaDeTipoRepetido, textoDeVerificacion, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
+	import { ayudaDeClasificacionDudosa, ayudaDeTipoRepetido, textoDeVerificacion, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 
 	/**
 	 * `recortar`: solo en la tarjeta del mosaico, donde el ancho es fijo, la etiqueta se corta con «…». En una tabla no: la columna se encogía al
@@ -19,7 +19,8 @@
 		verificacion,
 		sinRaya = false,
 		recortar = false,
-		tipoRepetido = null
+		tipoRepetido = null,
+		clasificacionDudosa = null
 	}: {
 		verificacion: VerificacionDeDocumento | null | undefined;
 		sinRaya?: boolean;
@@ -29,10 +30,18 @@
 		 * sabe). Entonces está «En duda» por eso, diga lo que diga su extracción: alguien tiene que elegir cuál se usa.
 		 */
 		tipoRepetido?: string | null;
+		/** HU 4 de HITL (entrega 2): el clasificador no estaba seguro del tipo (menos de 75 %). También «En duda», hasta que alguien lo confirme o elija otro. */
+		clasificacionDudosa?: { tipoNombre: string | null; confianza: number | null } | null;
 	} = $props();
 
+	/** Por qué está en duda, si no es por sus campos: el tipo repetido manda (hay que elegir cuál se usa antes que nada). */
+	const dudaDeTipo = $derived(tipoRepetido !== null ? 'tipo_repetido' : clasificacionDudosa ? 'clasificacion_dudosa' : null);
 	const texto = $derived(
-		tipoRepetido !== null ? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: ayudaDeTipoRepetido(tipoRepetido) } : textoDeVerificacion(verificacion)
+		tipoRepetido !== null
+			? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: ayudaDeTipoRepetido(tipoRepetido) }
+			: clasificacionDudosa
+				? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: ayudaDeClasificacionDudosa(clasificacionDudosa) }
+				: textoDeVerificacion(verificacion)
 	);
 	const TONOS = {
 		duda: 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200',
@@ -47,14 +56,14 @@
 		class="inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px] font-medium {recortar ? 'max-w-full' : 'whitespace-nowrap'} {TONOS[texto.tono]}"
 		title={texto.ayuda}
 		data-testid="documento-estado"
-		data-estado={tipoRepetido !== null ? 'tipo_repetido' : verificacion?.estado}
+		data-estado={dudaDeTipo ?? verificacion?.estado}
 	>
 		{#if texto.tono === 'duda'}<CircleAlert class="size-3 shrink-0" aria-hidden="true" />
 		{:else if texto.tono === 'revisado'}<BadgeCheck class="size-3 shrink-0" aria-hidden="true" />
 		{:else if texto.tono === 'sin_leer'}<FileX class="size-3 shrink-0" aria-hidden="true" />
 		{:else}<Check class="size-3 shrink-0" aria-hidden="true" />{/if}
 		<span class={recortar ? 'truncate' : undefined}>{texto.etiqueta}</span>
-		{#if tipoRepetido === null && verificacion?.estado === 'requiere_verificacion'}<span class="shrink-0 tabular-nums">· {verificacion.pendientes}</span>{/if}
+		{#if dudaDeTipo === null && verificacion?.estado === 'requiere_verificacion'}<span class="shrink-0 tabular-nums">· {verificacion.pendientes}</span>{/if}
 	</span>
 {:else if !sinRaya}
 	<span class="text-xs text-muted-foreground/60" title="Todavía no se ha intentado extraer sus datos.">—</span>

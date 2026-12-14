@@ -629,6 +629,7 @@
 			{documento}
 			expediente={{ id: expediente.id, nombre: expediente.nombre }}
 			repetido={repetidoDe(documento.id)}
+			tipos={data.tiposActivos}
 			alTerminar={async (dicho) => {
 				aviso = dicho;
 				error = '';

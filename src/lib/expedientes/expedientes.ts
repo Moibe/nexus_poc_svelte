@@ -49,7 +49,25 @@ export type DocumentoDeExpediente = {
 	duplicado?: boolean;
 	/** Solo al ver UN expediente: su estado (la columna «Estado»; 0027, Moibe, 2026-12-08). `null` si nunca se intentó extraer; falta en un servidor anterior. */
 	verificacion?: VerificacionDeDocumento | null;
+	/** La última clasificación (HU 4 de HITL, 0031): solo en el detalle de un expediente. `dudosa` = del modelo con menos de 75 %. */
+	clasificacion?: ClasificacionDeDocumento | null;
 };
+
+/** Lo que dijo el clasificador de un documento, o quien decidió su tipo a mano (`porPersona`). `alternativas`: los tipos cercanos, del más al menos. */
+export type ClasificacionDeDocumento = {
+	tipoId: string | null;
+	tipoNombre: string | null;
+	confianza: number | null;
+	porPersona: boolean;
+	alternativas: { id: string; nombre: string; confianza: number | null }[];
+	dudosa: boolean;
+};
+
+/** La ayuda del estado de un documento con clasificación dudosa: qué tan seguro estaba el clasificador y dónde se decide. */
+export function ayudaDeClasificacionDudosa(c: Pick<ClasificacionDeDocumento, 'tipoNombre' | 'confianza'>): string {
+	const conf = c.confianza !== null ? ` con ${Math.round(c.confianza)} % de confianza` : '';
+	return `Clasificación dudosa: se reconoció como «${c.tipoNombre ?? 'un tipo'}»${conf}. Confirma el tipo o elige otro en Detalle.`;
+}
 
 /**
  * El ESTADO de un documento, como lo calcula nexus_back al leer el expediente (la verificación de 0027; Moibe, 2026-12-08). Desde el 2026-12-11 la
@@ -197,19 +215,22 @@ export function estadoDeExpediente(documentos: Pick<DocumentoDeExpediente, 'veri
  * ¿El documento necesita que alguien lo atienda DENTRO del expediente? Lo de `requiereRevision` y, además (HU 4 de HITL, NEX-621), ser de un tipo documental
  * repetido: el tipo admite uno solo y el expediente trae más de uno, así que alguien tiene que elegir cuál se usa.
  */
-export const requiereRevisionEnExpediente = (d: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado'>): boolean => d.duplicado === true || requiereRevision(d.verificacion);
+export const requiereRevisionEnExpediente = (d: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado' | 'clasificacion'>): boolean =>
+	d.duplicado === true || d.clasificacion?.dudosa === true || requiereRevision(d.verificacion);
 
 /**
  * Las partes del aviso «N documentos necesitan revisión», cada documento contado una vez: primero el tipo repetido (es lo que hay que decidir antes), luego
  * los que no se pudieron leer y luego los que están en duda por sus campos. Ej.: `['2 con tipo documental repetido', '1 en duda']`.
  */
-export function desgloseDeRevision(documentos: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado'>[]): string[] {
+export function desgloseDeRevision(documentos: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado' | 'clasificacion'>[]): string[] {
 	const repetidos = documentos.filter((d) => d.duplicado === true).length;
-	const resto = documentos.filter((d) => d.duplicado !== true);
+	const dudosas = documentos.filter((d) => d.duplicado !== true && d.clasificacion?.dudosa === true).length;
+	const resto = documentos.filter((d) => d.duplicado !== true && d.clasificacion?.dudosa !== true);
 	const sinLeer = resto.filter((d) => d.verificacion?.estado === 'no_se_pudo_leer').length;
 	const enDuda = resto.filter((d) => d.verificacion?.estado === 'requiere_verificacion').length;
 	return [
 		repetidos ? `${repetidos} con tipo documental repetido` : '',
+		dudosas ? `${dudosas} con clasificación dudosa` : '',
 		enDuda ? `${enDuda} en duda` : '',
 		sinLeer ? `${sinLeer} que no se ${sinLeer === 1 ? 'pudo' : 'pudieron'} leer` : ''
 	].filter(Boolean);

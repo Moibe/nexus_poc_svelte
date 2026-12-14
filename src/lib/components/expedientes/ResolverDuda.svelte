@@ -7,7 +7,10 @@
 	 *    quedan descartados a favor de ese (con quién y cuándo) y se pueden devolver. Pide confirmar antes, aquí mismo.
 	 *  - **No se pudo leer / sin datos** (criterio 6): el motivo, y «Volver a procesar» (con el archivo guardado: si ya tiene tipo vuelve a extraer, si no
 	 *    vuelve a clasificar; cuesta lo mismo que subirlo), «Reemplazar archivo» (sube otro y descarta este a favor del nuevo) y «Descartar».
-	 *  - **Descartar** (criterio 3), en cualquier documento: con un motivo opcional y después de confirmar aquí mismo.
+	 *  - **Clasificación dudosa** (criterios 4 y 5, entrega 2): el clasificador lo reconoció con menos de 75 %. Dice el tipo propuesto con su confianza y los
+ *    tipos cercanos; «Es «X»» lo confirma (no cuesta nada) y elegir otro tipo vuelve a extraer el documento con ese tipo (cuesta lo que subirlo). En un
+ *    documento que NO está en duda, «Cambiar tipo documental» abre lo mismo, plegado.
+ *  - **Descartar** (criterio 3), en cualquier documento: con un motivo opcional y después de confirmar aquí mismo.
 	 *
 	 * Lo que termina bien cierra el detalle y lo dice la página con su aviso verde (`alTerminar`); lo que no salió como se esperaba (volver a procesar y que
 	 * siga sin leerse) se queda dicho aquí, con el detalle abierto.
@@ -19,6 +22,7 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Upload from '@lucide/svelte/icons/upload';
+	import Tags from '@lucide/svelte/icons/tags';
 
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
@@ -35,12 +39,15 @@
 		documento,
 		expediente,
 		repetido = null,
+		tipos = [],
 		alTerminar
 	}: {
 		documento: DocumentoDeExpediente;
 		expediente: { id: string; nombre: string };
 		/** El grupo de tipo repetido en el que está este documento, si está en uno (`duplicados` del expediente). */
 		repetido?: DuplicadoDeTipo | null;
+		/** Los tipos documentales activos de la organización, para elegir otro (entrega 2). */
+		tipos?: { id: string; nombre: string }[];
 		/** Algo terminó bien: la página cierra el detalle, se pone al día y lo dice. */
 		alTerminar: (aviso: { testid: string; titulo: string; cuerpo: string }) => void;
 	} = $props();
@@ -55,7 +62,16 @@
 			: `${motivoDeEstado(documento.verificacion)}.`
 	);
 
-	let ocupado = $state<null | 'usar' | 'reproceso' | 'reemplazo' | 'descarte'>(null);
+	let ocupado = $state<null | 'usar' | 'reproceso' | 'reemplazo' | 'descarte' | 'tipo'>(null);
+	/** Entrega 2: la clasificación del documento, si es dudosa; y el tipo que se eligió en «Otro tipo». */
+	const clasificacion = $derived(documento.clasificacion ?? null);
+	const dudosa = $derived(clasificacion?.dudosa === true);
+	const tipoActual = $derived(documento.tipoDocumental ?? null);
+	let cambiarTipo = $state(false);
+	let otroTipo = $state('');
+	/** Los demás tipos activos (sin el que ya tiene), para «Otro tipo». */
+	const otrosTipos = $derived(tipos.filter((t) => t.id !== tipoActual?.id));
+	const pct = (n: number | null | undefined) => (typeof n === 'number' ? `${Math.round(n)} %` : '');
 	let error = $state('');
 	/** Lo que dejó dicho un reproceso que no terminó como se esperaba. */
 	let nota = $state<{ titulo: string; cuerpo: string } | null>(null);
@@ -143,6 +159,37 @@
 		});
 	}
 
+	/** Confirma el tipo que ya tiene (`tipo` = el actual) o elige otro, que vuelve a extraer el documento con ese tipo. */
+	async function elegirTipo(tipo: { id: string; nombre: string }) {
+		if (ocupado) return;
+		ocupado = 'tipo';
+		nota = null;
+		const r = await pedir(`${base}/documentos/${encodeURIComponent(documento.id)}/tipo`, json({ tipo: tipo.id }));
+		ocupado = null;
+		if (!r) return;
+		if (r.confirmado === true) {
+			alTerminar({
+				testid: 'tipo-confirmado',
+				titulo: 'Tipo documental confirmado',
+				cuerpo: `«${documento.nombreOriginal}» queda como «${tipo.nombre}»; quedó anotado que lo confirmaste.`
+			});
+			return;
+		}
+		const extraccion = r.extraccion as { estado?: string } | null;
+		if (extraccion?.estado === 'extraido') {
+			alTerminar({
+				testid: 'tipo-cambiado',
+				titulo: 'Tipo documental cambiado',
+				cuerpo: `«${documento.nombreOriginal}» ahora es «${tipo.nombre}» y se volvió a procesar con ese tipo.`
+			});
+			return;
+		}
+		const aviso = avisoDeReproceso(documento.nombreOriginal, { clasificacion: { tipo: { nombre: tipo.nombre } }, extraccion });
+		nota = { titulo: `Ahora es «${tipo.nombre}», pero: ${aviso.titulo.toLowerCase()}`, cuerpo: aviso.cuerpo };
+		cambiarTipo = false;
+		void invalidateAll();
+	}
+
 	async function descartar() {
 		if (ocupado) return;
 		ocupado = 'descarte';
@@ -201,6 +248,23 @@
 		</div>
 	{/if}
 
+	{#if dudosa && clasificacion}
+		<!-- Criterios 4 y 5: el clasificador no estaba seguro. Confirmar el propuesto, uno cercano u otro. -->
+		<div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-950/40" data-testid="resolver-clasificacion-dudosa">
+			<p class="flex items-center gap-1.5 text-sm font-medium text-amber-900 dark:text-amber-100">
+				<CircleAlert class="size-4 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+				Clasificación dudosa
+			</p>
+			<p class="mt-0.5 text-xs text-amber-800 dark:text-amber-200" data-testid="clasificacion-propuesta">
+				Se reconoció como «{clasificacion.tipoNombre ?? tipoActual?.nombre ?? 'un tipo'}»{clasificacion.confianza !== null ? ` con ${pct(clasificacion.confianza)} de confianza` : ''}.
+				{#if clasificacion.alternativas.length}
+					Tipos cercanos: {clasificacion.alternativas.map((a) => `«${a.nombre}»${a.confianza !== null ? ` (${pct(a.confianza)})` : ''}`).join(', ')}.
+				{/if}
+			</p>
+			{@render elegirTipoDocumental(true)}
+		</div>
+	{/if}
+
 	{#if sinLeer && !repetido}
 		<!-- Criterio 6: no se pudo leer (o nunca se extrajo). -->
 		<div class="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 dark:border-red-900 dark:bg-red-950/40" data-testid="resolver-sin-leer">
@@ -233,6 +297,16 @@
 		</p>
 	{/if}
 
+	<!-- Entrega 2: cambiar el tipo de un documento que no está en duda (se equivocó con confianza alta). Plegado: es la excepción. -->
+	{#if !dudosa && tipoActual && otrosTipos.length > 0}
+		{#if cambiarTipo}
+			<div class="rounded-lg border border-border bg-muted/40 px-3 py-2.5" data-testid="resolver-cambiar-tipo">
+				<p class="text-xs text-foreground">Es «{tipoActual.nombre}». Si es de otro tipo, elígelo.</p>
+				{@render elegirTipoDocumental(false)}
+			</div>
+		{/if}
+	{/if}
+
 	<!-- Criterio 3: descartar, en cualquier documento, después de confirmar aquí mismo. -->
 	{#if confirmandoDescarte}
 		<div class="rounded-lg border border-border bg-muted/40 px-3 py-2.5" data-testid="confirmar-descarte" role="group" aria-label="Confirmar el descarte">
@@ -259,7 +333,22 @@
 			</div>
 		</div>
 	{:else}
-		<div class="flex justify-end">
+		<div class="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
+			{#if !dudosa && tipoActual && otrosTipos.length > 0 && !cambiarTipo}
+				<button
+					type="button"
+					class="flex items-center gap-1 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-50"
+					disabled={ocupado !== null}
+					onclick={() => {
+						otroTipo = '';
+						cambiarTipo = true;
+					}}
+					data-testid="cambiar-tipo"
+				>
+					<Tags class="size-3" aria-hidden="true" />
+					Cambiar tipo documental
+				</button>
+			{/if}
 			<button
 				type="button"
 				class="flex items-center gap-1 text-xs text-destructive underline-offset-2 hover:underline disabled:opacity-50 dark:text-red-300"
@@ -280,3 +369,55 @@
 		<p class="rounded-lg bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert" data-testid="resolver-error">{error}</p>
 	{/if}
 </div>
+
+<!-- Los botones para decidir el tipo: confirmar el actual (solo en la duda), uno de los cercanos u otro de la lista. -->
+{#snippet elegirTipoDocumental(conConfirmar: boolean)}
+	<div class="mt-2 flex flex-wrap items-center gap-2">
+		{#if conConfirmar && tipoActual}
+			<Button size="sm" class="h-7 px-3" disabled={ocupado !== null} onclick={() => elegirTipo(tipoActual)} data-testid="confirmar-tipo">
+				{#if ocupado === 'tipo'}<LoaderCircle class="size-3.5 animate-spin" />{/if}
+				Es «{tipoActual.nombre}»
+			</Button>
+			{#each (clasificacion?.alternativas ?? []).filter((a) => a.id !== tipoActual.id) as a (a.id)}
+				<Button size="sm" variant="outline" class="h-7 bg-card px-3" disabled={ocupado !== null} onclick={() => elegirTipo(a)} data-testid="elegir-alternativa" data-tipo-id={a.id}>
+					Es «{a.nombre}»
+				</Button>
+			{/each}
+		{/if}
+		{#if otrosTipos.length}
+			<label class="sr-only" for="otro-tipo-{documento.id}">Otro tipo documental</label>
+			<select
+				id="otro-tipo-{documento.id}"
+				bind:value={otroTipo}
+				disabled={ocupado !== null}
+				class="h-7 max-w-56 rounded-md border border-border bg-card px-2 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+				data-testid="otro-tipo"
+			>
+				<option value="">Otro tipo…</option>
+				{#each otrosTipos as t (t.id)}<option value={t.id}>{t.nombre}</option>{/each}
+			</select>
+			<Button
+				size="sm"
+				variant="outline"
+				class="h-7 bg-card px-3"
+				disabled={ocupado !== null || !otroTipo}
+				onclick={() => {
+					const t = otrosTipos.find((x) => x.id === otroTipo);
+					if (t) void elegirTipo(t);
+				}}
+				data-testid="usar-otro-tipo"
+			>
+				{#if ocupado === 'tipo' && !conConfirmar}<LoaderCircle class="size-3.5 animate-spin" />{/if}
+				Usar ese tipo
+			</Button>
+			{#if !conConfirmar}
+				<Button size="sm" variant="ghost" class="h-7 px-2" disabled={ocupado !== null} onclick={() => (cambiarTipo = false)} data-testid="cambiar-tipo-cancelar">Cancelar</Button>
+			{/if}
+		{/if}
+	</div>
+	{#if ocupado === 'tipo'}
+		<p class="mt-1.5 text-[11px] text-muted-foreground" role="status">Guardando el tipo; si cambió, se vuelve a procesar y puede tardar hasta un minuto.</p>
+	{:else}
+		<p class="mt-1.5 text-[11px] text-muted-foreground">Elegir otro tipo vuelve a procesar el documento con ese tipo.</p>
+	{/if}
+{/snippet}
