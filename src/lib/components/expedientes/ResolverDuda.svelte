@@ -10,6 +10,11 @@
 	 *  - **Clasificación dudosa** (criterios 4 y 5, entrega 2): el clasificador lo reconoció con menos de 75 %. Dice el tipo propuesto con su confianza y los
  *    tipos cercanos; «Es «X»» lo confirma (no cuesta nada) y elegir otro tipo vuelve a extraer el documento con ese tipo (cuesta lo que subirlo). En un
  *    documento que NO está en duda, «Cambiar tipo documental» abre lo mismo, plegado.
+ *  - **Sin tipo documental** (criterios 1 y 2, entrega 3): «Detectar campos» le pide a Gemini los pares campo: valor (cuesta; solo con el botón) y
+ *    «Aceptar como genérico» lo deja «Revisado · Genérico» con esos valores, que ya no se editan ni entran a procesos. También: elegirle un tipo que
+ *    ya existe, o configurar uno nuevo y «Volver a procesar».
+ *  - **Separar por páginas** (criterio 9, entrega 3): en un PDF, los rangos de cada documento («1-2, 3-5»); cada parte se procesa como nueva y este
+ *    queda en «Descartados». No se intenta adivinar dónde empieza cada documento.
  *  - **Descartar** (criterio 3), en cualquier documento: con un motivo opcional y después de confirmar aquí mismo.
 	 *
 	 * Lo que termina bien cierra el detalle y lo dice la página con su aviso verde (`alTerminar`); lo que no salió como se esperaba (volver a procesar y que
@@ -23,11 +28,14 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import Upload from '@lucide/svelte/icons/upload';
 	import Tags from '@lucide/svelte/icons/tags';
+	import Scissors from '@lucide/svelte/icons/scissors';
+	import ScanSearch from '@lucide/svelte/icons/scan-search';
 
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
 	import {
 		avisoDeReproceso,
+		fechaCorta,
 		MAX_MOTIVO_DESCARTE,
 		motivoDeEstado,
 		type DocumentoDeExpediente,
@@ -62,7 +70,12 @@
 			: `${motivoDeEstado(documento.verificacion)}.`
 	);
 
-	let ocupado = $state<null | 'usar' | 'reproceso' | 'reemplazo' | 'descarte' | 'tipo'>(null);
+	let ocupado = $state<null | 'usar' | 'reproceso' | 'reemplazo' | 'descarte' | 'tipo' | 'deteccion' | 'generico' | 'separar'>(null);
+	/** Entrega 3: lo detectado en un documento sin tipo, y «Separar por páginas». */
+	const generico = $derived(documento.generico ?? null);
+	const esPdf = $derived(documento.mime === 'application/pdf');
+	let separando = $state(false);
+	let paginas = $state('');
 	/** Entrega 2: la clasificación del documento, si es dudosa; y el tipo que se eligió en «Otro tipo». */
 	const clasificacion = $derived(documento.clasificacion ?? null);
 	const dudosa = $derived(clasificacion?.dudosa === true);
@@ -190,6 +203,47 @@
 		void invalidateAll();
 	}
 
+	/** «Detectar campos» (Gemini) en un documento sin tipo: se queda abierto para enseñar lo detectado. */
+	async function detectar() {
+		if (ocupado) return;
+		ocupado = 'deteccion';
+		nota = null;
+		const r = await pedir(`${base}/documentos/${encodeURIComponent(documento.id)}/deteccion`, { method: 'POST' });
+		ocupado = null;
+		if (!r) return;
+		const n = ((r.generico as { campos?: unknown[] } | undefined)?.campos ?? []).length;
+		if (n === 0) nota = { titulo: 'No se detectaron campos', cuerpo: 'El documento no trae datos legibles. Puedes reemplazar el archivo o descartarlo.' };
+		await invalidateAll();
+	}
+
+	async function aceptarGenerico() {
+		if (ocupado) return;
+		ocupado = 'generico';
+		const r = await pedir(`${base}/documentos/${encodeURIComponent(documento.id)}/generico`, { method: 'POST' });
+		ocupado = null;
+		if (!r) return;
+		alTerminar({
+			testid: 'aceptado-generico',
+			titulo: 'Aceptado como genérico',
+			cuerpo: `«${documento.nombreOriginal}» queda «Revisado · Genérico» con los campos detectados. Sus valores no se editan y no entran a los procesos.`
+		});
+	}
+
+	async function separarDocumento() {
+		if (ocupado || !paginas.trim()) return;
+		ocupado = 'separar';
+		nota = null;
+		const r = await pedir(`${base}/documentos/${encodeURIComponent(documento.id)}/separacion`, json({ paginas: paginas.trim() }));
+		ocupado = null;
+		if (!r) return;
+		const partes = (r.partes as { documento?: { nombreOriginal?: string } }[] | undefined) ?? [];
+		alTerminar({
+			testid: 'documento-separado',
+			titulo: 'Documento separado',
+			cuerpo: `«${documento.nombreOriginal}» se separó en ${partes.length} documentos (${partes.map((x) => `«${x.documento?.nombreOriginal ?? ''}»`).join(', ')}), que ya se procesaron. El original quedó en «Descartados».`
+		});
+	}
+
 	async function descartar() {
 		if (ocupado) return;
 		ocupado = 'descarte';
@@ -238,7 +292,7 @@
 						<li class="flex items-center justify-between gap-3 rounded-md border border-amber-200 bg-card px-2.5 py-1.5 dark:border-amber-800" data-testid="opcion-tipo-repetido" data-documento-id={d.id}>
 							<span class="min-w-0 truncate text-xs text-foreground" title={nombreDe(d)}>
 								{nombreDe(d)}
-								{#if d.id === documento.id}<span class="text-muted-foreground"> · el que estás viendo</span>{/if}
+								{#if d.id === documento.id}<span class="text-muted-foreground">{' · el que estás viendo'}</span>{/if}
 							</span>
 							<Button size="sm" variant="outline" class="h-7 shrink-0 px-3" disabled={ocupado !== null} onclick={() => (aUsar = d)} data-testid="usar-este">Usar este</Button>
 						</li>
@@ -265,7 +319,70 @@
 		</div>
 	{/if}
 
-	{#if sinLeer && !repetido}
+	{#if !tipoActual && !repetido}
+		<!-- Criterios 1 y 2: no es de ningún tipo activo. Detectar sus campos y aceptarlos como genéricos, elegirle un tipo o configurar uno nuevo. -->
+		<div
+			class="rounded-lg border px-3 py-2.5 {generico?.aceptado
+				? 'border-emerald-200 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/40'
+				: 'border-amber-200 bg-amber-50 dark:border-amber-800 dark:bg-amber-950/40'}"
+			data-testid="resolver-sin-tipo"
+		>
+			<p class="flex items-center gap-1.5 text-sm font-medium {generico?.aceptado ? 'text-emerald-900 dark:text-emerald-100' : 'text-amber-900 dark:text-amber-100'}">
+				<CircleAlert class="size-4 shrink-0 {generico?.aceptado ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-300'}" aria-hidden="true" />
+				{generico?.aceptado ? 'Aceptado como genérico' : 'Sin tipo documental'}
+			</p>
+			<p class="mt-0.5 text-xs {generico?.aceptado ? 'text-emerald-800 dark:text-emerald-200' : 'text-amber-800 dark:text-amber-200'}" data-testid="sin-tipo-texto">
+				{#if generico?.aceptado}
+					Lo aceptó {[generico.aceptadoPorNombre, generico.aceptadoEn && `el ${fechaCorta(generico.aceptadoEn)}`].filter(Boolean).join(' ')}. Sus valores
+					quedan como se detectaron: no se editan y no entran a los procesos.
+				{:else}
+					No corresponde a ninguno de los tipos documentales activos de tu organización.
+				{/if}
+			</p>
+			{#if generico && generico.campos.length}
+				<dl class="mt-2 grid max-h-48 grid-cols-[minmax(0,10rem)_1fr] gap-x-3 gap-y-1 overflow-y-auto rounded-md border border-border bg-card px-3 py-2 text-xs" data-testid="campos-detectados">
+					{#each generico.campos as c, i (i)}
+						<dt class="truncate text-muted-foreground" title={c.nombre}>{c.nombre}</dt>
+						<dd class="min-w-0 break-words text-foreground" data-testid="campo-detectado">
+							{c.valor}{#if c.pagina}<span class="text-muted-foreground">{` · pág. ${c.pagina}`}</span>{/if}
+						</dd>
+					{/each}
+				</dl>
+			{/if}
+			{#if !generico?.aceptado}
+				<div class="mt-2 flex flex-wrap gap-2">
+					<Button size="sm" variant="outline" class="h-7 gap-1.5 bg-card px-3" disabled={ocupado !== null} onclick={detectar} data-testid="detectar-campos">
+						{#if ocupado === 'deteccion'}<LoaderCircle class="size-3.5 animate-spin" />{:else}<ScanSearch class="size-3.5" />{/if}
+						{generico ? 'Volver a detectar' : 'Detectar campos'}
+					</Button>
+					{#if generico && generico.campos.length}
+						<Button size="sm" class="h-7 px-3" disabled={ocupado !== null} onclick={aceptarGenerico} data-testid="aceptar-generico">
+							{#if ocupado === 'generico'}<LoaderCircle class="size-3.5 animate-spin" />{/if}
+							Aceptar como genérico
+						</Button>
+					{/if}
+					<Button size="sm" variant="outline" class="h-7 gap-1.5 bg-card px-3" disabled={ocupado !== null} onclick={reprocesar} data-testid="volver-a-procesar">
+						{#if ocupado === 'reproceso'}<LoaderCircle class="size-3.5 animate-spin" />{:else}<RefreshCw class="size-3.5" />{/if}
+						Volver a clasificar
+					</Button>
+				</div>
+				{#if ocupado === 'deteccion' || ocupado === 'reproceso'}
+					<p class="mt-1.5 text-[11px] text-amber-800 dark:text-amber-200" role="status">Leyendo el documento; puede tardar hasta un minuto.</p>
+				{/if}
+				{#if otrosTipos.length}
+					<p class="mt-2.5 text-xs text-amber-900 dark:text-amber-100">¿Es de un tipo que ya existe? Elígelo y se procesa con ese tipo.</p>
+					{@render elegirTipoDocumental(false, false)}
+				{/if}
+				<p class="mt-2 text-[11px] text-amber-800 dark:text-amber-200">
+					¿Es de un tipo nuevo? Configúralo en
+					<a href="/configuracion/tipos-documentales" class="font-medium underline underline-offset-2" data-testid="configurar-tipo">Configuración › Tipos documentales</a>
+					y después usa «Volver a clasificar».
+				</p>
+			{/if}
+		</div>
+	{/if}
+
+	{#if sinLeer && !repetido && tipoActual}
 		<!-- Criterio 6: no se pudo leer (o nunca se extrajo). -->
 		<div class="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 dark:border-red-900 dark:bg-red-950/40" data-testid="resolver-sin-leer">
 			<p class="flex items-center gap-1.5 text-sm font-medium text-red-900 dark:text-red-100">
@@ -307,6 +424,37 @@
 		{/if}
 	{/if}
 
+	<!-- Criterio 9: separar un PDF por páginas (plegado; la persona dice los rangos). -->
+	{#if separando}
+		<div class="rounded-lg border border-border bg-muted/40 px-3 py-2.5" data-testid="resolver-separar">
+			<label class="block text-xs text-foreground" for="paginas-{documento.id}">Páginas de cada documento, en orden</label>
+			<div class="mt-1 flex flex-wrap items-center gap-2">
+				<input
+					id="paginas-{documento.id}"
+					type="text"
+					maxlength={200}
+					bind:value={paginas}
+					placeholder="Por ejemplo: 1-2, 3-5"
+					class="h-8 w-56 rounded-md border border-border bg-background px-2.5 text-xs text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+					data-testid="paginas-separar"
+					onkeydown={(e) => {
+						if (e.key === 'Enter') void separarDocumento();
+					}}
+				/>
+				<Button size="sm" class="h-7 gap-1.5 px-3" disabled={ocupado !== null || !paginas.trim()} onclick={separarDocumento} data-testid="separar-si">
+					{#if ocupado === 'separar'}<LoaderCircle class="size-3.5 animate-spin" />{:else}<Scissors class="size-3.5" />{/if}
+					Separar
+				</Button>
+				<Button size="sm" variant="ghost" class="h-7 px-2" disabled={ocupado !== null} onclick={() => (separando = false)} data-testid="separar-no">Cancelar</Button>
+			</div>
+			<p class="mt-1.5 text-[11px] text-muted-foreground">
+				{ocupado === 'separar'
+					? 'Separando y procesando cada parte; puede tardar un minuto por parte.'
+					: 'Cada parte entra al expediente como un documento nuevo y se procesa; este queda en «Descartados».'}
+			</p>
+		</div>
+	{/if}
+
 	<!-- Criterio 3: descartar, en cualquier documento, después de confirmar aquí mismo. -->
 	{#if confirmandoDescarte}
 		<div class="rounded-lg border border-border bg-muted/40 px-3 py-2.5" data-testid="confirmar-descarte" role="group" aria-label="Confirmar el descarte">
@@ -334,6 +482,21 @@
 		</div>
 	{:else}
 		<div class="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
+			{#if esPdf && !separando}
+				<button
+					type="button"
+					class="flex items-center gap-1 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-50"
+					disabled={ocupado !== null}
+					onclick={() => {
+						paginas = '';
+						separando = true;
+					}}
+					data-testid="separar-paginas"
+				>
+					<Scissors class="size-3" aria-hidden="true" />
+					Separar por páginas
+				</button>
+			{/if}
 			{#if !dudosa && tipoActual && otrosTipos.length > 0 && !cambiarTipo}
 				<button
 					type="button"
@@ -371,7 +534,7 @@
 </div>
 
 <!-- Los botones para decidir el tipo: confirmar el actual (solo en la duda), uno de los cercanos u otro de la lista. -->
-{#snippet elegirTipoDocumental(conConfirmar: boolean)}
+{#snippet elegirTipoDocumental(conConfirmar: boolean, conCancelar = !conConfirmar)}
 	<div class="mt-2 flex flex-wrap items-center gap-2">
 		{#if conConfirmar && tipoActual}
 			<Button size="sm" class="h-7 px-3" disabled={ocupado !== null} onclick={() => elegirTipo(tipoActual)} data-testid="confirmar-tipo">
@@ -410,7 +573,7 @@
 				{#if ocupado === 'tipo' && !conConfirmar}<LoaderCircle class="size-3.5 animate-spin" />{/if}
 				Usar ese tipo
 			</Button>
-			{#if !conConfirmar}
+			{#if conCancelar}
 				<Button size="sm" variant="ghost" class="h-7 px-2" disabled={ocupado !== null} onclick={() => (cambiarTipo = false)} data-testid="cambiar-tipo-cancelar">Cancelar</Button>
 			{/if}
 		{/if}

@@ -9,7 +9,7 @@
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import FileX from '@lucide/svelte/icons/file-x';
 
-	import { ayudaDeClasificacionDudosa, ayudaDeTipoRepetido, textoDeVerificacion, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
+	import { AYUDA_SIN_TIPO, ayudaDeClasificacionDudosa, ayudaDeTipoRepetido, textoDeVerificacion, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 
 	/**
 	 * `recortar`: solo en la tarjeta del mosaico, donde el ancho es fijo, la etiqueta se corta con «…». En una tabla no: la columna se encogía al
@@ -20,7 +20,8 @@
 		sinRaya = false,
 		recortar = false,
 		tipoRepetido = null,
-		clasificacionDudosa = null
+		clasificacionDudosa = null,
+		sinTipo = false
 	}: {
 		verificacion: VerificacionDeDocumento | null | undefined;
 		sinRaya?: boolean;
@@ -32,16 +33,20 @@
 		tipoRepetido?: string | null;
 		/** HU 4 de HITL (entrega 2): el clasificador no estaba seguro del tipo (menos de 75 %). También «En duda», hasta que alguien lo confirme o elija otro. */
 		clasificacionDudosa?: { tipoNombre: string | null; confianza: number | null } | null;
+		/** HU 4 de HITL (entrega 3): no tiene tipo documental y nadie lo ha resuelto (`sinTipoPorResolver`). También «En duda». */
+		sinTipo?: boolean;
 	} = $props();
 
 	/** Por qué está en duda, si no es por sus campos: el tipo repetido manda (hay que elegir cuál se usa antes que nada). */
-	const dudaDeTipo = $derived(tipoRepetido !== null ? 'tipo_repetido' : clasificacionDudosa ? 'clasificacion_dudosa' : null);
+	const dudaDeTipo = $derived(tipoRepetido !== null ? 'tipo_repetido' : clasificacionDudosa ? 'clasificacion_dudosa' : sinTipo ? 'sin_tipo' : null);
 	const texto = $derived(
 		tipoRepetido !== null
 			? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: ayudaDeTipoRepetido(tipoRepetido) }
 			: clasificacionDudosa
 				? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: ayudaDeClasificacionDudosa(clasificacionDudosa) }
-				: textoDeVerificacion(verificacion)
+				: sinTipo
+					? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: AYUDA_SIN_TIPO }
+					: textoDeVerificacion(verificacion)
 	);
 	const TONOS = {
 		duda: 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200',

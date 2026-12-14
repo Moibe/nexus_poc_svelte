@@ -51,7 +51,27 @@ export type DocumentoDeExpediente = {
 	verificacion?: VerificacionDeDocumento | null;
 	/** La última clasificación (HU 4 de HITL, 0031): solo en el detalle de un expediente. `dudosa` = del modelo con menos de 75 %. */
 	clasificacion?: ClasificacionDeDocumento | null;
+	/** Lo detectado en un documento SIN tipo (HU 4 de HITL, 0032), y si se aceptó como genérico. Solo en el detalle de un expediente. */
+	generico?: GenericoDeDocumento | null;
 };
+
+/** Los pares «campo: valor» que Gemini detectó en un documento sin tipo, y si alguien los aceptó como genéricos (quién y cuándo). */
+export type GenericoDeDocumento = {
+	campos: { nombre: string; valor: string; pagina: number | null }[];
+	modelo: string | null;
+	detectadoEn: string | null;
+	aceptado: boolean;
+	aceptadoEn: string | null;
+	aceptadoPorNombre: string | null;
+};
+
+/** Un documento SIN tipo documental que nadie ha resuelto (HU 4 de HITL, criterio 1): ni aceptado como genérico. Solo cuenta si ya se intentó clasificar. */
+export const sinTipoPorResolver = (d: Pick<DocumentoDeExpediente, 'tipoDocumental' | 'generico' | 'clasificacion'>): boolean =>
+	!d.tipoDocumental && d.clasificacion !== undefined && d.clasificacion !== null && d.generico?.aceptado !== true;
+
+/** La ayuda del estado de un documento sin tipo. */
+export const AYUDA_SIN_TIPO =
+	'Sin tipo documental: no corresponde a ninguno de los tipos activos. En Detalle puedes detectar sus campos y aceptarlos como genéricos, elegirle un tipo o descartarlo.';
 
 /** Lo que dijo el clasificador de un documento, o quien decidió su tipo a mano (`porPersona`). `alternativas`: los tipos cercanos, del más al menos. */
 export type ClasificacionDeDocumento = {
@@ -100,6 +120,8 @@ export type VerificacionDeDocumento = {
 	/** Si se reabrió en su extracción vigente (HU 3 de HITL), cuándo y quién. Falta en un servidor anterior. */
 	reabiertoEn?: string | null;
 	reabiertoPorNombre?: string | null;
+	/** HU 4 de HITL (0032): «Revisado» porque se aceptó como GENÉRICO lo que se detectó (un documento sin tipo). */
+	generico?: boolean;
 };
 
 /** Lo que dice una extracción que falló, si se puede enseñar: el motivo crudo de un proveedor no (igual que `motivoDeFalla` de datosExtraidos.ts). */
@@ -183,6 +205,12 @@ export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefine
 					: `Pedía revisión (${campos(v.solicitados)}). Revisado ${quien('por')}.`.replace(' .', '.')
 			};
 		case 'verificado_sin_solicitud':
+			if (v.generico)
+				return {
+					etiqueta: 'Revisado · Genérico',
+					tono: 'revisado',
+					ayuda: `Sin tipo documental: se aceptaron como genéricos los campos detectados ${quien('por')}. Sus valores no se editan y no entran a los procesos.`.replace(' .', '.')
+				};
 			return { etiqueta: 'Revisado', tono: 'revisado', ayuda: `Nada pedía revisión y se revisó igual. Revisado ${quien('por')}.`.replace(' .', '.') };
 		case 'sin_pendientes':
 			return { etiqueta: 'Procesado', tono: 'procesado', ayuda: 'Todos sus campos traen valor con confianza suficiente: no pide ninguna acción.' };
@@ -199,9 +227,12 @@ export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefine
  * El estado del EXPEDIENTE (HU 1 de HITL): «Con dudas» si algún documento está «En duda» o «No se pudo leer»; si no, «Listo». Un expediente sin
  * documentos, o sin ninguno que se haya intentado extraer, no dice nada (`null`). Los documentos que nunca se intentaron extraer no cuentan.
  */
-export function estadoDeExpediente(documentos: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado'>[]): { etiqueta: 'Listo' | 'Con dudas'; conDudas: number; ayuda: string } | null {
-	// Sin documentos, o si de ninguno se ha intentado extraer nada (ni hay un tipo repetido), no hay de qué decir «Listo».
-	if (!Array.isArray(documentos) || !documentos.some((d) => d.verificacion || d.duplicado)) return null;
+export function estadoDeExpediente(
+	documentos: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado' | 'clasificacion' | 'tipoDocumental' | 'generico'>[]
+): { etiqueta: 'Listo' | 'Con dudas'; conDudas: number; ayuda: string } | null {
+	// Sin documentos, o si de ninguno se ha intentado extraer nada (ni hay un tipo repetido ni uno por resolver: sin tipo o con clasificación dudosa,
+	// que no llegan a extraerse), no hay de qué decir «Listo».
+	if (!Array.isArray(documentos) || !documentos.some((d) => d.verificacion || requiereRevisionEnExpediente(d))) return null;
 	const conDudas = documentos.filter(requiereRevisionEnExpediente).length;
 	if (conDudas === 0) return { etiqueta: 'Listo', conDudas: 0, ayuda: 'Ningún documento está en duda ni quedó sin leer.' };
 	return {
@@ -215,22 +246,24 @@ export function estadoDeExpediente(documentos: Pick<DocumentoDeExpediente, 'veri
  * ¿El documento necesita que alguien lo atienda DENTRO del expediente? Lo de `requiereRevision` y, además (HU 4 de HITL, NEX-621), ser de un tipo documental
  * repetido: el tipo admite uno solo y el expediente trae más de uno, así que alguien tiene que elegir cuál se usa.
  */
-export const requiereRevisionEnExpediente = (d: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado' | 'clasificacion'>): boolean =>
-	d.duplicado === true || d.clasificacion?.dudosa === true || requiereRevision(d.verificacion);
+export const requiereRevisionEnExpediente = (d: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado' | 'clasificacion' | 'tipoDocumental' | 'generico'>): boolean =>
+	d.duplicado === true || d.clasificacion?.dudosa === true || sinTipoPorResolver(d) || requiereRevision(d.verificacion);
 
 /**
  * Las partes del aviso «N documentos necesitan revisión», cada documento contado una vez: primero el tipo repetido (es lo que hay que decidir antes), luego
  * los que no se pudieron leer y luego los que están en duda por sus campos. Ej.: `['2 con tipo documental repetido', '1 en duda']`.
  */
-export function desgloseDeRevision(documentos: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado' | 'clasificacion'>[]): string[] {
+export function desgloseDeRevision(documentos: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado' | 'clasificacion' | 'tipoDocumental' | 'generico'>[]): string[] {
 	const repetidos = documentos.filter((d) => d.duplicado === true).length;
 	const dudosas = documentos.filter((d) => d.duplicado !== true && d.clasificacion?.dudosa === true).length;
-	const resto = documentos.filter((d) => d.duplicado !== true && d.clasificacion?.dudosa !== true);
+	const sinTipo = documentos.filter((d) => d.duplicado !== true && d.clasificacion?.dudosa !== true && sinTipoPorResolver(d)).length;
+	const resto = documentos.filter((d) => d.duplicado !== true && d.clasificacion?.dudosa !== true && !sinTipoPorResolver(d));
 	const sinLeer = resto.filter((d) => d.verificacion?.estado === 'no_se_pudo_leer').length;
 	const enDuda = resto.filter((d) => d.verificacion?.estado === 'requiere_verificacion').length;
 	return [
 		repetidos ? `${repetidos} con tipo documental repetido` : '',
 		dudosas ? `${dudosas} con clasificación dudosa` : '',
+		sinTipo ? `${sinTipo} sin tipo documental` : '',
 		enDuda ? `${enDuda} en duda` : '',
 		sinLeer ? `${sinLeer} que no se ${sinLeer === 1 ? 'pudo' : 'pudieron'} leer` : ''
 	].filter(Boolean);
@@ -244,7 +277,7 @@ export function ayudaDeTipoRepetido(tipo: string | null | undefined): string {
 // ── Descartados (HU 4 de HITL, NEX-621; migración 0030 del back) ─────────────────────────────────────────────────────────────────────
 
 /** Por qué salió un documento del expediente: alguien lo descartó, se eligió otro de su mismo tipo, o se subió otro archivo en su lugar. */
-export type TipoDeDescarte = 'manual' | 'otro_elegido' | 'reemplazado';
+export type TipoDeDescarte = 'manual' | 'otro_elegido' | 'reemplazado' | 'separado';
 export type Descarte = {
 	tipo: TipoDeDescarte;
 	motivo: string | null;
@@ -265,7 +298,15 @@ export function textoDeDescarte(d: Pick<DocumentoDescartado, 'descarte'>): { por
 	const x = d.descarte;
 	const otro = x.aFavorDe?.nombre ? `«${x.aFavorDe.nombre}»` : 'otro documento';
 	const porque =
-		x.tipo === 'otro_elegido' ? `Se usa ${otro} en su lugar` : x.tipo === 'reemplazado' ? `Se reemplazó por ${otro}` : x.motivo ? `Motivo: ${x.motivo}` : 'Se descartó sin motivo';
+		x.tipo === 'otro_elegido'
+			? `Se usa ${otro} en su lugar`
+			: x.tipo === 'reemplazado'
+				? `Se reemplazó por ${otro}`
+				: x.tipo === 'separado'
+					? `${x.motivo ?? 'Se separó por páginas'} (el primero, ${otro})`
+					: x.motivo
+						? `Motivo: ${x.motivo}`
+						: 'Se descartó sin motivo';
 	const quien = ['Descartado', x.descartadoPorNombre && `por ${x.descartadoPorNombre}`, x.descartadoEn && `el ${fechaCorta(x.descartadoEn)}`].filter(Boolean).join(' ');
 	return { porque, quien };
 }
