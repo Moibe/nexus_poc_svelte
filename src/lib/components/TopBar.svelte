@@ -154,7 +154,10 @@
 		// captura del menú que lo confirme.
 		{ id: 'webhooks', etiqueta: 'Webhooks', icono: Webhook, alSeleccionar: () => (webhooksAbierto = true) }
 	];
-	const opcionesConfiguracion = $derived(TODAS_LAS_OPCIONES.filter((o) => puedeVerOpcionDelEngrane(usuario, o.id)));
+	// «Conectores» además se esconde en el ambiente que lo pida (`OCULTAR_CONECTORES=1`, 2026-12-14; ver `$lib/server/ambiente`).
+	const opcionesConfiguracion = $derived(
+		TODAS_LAS_OPCIONES.filter((o) => puedeVerOpcionDelEngrane(usuario, o.id) && !(o.id === 'conectores' && page.data.conectoresOcultos))
+	);
 
 	/** La lupa se ve apretada en Búsqueda y en sus ejemplos. */
 	const enBusqueda = $derived(page.url.pathname === '/busqueda' || page.url.pathname.startsWith('/busqueda/ejemplos'));
