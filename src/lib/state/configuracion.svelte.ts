@@ -11,6 +11,7 @@
  */
 
 import { browser } from '$app/environment';
+import { borrarConversacionesGuardadas } from '$lib/busqueda/busqueda';
 
 /**
  * Los seis tipos que ofrece el desplegable en Figma (frame 972:53474) y, desde el 2026-10-16, un séptimo que NO está en el
@@ -344,12 +345,25 @@ const CLAVES_DE_LA_PERSONA = [LLAVE, 'nexusdoc:tipos-documentales:v1', 'nexusdoc
 
 /**
  * Borra del navegador lo que dejó la persona que se va (NEX-564, auditoría de seguridad 2026-10-30): en un equipo compartido, quien entre
- * después no debe encontrar el borrador de configuración de la anterior. Se llama al cerrar sesión. No lanza nunca: un `localStorage` bloqueado
+ * después no debe encontrar el borrador de configuración de la anterior (ni, NEX-636, sus conversaciones de la búsqueda). Se llama al cerrar sesión. No lanza nunca: un `localStorage` bloqueado
  * no es un motivo para que el cierre de sesión falle.
  */
 export function limpiarDatosLocalesDeLaPersona(): void {
 	ejemplosEnMemoria.clear(); // los documentos de ejemplo de la persona que se va no se quedan en la pestaña
 	ejemplosDelPaso1 = [];
+	// NEX-639: lo que la persona que se va dejó esperando para activarse no se activa a nombre de la que entre (el que ya está en curso termina).
+	colaDeActivacion.enEspera.splice(0, colaDeActivacion.enEspera.length);
+	alTerminarActivacion.clear();
+	// NEX-636: las conversaciones de la búsqueda guardadas en la pestaña traen datos de los documentos.
+	if (browser) {
+		let pestana: Storage | null = null;
+		try {
+			pestana = window.sessionStorage;
+		} catch {
+			pestana = null;
+		}
+		borrarConversacionesGuardadas(pestana);
+	}
 	const store = almacen();
 	if (!store) return;
 	for (const clave of CLAVES_DE_LA_PERSONA) {
@@ -994,6 +1008,12 @@ export type TipoDocumentalGuardado = {
 	 *  hace nada más que recordarse: no hay ejemplo que adjuntar ni a dónde
 	 *  mandarlo. Se persiste para que el interruptor no mienta al reabrir. */
 	ejemploDocumental: boolean;
+	/**
+	 * «Admite varios por expediente» (HU 4 de HITL, NEX-621, 2026-12-14): apagado (lo de siempre), un expediente con dos o más documentos de este tipo
+	 * tiene un «tipo documental repetido» y los procesos que lo usan no se ejecutan hasta elegir cuál se usa. Encendido, varios no es una duda: el proceso
+	 * toma el agregado más recientemente al expediente y la ejecución dice cuál. No es parte de la definición, así que se cambia también con el tipo activo.
+	 */
+	admiteVarios: boolean;
 	/** ISO-8601 de cuándo se publicó la versión VIGENTE (`version`, arriba).
 	 *  Es lo que pasa a `publicadoEn` en `historialVersiones` el día que esta
 	 *  versión se reemplace por una nueva. `null` mientras nunca se ha
@@ -1249,6 +1269,7 @@ function leerTipoGuardado(crudo: unknown): TipoDocumentalGuardado | null {
 		procesadorId: typeof d.procesadorId === 'string' ? d.procesadorId : '',
 		procesadorVersion: typeof d.procesadorVersion === 'string' ? d.procesadorVersion : '',
 		ejemploDocumental: d.ejemploDocumental === true,
+		admiteVarios: d.admiteVarios === true,
 		activadoEn: typeof d.activadoEn === 'string' ? d.activadoEn : null,
 		historialVersiones: Array.isArray(d.historialVersiones)
 			? (d.historialVersiones.map(leerVersionPublicada).filter(Boolean) as VersionPublicada[])
@@ -1504,6 +1525,16 @@ async function ejecutarPasada(): Promise<void> {
 			);
 			// Lo demás que se haya cambiado (ya con el nombre de antes, si el tipo existía) se vuelve a mandar en la siguiente pasada.
 			hayFallo = false;
+		} else if (r.status === 409 && r.cuerpo?.codigo === 'tipo_activo') {
+			// NEX-640 «BS-15» (2026-12-08): el servidor no deja cambiar la definición de un tipo ACTIVO. Esta pantalla no ofrece editarlo (se desactiva o se
+			// crea versión nueva), así que solo llega aquí un cambio que no debía, como un borrador viejo del asistente que apunta a un tipo que ya se
+			// activó. (Si otra persona lo activó mientras tanto, la revisión ya no coincide y el servidor contesta antes `conflicto`, la rama de abajo.)
+			// Se carga lo que tiene el servidor, para no dejar en pantalla una definición que nadie va a usar, y se dice por qué.
+			if (await adoptarDelServidor(id)) {
+				if (esta !== generacion) return;
+				hayFallo = false;
+			}
+			avisar(`«${nombre}» está activo`, textoDe(r, 'Un tipo documental activo no se puede editar: desactívalo o crea una versión nueva.'));
 		} else if (r.status === 409 && previo) {
 			// Otra persona lo guardó antes: se carga SU versión y lo que se había cambiado aquí se pierde (se avisa).
 			if (await adoptarDelServidor(id)) {
@@ -1767,6 +1798,7 @@ export function guardarTipoDocumental(): string | null {
 			procesadorId: '',
 			procesadorVersion: '',
 			ejemploDocumental: false,
+			admiteVarios: false,
 			activadoEn: null,
 			historialVersiones: [],
 			versionEnEdicion: null,
@@ -2023,6 +2055,73 @@ export async function desactivarTipoDocumental(id: string): Promise<{ ok: boolea
 	return sincronizarClasificador();
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Activar varios seguidos: una cola (NEX-639 «BS-14», 2026-12-08)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Activar un tipo tarda de 10 a 40 segundos, y hasta hoy, mientras uno se activaba, los botones «Activar» de los demás quedaban
+ * deshabilitados: quien picaba cinco seguidos activaba el primero, los clics en los otros se perdían sin decir nada, y se
+ * quedaban en borrador (lo encontró Alexis al configurar la demo, OBS-01 del reporte del 7-dic). Ahora el que se pica mientras
+ * otro se activa ESPERA su turno, a la vista («En espera…»), y se activan uno por uno, en el orden en que se picaron.
+ *
+ * Uno por uno y no en paralelo a propósito: cada activación termina sincronizando el clasificador con los tipos activos que tiene
+ * el servidor, y dos sincronizaciones al mismo tiempo podrían terminar al revés (la que lleva la lista vieja al último, con un
+ * tipo ya activo fuera del clasificador). En fila, la última sincronización siempre lleva a todos.
+ *
+ * Vive aquí, en el módulo, y no en la pantalla: si la persona se va a otra sección mientras esperan, los que estaban en espera se
+ * siguen activando (antes de esto, salir los habría perdido igual que el clic). Se vacía al cerrar sesión.
+ */
+export const colaDeActivacion = $state<{ enCurso: string | null; enEspera: string[] }>({ enCurso: null, enEspera: [] });
+
+type ResultadoDeActivacion = Awaited<ReturnType<typeof activarTipoDocumental>>;
+const alTerminarActivacion = new Map<string, (r: ResultadoDeActivacion) => void>();
+let atendiendoCola = false;
+
+/**
+ * Pide activar un tipo: si no hay otro activándose arranca ya; si lo hay, espera su turno. Pedir dos veces el mismo no lo duplica.
+ * `alTerminar` recibe lo mismo que `activarTipoDocumental` (la pantalla lo usa para decir qué falló y de cuál).
+ */
+export function pedirActivacion(id: string, alTerminar?: (r: ResultadoDeActivacion) => void): void {
+	if (colaDeActivacion.enCurso === id || colaDeActivacion.enEspera.includes(id)) return;
+	if (alTerminar) alTerminarActivacion.set(id, alTerminar);
+	colaDeActivacion.enEspera.push(id);
+	if (!atendiendoCola) void atenderColaDeActivacion();
+}
+
+/** Saca un tipo de la espera (se borró, o se abrió para editarlo). El que ya se está activando no se puede detener. */
+export function quitarDeLaColaDeActivacion(id: string): void {
+	const i = colaDeActivacion.enEspera.indexOf(id);
+	if (i !== -1) colaDeActivacion.enEspera.splice(i, 1);
+	alTerminarActivacion.delete(id);
+}
+
+async function atenderColaDeActivacion(): Promise<void> {
+	atendiendoCola = true;
+	try {
+		while (colaDeActivacion.enEspera.length > 0) {
+			const id = colaDeActivacion.enEspera.shift() as string;
+			const alTerminar = alTerminarActivacion.get(id);
+			alTerminarActivacion.delete(id);
+			// Mientras esperaba lo pudieron borrar, o activar desde otra pestaña: entonces ya no hay nada que hacer con él.
+			const tipo = tiposDocumentales.find((t) => t.id === id);
+			if (!tipo || tipo.estado !== 'borrador') continue;
+			colaDeActivacion.enCurso = id;
+			let r: ResultadoDeActivacion;
+			try {
+				r = await activarTipoDocumental(id);
+			} catch {
+				r = { ok: false, mensaje: 'No se pudo completar la activación. Intenta de nuevo.' };
+			}
+			colaDeActivacion.enCurso = null;
+			alTerminar?.(r);
+		}
+	} finally {
+		colaDeActivacion.enCurso = null;
+		atendiendoCola = false;
+	}
+}
+
 /**
  * Deshace `crearNuevaVersion` cuando la edición se abandona sin haber tocado
  * nada: devuelve el tipo a `activo` y tira la foto. Es el reverso exacto, y
@@ -2069,6 +2168,14 @@ export function alternarEjemploDocumental(id: string, valor: boolean) {
 	const tipo = tiposDocumentales.find((t) => t.id === id);
 	if (!tipo) return;
 	tipo.ejemploDocumental = valor;
+	guardarBiblioteca();
+}
+
+/** El interruptor «Admite varios por expediente» del menú ⋮ de la tarjeta (HU 4 de HITL, NEX-621): ver `TipoDocumentalGuardado.admiteVarios`. */
+export function alternarAdmiteVarios(id: string, valor: boolean) {
+	const tipo = tiposDocumentales.find((t) => t.id === id);
+	if (!tipo) return;
+	tipo.admiteVarios = valor;
 	guardarBiblioteca();
 }
 

@@ -37,6 +37,8 @@
 	<div class="flex flex-col gap-1.5 px-3 pb-4">
 		<p class="truncate text-xs font-medium text-foreground" data-testid="expediente-nombre" title={expediente.nombre}>{expediente.nombre}</p>
 		<p class="text-xs font-medium text-muted-foreground" data-testid="expediente-resumen">{resumen}</p>
+		<!-- HU 7 de HITL: alguna ejecución espera que una persona decida el resultado. -->
+		{#if expediente.porDecidir}<p class="-ml-1.5"><span class="ml-1.5 inline-flex shrink-0 items-center rounded-sm border border-primary/30 bg-primary/5 px-1.5 py-px text-[11px] font-medium text-primary dark:border-primary/50 dark:bg-primary/15" title="Una ejecución terminó en una salida que requiere decisión humana" data-testid="expediente-por-decidir">Por decidir{#if expediente.porDecidir > 1}<span class="tabular-nums">{` · ${expediente.porDecidir}`}</span>{/if}</span></p>{/if}
 	</div>
 </a>
 {#if alBorrar}

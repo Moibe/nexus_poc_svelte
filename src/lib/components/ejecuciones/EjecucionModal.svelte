@@ -9,25 +9,227 @@
 	 *
 	 * Los renglones del historial no traen esta foto: se pide al abrirla (`/api/ejecuciones/<id>`), y quien lo abre le pasa `ejecucion` (o `null` mientras
 	 * carga, o `error` si no se pudo).
+	 *
+	 * HU 5 de HITL (NEX-622): «Lo que faltó» dice el motivo de cada falta (Ausente, Ilegible, Sin leer, En duda o «No lo trae») y, a quien organiza
+	 * (`acciones`), le ofrece resolverla desde aquí: «Cargar documento» abre la subida del expediente y «Revisar», el documento en «Revisar campos»; al
+	 * terminar, este detalle vuelve a abrirse y cada falta dice cómo está AHORA (la foto no cambia). «Ejecutar de nuevo» corre el mismo proceso con lo que
+	 * el expediente tenga entonces, y el detalle pasa a enseñar la ejecución nueva (`alEjecutarDeNuevo`).
+	 *
+	 * HU 6 de HITL (NEX-623): dice si se ejecutó con documentos sin revisar y si está «Desactualizada» (un documento que usó cambió después). Eso último se
+	 * vuelve a leer cada vez que se abre, así al volver de «Revisar» ya lo dice. «Ejecutar de nuevo» con documentos que piden revisión primero lo avisa,
+	 * con «Revisar» y «Ejecutar de todos modos», igual que «Ejecutar» en el expediente.
+	 *
+	 * HU 7 de HITL (NEX-624): si terminó en una salida que «Requiere decisión humana», dice «Por decidir» y, a quien puede decidir (`acciones.puedeDecidir`),
+	 * le ofrece elegir el resultado final entre las salidas del proceso, con una justificación. A un resultado que no la pedía se le puede «Cuestionar
+	 * resultado» igual. Ya decidida, el resultado que se enseña es el final, con «Decidido manualmente», el original, quién, cuándo y por qué.
 	 */
+	import { tick, untrack } from 'svelte';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import Flag from '@lucide/svelte/icons/flag';
+	import Gavel from '@lucide/svelte/icons/gavel';
+	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+	import RotateCw from '@lucide/svelte/icons/rotate-cw';
+	import ScanSearch from '@lucide/svelte/icons/scan-search';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
+	import Upload from '@lucide/svelte/icons/upload';
 
 	import CancelSquareIcon from '$lib/components/icons/CancelSquareIcon.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
-	import { CLASE_DEL_CASO, ETIQUETA_DE_ESTADO, TEXTO_DEL_CASO, fechaYHora, valorParaVer, type EjecucionCompleta } from '$lib/ejecuciones/ejecuciones';
+	import {
+		CLASE_DE_FALTA,
+		CLASE_DEL_CASO,
+		DECIDIDO_MANUALMENTE,
+		MAX_JUSTIFICACION,
+		decidirResultado,
+		opcionesDeDecision,
+		resultadoFinal,
+		ETIQUETA_DE_ESTADO,
+		ETIQUETA_DE_FALTA,
+		TEXTO_DE_FALTA,
+		TEXTO_DEL_CASO,
+		camposDeFalta,
+		cuantosSinRevisar,
+		documentosSinRevisar,
+		textoDeDesactualizada,
+		textoDeEjecutadaSinRevisar,
+		textoDelAvisoDeDudas,
+		type Desactualizacion,
+		fechaYHora,
+		textoDeMotivos,
+		valorParaVer,
+		type AccionesDeEjecucion,
+		type EjecucionCompleta
+	} from '$lib/ejecuciones/ejecuciones';
+	import { requiereRevisionEnExpediente, textoDeVerificacion, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
+	import type { FaltaDeCorrida } from '$lib/reglas/ejecutar';
 
 	let {
 		abierto = $bindable(false),
 		ejecucion,
-		error = ''
+		error = '',
+		documentos,
+		acciones,
+		alEjecutarDeNuevo
 	}: {
 		abierto: boolean;
 		/** La ejecución, o `null` mientras se lee. */
 		ejecucion: EjecucionCompleta | null;
 		/** Por qué no se pudo abrir; vacío si no hubo problema. */
 		error?: string;
+		/** Los documentos que el expediente tiene AHORA, para decir cómo está cada falta (HU 5 de HITL). Sin ellos no se dice. */
+		documentos?: DocumentoDeExpediente[];
+		/** Solo quien organiza: cargar, revisar y ejecutar de nuevo desde aquí. */
+		acciones?: AccionesDeEjecucion;
+		/** Se ejecutó de nuevo: quien abrió el detalle pasa a enseñar la ejecución nueva. */
+		alEjecutarDeNuevo?: (nueva: EjecucionCompleta) => void;
 	} = $props();
+
+	// ── HU 5 de HITL: completar el expediente desde aquí ──
+	let reejecutando = $state(false);
+	let errorAlEjecutar = $state('');
+	/** La ejecución que salió de «Ejecutar de nuevo», para decirlo arriba mientras se ve. */
+	let nuevaId = $state<string | null>(null);
+	/** La caja del detalle, para subir al principio tras «Ejecutar de nuevo». */
+	let contenido = $state<HTMLElement | null>(null);
+
+	function cargar() {
+		if (!acciones) return;
+		abierto = false;
+		acciones.cargar(() => (abierto = true));
+	}
+	function revisar(documentoId: string) {
+		if (!acciones) return;
+		abierto = false;
+		acciones.revisar(documentoId, () => (abierto = true));
+	}
+	/** HU 6 de HITL: se pidió ejecutar de nuevo con documentos que piden revisión; se espera «Revisar» o «Ejecutar de todos modos». */
+	let dudas = $state<{ id: string; nombre: string }[] | null>(null);
+	function revisarDudas() {
+		if (!acciones?.revisarPendientes) return;
+		dudas = null;
+		abierto = false;
+		acciones.revisarPendientes(() => (abierto = true));
+	}
+	async function ejecutarDeNuevo(deTodosModos = false) {
+		if (!acciones || !ejecucion || reejecutando) return;
+		const pendientes = documentosSinRevisar(documentos);
+		if (!deTodosModos && pendientes.length > 0) {
+			dudas = pendientes;
+			// Se pudo pedir desde el aviso de «Desactualizada», arriba: el aviso va al pie, a la vista.
+			await tick();
+			contenido?.querySelector('[data-testid="ejecucion-aviso-dudas"]')?.scrollIntoView({ block: 'nearest' });
+			return;
+		}
+		dudas = null;
+		reejecutando = true;
+		errorAlEjecutar = '';
+		const salida = await acciones.ejecutar(ejecucion.proceso.id);
+		reejecutando = false;
+		if (!salida.ok) {
+			errorAlEjecutar = salida.error.mensaje;
+			return;
+		}
+		nuevaId = salida.ejecucion.id;
+		alEjecutarDeNuevo?.(salida.ejecucion);
+		// Se ejecutó desde el pie del detalle: se sube al principio, donde se dice que esta es la nueva y con qué terminó.
+		await tick();
+		contenido?.scrollTo({ top: 0 });
+	}
+	const presente = (id: string | null) => Boolean(id && documentos?.some((d) => d.id === id));
+	/** Cómo está AHORA lo que faltó: el documento ya se cargó, ya se revisó, sigue en duda o salió del expediente. `null` si no se sabe. */
+	function ahora(f: FaltaDeCorrida): { texto: string; resuelto: boolean } | null {
+		if (!documentos) return null;
+		if (f.motivo === 'ausente') {
+			const ya = documentos.filter((d) => d.tipoDocumental?.id === f.tipoId);
+			return ya.length ? { texto: `Ya está en el expediente: ${ya.map((d) => `«${d.nombreOriginal}»`).join(', ')}.`, resuelto: true } : null;
+		}
+		if (!f.documentoId) return null;
+		const d = documentos.find((x) => x.id === f.documentoId);
+		if (!d) return { texto: 'Ese documento ya no está en el expediente.', resuelto: false };
+		const estado = textoDeVerificacion(d.verificacion);
+		if (!estado) return null;
+		const resuelto = !requiereRevisionEnExpediente(d);
+		return { texto: `Ahora: ${estado.etiqueta}.`, resuelto };
+	}
+	const conFaltas = $derived(Boolean(ejecucion?.detalle.faltas?.length || ejecucion?.detalle.faltantes.length));
+
+	// HU 6 de HITL: «Desactualizada» se calcula al leer; al abrir (también al volver de «Revisar» o de la subida) se vuelve a pedir.
+	let fresca = $state<{ id: string; desactualizada: Desactualizacion | null } | null>(null);
+	async function refrescar(id: string) {
+		try {
+			const r = await fetch(`/api/ejecuciones/${encodeURIComponent(id)}`);
+			if (!r.ok) return;
+			const cuerpo = (await r.json().catch(() => null)) as { desactualizada?: Desactualizacion | null } | null;
+			if (cuerpo && ejecucion?.id === id) fresca = { id, desactualizada: cuerpo.desactualizada ?? null };
+		} catch {
+			// Sin red se queda lo que ya traía.
+		}
+	}
+	$effect(() => {
+		if (!abierto || !ejecucion) return;
+		const id = ejecucion.id;
+		untrack(() => {
+			dudas = null;
+			void refrescar(id);
+		});
+	});
+	const desactualizada = $derived(ejecucion ? (fresca?.id === ejecucion.id ? fresca.desactualizada : (ejecucion.desactualizada ?? null)) : null);
+	const puedeEjecutar = $derived(Boolean(ejecucion && acciones?.puedeEjecutar(ejecucion.proceso.id)));
+
+	// ── HU 7 de HITL: decidir sobre el resultado ──
+	/** La ejecución con la decisión que se acaba de tomar aquí (la que llegó de quien abrió el detalle todavía no la trae). */
+	let decidida = $state<EjecucionCompleta | null>(null);
+	const vista = $derived(ejecucion && decidida?.id === ejecucion.id ? decidida : ejecucion);
+	const resultadoQueVale = $derived(vista ? resultadoFinal(vista) : null);
+	const opciones = $derived(vista ? opcionesDeDecision(vista.salidas, vista.resultado.caso) : []);
+	const puedeDecidir = $derived(Boolean(acciones?.puedeDecidir && vista && !vista.decision && opciones.length > 0));
+	/** El formulario abierto: para la decisión que pedía, o para cuestionar un resultado que no la pedía. */
+	let decidiendo = $state(false);
+	let elegido = $state<string>('');
+	let justificacion = $state('');
+	let guardandoDecision = $state(false);
+	let errorDecision = $state('');
+	$effect(() => {
+		if (!abierto || !ejecucion) return;
+		const id = ejecucion.id;
+		untrack(() => {
+			if (decidida && decidida.id !== id) decidida = null;
+			decidiendo = false;
+			elegido = '';
+			justificacion = '';
+			errorDecision = '';
+		});
+	});
+	async function abrirDecision() {
+		decidiendo = true;
+		elegido = opciones.length === 1 ? opciones[0].caso : '';
+		errorDecision = '';
+		await tick();
+		contenido?.querySelector('[data-testid="ejecucion-decidir"]')?.scrollIntoView({ block: 'nearest' });
+	}
+	async function guardarDecision() {
+		if (!vista || guardandoDecision) return;
+		const caso = opciones.find((o) => o.caso === elegido)?.caso;
+		if (!caso) {
+			errorDecision = 'Elige el resultado final.';
+			return;
+		}
+		if (!justificacion.trim()) {
+			errorDecision = 'Escribe por qué eliges ese resultado.';
+			return;
+		}
+		guardandoDecision = true;
+		errorDecision = '';
+		const salida = await decidirResultado(vista.id, caso, justificacion.trim());
+		guardandoDecision = false;
+		if (!salida.ok) {
+			errorDecision = salida.mensaje;
+			return;
+		}
+		decidida = salida.ejecucion;
+		decidiendo = false;
+		acciones?.alDecidir?.(salida.ejecucion);
+	}
 
 	/** Sobre qué se corrió, para la descripción: el expediente y, solo en una ejecución VIEJA, su expediente virtual. En un texto, y no con un bloque `{#if}`, para no depender de cómo se recortan los espacios de ese bloque. */
 	const sobreQue = $derived(
@@ -47,6 +249,7 @@
 	<DialogPrimitive.Portal>
 		<DialogPrimitive.Overlay class="supports-backdrop-filter:backdrop-blur-xs fixed inset-0 z-60 bg-black/10" />
 		<DialogPrimitive.Content
+			bind:ref={contenido}
 			data-testid="modal-ejecucion"
 			class="fixed top-1/2 left-1/2 z-60 flex max-h-[92vh] w-[92vw] max-w-171 -translate-x-1/2 -translate-y-1/2 flex-col gap-2 overflow-y-auto rounded-xl border border-border bg-card p-6 shadow-lg"
 		>
@@ -77,15 +280,163 @@
 					</div>
 				</div>
 
+				{#if nuevaId === ejecucion.id}
+					<p class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200" role="status" data-testid="ejecucion-nueva">
+						Se ejecutó de nuevo con lo que el expediente tiene ahora. Esta es la ejecución nueva; la anterior sigue en el historial.
+					</p>
+				{/if}
+
 				<!-- La palabra con la que terminó el proceso. -->
-				<section class="rounded-lg border border-border px-4 py-3" data-testid="ejecucion-resultado" data-caso={ejecucion.resultado.caso} data-estado={ejecucion.estado}>
-					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">Resultado</p>
+				{@const final = resultadoQueVale ?? ejecucion.resultado}
+				<section class="rounded-lg border border-border px-4 py-3" data-testid="ejecucion-resultado" data-caso={final.caso} data-original={ejecucion.resultado.caso} data-estado={ejecucion.estado} data-decidida={Boolean(vista?.decision)} data-por-decidir={Boolean(vista?.porDecidir)}>
+					<p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">{vista?.decision ? 'Resultado final' : 'Resultado'}</p>
 					<div class="mt-1.5 flex flex-wrap items-center gap-3">
-						<span class="rounded-md px-3 py-1 text-base font-semibold {CLASE_DEL_CASO[ejecucion.resultado.caso]}" data-testid="ejecucion-palabra">{ejecucion.resultado.texto}</span>
-						<span class="text-sm text-muted-foreground">{TEXTO_DEL_CASO[ejecucion.resultado.caso]}</span>
+						<span class="rounded-md px-3 py-1 text-base font-semibold {CLASE_DEL_CASO[final.caso]}" data-testid="ejecucion-palabra">{final.texto}</span>
+						{#if vista?.decision}
+							<span class="rounded border border-primary/30 bg-primary/5 px-1.5 py-0.5 text-[11px] font-medium text-primary dark:border-primary/50 dark:bg-primary/15" data-testid="ejecucion-decidido-manualmente">{DECIDIDO_MANUALMENTE}</span>
+						{:else if vista?.porDecidir}
+							<span class="rounded border border-primary/30 bg-primary/5 px-1.5 py-0.5 text-[11px] font-medium text-primary dark:border-primary/50 dark:bg-primary/15" data-testid="ejecucion-por-decidir">Por decidir</span>
+						{/if}
+						<span class="text-sm text-muted-foreground">{vista?.decision ? '' : TEXTO_DEL_CASO[final.caso]}</span>
 						<span class="ml-auto rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground" data-testid="ejecucion-estado">{ETIQUETA_DE_ESTADO[ejecucion.estado]}</span>
 					</div>
-					{#if ejecucion.detalle.faltantes.length > 0}
+					<!-- HU 7 de HITL: la decisión ya tomada (o el cuestionamiento): el original, el final, quién, cuándo y por qué. -->
+					{#if vista?.decision}
+						{@const d = vista.decision}
+						<dl class="mt-3 grid gap-x-6 gap-y-1.5 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-xs sm:grid-cols-2 dark:border-primary/40 dark:bg-primary/10" data-testid="ejecucion-decision" data-tipo={d.tipo}>
+							<div>
+								<dt class="text-muted-foreground">Resultado original</dt>
+								<dd class="mt-0.5"><span class="rounded px-1.5 py-0.5 font-medium {CLASE_DEL_CASO[d.original.caso]}" data-testid="decision-original">{d.original.texto}</span></dd>
+							</div>
+							<div>
+								<dt class="text-muted-foreground">{d.tipo === 'cuestionamiento' ? 'Resultado final (cuestionado)' : 'Resultado final (decidido)'}</dt>
+								<dd class="mt-0.5"><span class="rounded px-1.5 py-0.5 font-medium {CLASE_DEL_CASO[d.final.caso]}" data-testid="decision-final">{d.final.texto}</span></dd>
+							</div>
+							<div>
+								<dt class="text-muted-foreground">Decidió</dt>
+								<dd class="mt-0.5 text-foreground" data-testid="decision-quien">{d.por.nombre ?? '—'} · {fechaYHora(d.en)}</dd>
+							</div>
+							<div class="sm:col-span-2">
+								<dt class="text-muted-foreground">Justificación</dt>
+								<dd class="mt-0.5 break-words whitespace-pre-line text-foreground" data-testid="decision-justificacion">{d.justificacion}</dd>
+							</div>
+						</dl>
+					{:else if vista?.porDecidir}
+						<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-primary/20 bg-primary/5 px-3 py-2 text-xs text-foreground dark:border-primary/40 dark:bg-primary/10" data-testid="ejecucion-pide-decision">
+							<Gavel class="size-3.5 shrink-0 text-primary" />
+							<span class="min-w-0 flex-1 basis-60">
+								{`El proceso terminó en «${ejecucion.resultado.texto}», que requiere decisión humana. `}{puedeDecidir ? 'Elige el resultado final y escribe por qué.' : 'Lo decide alguien con permiso para decidir (Administrador, Supervisor o Analista).'}
+							</span>
+							{#if puedeDecidir && !decidiendo}
+								<Button size="sm" class="h-7 shrink-0 gap-1.5 px-3" data-testid="ejecucion-abrir-decision" onclick={abrirDecision}>
+									<Gavel class="size-3.5" />
+									Decidir
+								</Button>
+							{/if}
+						</div>
+					{/if}
+					{#if decidiendo && vista && !vista.decision}
+						<div class="mt-3 rounded-lg border border-border bg-card px-3 py-3" data-testid="ejecucion-decidir" data-tipo={vista.requiereDecision ? 'decision' : 'cuestionamiento'}>
+							<p class="text-sm font-medium text-foreground">{vista.requiereDecision ? 'Decidir el resultado final' : 'Cuestionar el resultado'}</p>
+							<p class="mt-0.5 text-xs text-muted-foreground">
+								{vista.requiereDecision ? 'Elige con qué resultado se queda esta ejecución.' : `Terminó en «${vista.resultado.texto}». Elige el resultado que debió tener.`} El original se conserva en el historial.
+							</p>
+							<div class="mt-2 flex flex-wrap gap-2" role="radiogroup" aria-label="Resultado final">
+								{#each opciones as o (o.caso)}
+									<label
+										class="flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm transition-colors {elegido === o.caso ? 'border-primary ring-2 ring-primary/30' : 'border-border hover:bg-muted/50'}"
+										data-testid="decision-opcion"
+										data-caso={o.caso}
+									>
+										<input type="radio" name="resultado-final-{vista.id}" class="size-3.5 accent-primary" value={o.caso} bind:group={elegido} />
+										<span class="rounded px-1.5 py-0.5 font-medium {CLASE_DEL_CASO[o.caso]}">{o.texto}</span>
+									</label>
+								{/each}
+							</div>
+							<label class="mt-3 block text-xs font-medium text-muted-foreground" for="justificacion-{vista.id}">Justificación</label>
+							<textarea
+								id="justificacion-{vista.id}"
+								data-testid="decision-justificacion-campo"
+								rows="3"
+								maxlength={MAX_JUSTIFICACION}
+								bind:value={justificacion}
+								placeholder="Por qué eliges ese resultado"
+								class="mt-1 w-full resize-y rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-primary"
+							></textarea>
+							{#if errorDecision}
+								<p class="mt-1.5 text-xs text-destructive" role="alert" data-testid="decision-error">{errorDecision}</p>
+							{/if}
+							<div class="mt-2 flex flex-wrap items-center justify-end gap-2">
+								<Button size="sm" variant="link" class="h-8 px-2 text-muted-foreground" data-testid="decision-cancelar" onclick={() => (decidiendo = false)}>Cancelar</Button>
+								<Button size="sm" class="h-8 gap-1.5 px-3" disabled={guardandoDecision} data-testid="decision-guardar" onclick={guardarDecision}>
+									{#if guardandoDecision}<LoaderCircle class="size-3.5 animate-spin" />{:else}<Gavel class="size-3.5" />{/if}
+									Guardar decisión
+								</Button>
+							</div>
+						</div>
+					{/if}
+					<!-- NEX-650: qué reglas lo causaron (las corridas de antes no lo traen). -->
+					{#if textoDeMotivos(ejecucion.detalle.motivos)}
+						<p class="mt-2 text-sm text-muted-foreground" data-testid="ejecucion-motivos">{textoDeMotivos(ejecucion.detalle.motivos)}</p>
+					{/if}
+					<!-- HU 6 de HITL: con qué confianza salió y si todavía refleja el expediente. -->
+					{#if ejecucion.sinRevisar}
+						<p class="mt-2 flex items-start gap-2 text-xs text-amber-800 dark:text-amber-200" data-testid="ejecucion-sin-revisar">
+							<TriangleAlert class="mt-px size-3.5 shrink-0" />{textoDeEjecutadaSinRevisar(ejecucion.sinRevisar, ejecucion.detalle.sinRevisar)}
+						</p>
+					{/if}
+					{#if desactualizada}
+						<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="ejecucion-desactualizada">
+							<span class="rounded bg-amber-100 px-1.5 py-0.5 font-medium dark:bg-amber-900/60">Desactualizada</span>
+							<span class="min-w-0 flex-1 basis-60" data-testid="ejecucion-desactualizada-texto">{textoDeDesactualizada(desactualizada)} El resultado puede ser otro.</span>
+							{#if puedeEjecutar}
+								<Button size="sm" variant="outline" class="h-7 shrink-0 gap-1.5 px-3" disabled={reejecutando} data-testid="ejecucion-desactualizada-de-nuevo" onclick={() => ejecutarDeNuevo()}>
+									<RotateCw class="size-3.5" />
+									Ejecutar de nuevo
+								</Button>
+							{/if}
+						</div>
+					{/if}
+					{#if ejecucion.detalle.faltas?.length}
+						<!-- HU 5 de HITL: cada falta con su motivo, cómo está ahora y qué hacer. -->
+						<div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="ejecucion-faltantes">
+							<p class="font-medium">Lo que faltó</p>
+							<ul class="mt-1.5 flex flex-col gap-1.5">
+								{#each ejecucion.detalle.faltas as f, i (i)}
+									{@const hoy = ahora(f)}
+									<li class="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-md border border-amber-200 bg-card px-2.5 py-2 dark:border-amber-900" data-testid="falta" data-motivo={f.motivo} data-documento-id={f.documentoId ?? ''}>
+										<span class="min-w-0 flex-1 basis-60">
+											<span class="block text-sm font-medium text-foreground" data-testid="falta-que">
+												{f.tipoNombre ?? f.etiqueta ?? 'Dato'}{#if f.documentoNombre}<span class="font-normal text-muted-foreground">{` · ${f.documentoNombre}`}</span>{/if}
+											</span>
+											<span class="block text-xs text-muted-foreground" data-testid="falta-por-que">
+												{f.campos.length ? `Faltó: ${camposDeFalta(f)}. ` : ''}{f.motivo === 'consulta' ? (f.detalle ?? TEXTO_DE_FALTA.consulta) : TEXTO_DE_FALTA[f.motivo]}
+											</span>
+											{#if hoy}
+												<span class="block text-xs {hoy.resuelto ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-800 dark:text-amber-200'}" data-testid="falta-ahora">{hoy.texto}</span>
+											{/if}
+										</span>
+										<span class="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium {CLASE_DE_FALTA[f.motivo]}" data-testid="falta-motivo">{ETIQUETA_DE_FALTA[f.motivo]}</span>
+										{#if acciones && f.motivo === 'ausente'}
+											<Button size="sm" variant="outline" class="h-7 shrink-0 gap-1.5 px-3" data-testid="falta-cargar" onclick={cargar}>
+												<Upload class="size-3.5" />
+												Cargar documento
+											</Button>
+										{:else if acciones && f.documentoId && presente(f.documentoId)}
+											<Button size="sm" variant="outline" class="h-7 shrink-0 gap-1.5 px-3" data-testid="falta-revisar" onclick={() => revisar(f.documentoId ?? '')}>
+												<ScanSearch class="size-3.5" />
+												Revisar
+											</Button>
+										{/if}
+									</li>
+								{/each}
+							</ul>
+							{#if puedeEjecutar}
+								<p class="mt-2" data-testid="faltantes-ayuda">Cuando lo resuelvas, «Ejecutar de nuevo» (abajo) corre el proceso con lo que el expediente tenga entonces.</p>
+							{/if}
+						</div>
+					{:else if ejecucion.detalle.faltantes.length > 0}
+						<!-- Las ejecuciones de antes de la HU 5 solo traen las faltas en palabras. -->
 						<div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="ejecucion-faltantes">
 							<p class="font-medium">Lo que faltó</p>
 							<ul class="mt-1 list-disc pl-4">
@@ -185,6 +536,39 @@
 					{/if}
 				</section>
 
+				<!-- «Consultar API» (2026-12-04): qué se le preguntó a cada API, con qué, qué respondió y qué dato se tomó. Solo si el proceso consulta alguna. -->
+				{#if ejecucion.detalle.consultas && ejecucion.detalle.consultas.length > 0}
+					<section class="pt-3" data-testid="ejecucion-consultas">
+						<h3 class="text-sm font-medium text-foreground">Consultas a APIs</h3>
+						{#each ejecucion.detalle.consultas as q (q.id)}
+							<div class="mt-2 rounded-lg border border-border px-3 py-2" data-testid="consulta-de-corrida" data-consulta={q.id} data-estatus={q.estatus ?? ''}>
+								<p class="text-sm font-medium text-foreground">
+									{q.conector || 'Conector'}
+									<span class="font-normal text-muted-foreground">· {q.operacion || 'operación'}</span>
+								</p>
+								<table class="mt-1 w-full table-fixed text-left text-xs">
+									<tbody>
+										{#each Object.entries(q.parametros) as [nombre, valor] (nombre)}
+											<tr class="border-t border-border first:border-0">
+												<td class="w-1/3 py-1 pr-3 align-top font-mono text-muted-foreground">{nombre}</td>
+												<td class="py-1 align-top break-words text-foreground">{valor}</td>
+											</tr>
+										{/each}
+										<tr class="border-t border-border first:border-0">
+											<td class="w-1/3 py-1 pr-3 align-top text-muted-foreground">Respondió</td>
+											<td class="py-1 align-top text-foreground" data-testid="consulta-estatus">{q.estatus ?? 'no se le preguntó'}</td>
+										</tr>
+										<tr class="border-t border-border">
+											<td class="w-1/3 py-1 pr-3 align-top text-muted-foreground">{q.campo}</td>
+											<td class="py-1 align-top break-words {q.valor === null ? 'text-muted-foreground italic' : 'font-medium text-foreground'}" data-testid="consulta-valor">{q.valor ?? q.motivo ?? 'sin dato'}</td>
+										</tr>
+									</tbody>
+								</table>
+							</div>
+						{/each}
+					</section>
+				{/if}
+
 				<!-- De qué documento y campo se tomó cada dato. -->
 				<section class="pt-3 pb-1" data-testid="ejecucion-evidencia">
 					<h3 class="text-sm font-medium text-foreground">De dónde salieron los datos</h3>
@@ -218,7 +602,44 @@
 					{/if}
 				</section>
 
-				<div class="flex shrink-0 justify-end pt-2">
+				{#if dudas}
+					<div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" role="alert" data-testid="ejecucion-aviso-dudas" data-cuantos={dudas.length}>
+						<p class="font-medium">{`${cuantosSinRevisar(dudas.length).replace(/^./, (c) => c.toUpperCase())}`}</p>
+						<p class="mt-0.5">{textoDelAvisoDeDudas(dudas)}</p>
+						<div class="mt-2 flex flex-wrap items-center gap-2">
+							{#if acciones?.revisarPendientes}
+								<Button size="sm" class="h-7 gap-1.5 px-3" data-testid="ejecucion-dudas-revisar" onclick={revisarDudas}>
+									<ScanSearch class="size-3.5" />
+									Revisar
+								</Button>
+							{/if}
+							<Button size="sm" variant="outline" class="h-7 px-3" data-testid="ejecucion-de-todos-modos" onclick={() => ejecutarDeNuevo(true)}>Ejecutar de todos modos</Button>
+							<Button size="sm" variant="link" class="h-7 px-2 text-muted-foreground" data-testid="ejecucion-dudas-cancelar" onclick={() => (dudas = null)}>Cancelar</Button>
+						</div>
+					</div>
+				{/if}
+				<div class="flex shrink-0 flex-wrap items-center justify-end gap-2 pt-2">
+					{#if errorAlEjecutar}
+						<p class="mr-auto min-w-0 flex-1 basis-60 text-xs text-destructive" role="alert" data-testid="ejecutar-de-nuevo-error">{errorAlEjecutar}</p>
+					{/if}
+					<!-- HU 7 de HITL: un resultado que no pedía decisión también se puede cuestionar, y queda registrado igual. -->
+					{#if puedeDecidir && !vista?.requiereDecision && !decidiendo}
+						<Button variant="outline" class="mr-auto gap-1.5" data-testid="ejecucion-cuestionar" onclick={abrirDecision}>
+							<Gavel class="size-4" />
+							Cuestionar resultado
+						</Button>
+					{/if}
+					{#if puedeEjecutar}
+						<Button variant={conFaltas ? 'default' : 'outline'} class="gap-1.5" disabled={reejecutando} data-testid="ejecutar-de-nuevo" onclick={() => ejecutarDeNuevo()}>
+							{#if reejecutando}
+								<LoaderCircle class="size-4 animate-spin" />
+								Ejecutando…
+							{:else}
+								<RotateCw class="size-4" />
+								Ejecutar de nuevo
+							{/if}
+						</Button>
+					{/if}
 					<DialogPrimitive.Close>
 						{#snippet child({ props })}
 							<Button {...props} variant="outline">Cerrar</Button>

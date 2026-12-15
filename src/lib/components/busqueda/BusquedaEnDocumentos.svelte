@@ -35,6 +35,7 @@
 		filtrosVacios,
 		hayFiltros,
 		limpiarConsulta,
+		parecido,
 		partesDelPasaje,
 		textoDeTotal,
 		textoDelIndice,
@@ -261,18 +262,26 @@
 							</div>
 							{#if esPocoParecido(r.score, minimo)}
 								<span
-									class="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300"
+									class="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs tabular-nums text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300"
 									data-testid="resultado-parecido"
 									data-poco-parecido="true"
 									data-score={r.score}
-									title="Apenas pasó el mínimo de parecido: puede que solo se parezca por el tipo de documento y no por lo que buscas"
+									title="Parecido {parecido(r.score)}: apenas pasó el mínimo de parecido, puede que solo se parezca por el tipo de documento y no por lo que buscas"
+									aria-label="Poco parecido, {parecido(r.score)}"
 								>
-									Poco parecido
+									{parecido(r.score)}
 								</span>
 							{:else}
-								<!-- Sin el número (Moibe, 2026-11-30: «quítale el porcentual y solo deja el texto»): un 0.70 se leía como «70 de 100». -->
-								<span class="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs text-muted-foreground" data-testid="resultado-parecido" data-score={r.score} title="Se parece al sentido de tu búsqueda">
-									Parecido
+								<!-- El parecido con 2 decimales (NEX-630 «BS-05», Moibe, 2026-12-05: «0.65 con el número»; HU-097 CA-1). El 2026-11-30 se había dejado solo el texto
+								     («Parecido»/«Poco parecido»); el de bajo parecido conserva su color ámbar y su explicación al pasar el puntero. -->
+								<span
+									class="shrink-0 rounded-full border border-border px-2 py-0.5 text-xs tabular-nums text-muted-foreground"
+									data-testid="resultado-parecido"
+									data-score={r.score}
+									title="Parecido {parecido(r.score)} con el sentido de tu búsqueda (de 0 a 1)"
+									aria-label="Parecido, {parecido(r.score)}"
+								>
+									{parecido(r.score)}
 								</span>
 							{/if}
 						</div>

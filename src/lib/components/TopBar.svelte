@@ -71,7 +71,6 @@
 	import LayoutGrid from '@lucide/svelte/icons/layout-grid';
 	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 	import Plug from '@lucide/svelte/icons/plug';
-	import Waypoints from '@lucide/svelte/icons/waypoints';
 	import Puzzle from '@lucide/svelte/icons/puzzle';
 	import Webhook from '@lucide/svelte/icons/webhook';
 
@@ -128,7 +127,7 @@
 	// solo a quien le toca (2026-10-30). Aquí solo está la lista, en el orden en que se enseña:
 	// los dos módulos hasta arriba (Moibe, 2026-10-30), y el de configuración primero, antes que el de uso (Moibe, 2026-11-03).
 	// «Motor de reglas» ya no tiene opción propia (Moibe, 2026-11-03: «solo entraremos vía Módulo de Configuración»): se entra por la tarjeta
-	// «Procesos» de `/configuracion` (hasta el 2026-11-06 se llamaba «Procesos y reglas»). La ruta `/motor-de-reglas` sigue igual.
+	// «Motor de Reglas» de `/configuracion` (se llamó «Procesos y reglas» hasta el 2026-11-06 y «Procesos» hasta el 2026-12-07). La ruta `/motor-de-reglas` sigue igual.
 	const TODAS_LAS_OPCIONES: { id: OpcionDelEngrane; etiqueta: string; icono: typeof SlidersHorizontal; alSeleccionar: (() => void) | undefined }[] = [
 		// Desde el 2026-10-25 lleva a una PÁGINA con un cuadro por sección (tipos documentales, tipos de expediente), en vez de
 		// abrir de golpe la biblioteca de tipos documentales en un panel: en el módulo ya se configura más de una cosa.
@@ -142,8 +141,10 @@
 		// documental (las tres bandejas del inicio) y los expedientes—, como el módulo de configuración lo es de lo que se configura. Es
 		// la única opción que ve TODO rol. Los TIPOS de expediente se configuran: viven en el módulo de configuración.
 		{ id: 'modulo-de-uso', etiqueta: 'Módulo de uso', icono: LayoutGrid, alSeleccionar: () => goto('/uso') },
-		{ id: 'conectores', etiqueta: 'Conectores', icono: Plug, alSeleccionar: undefined },
-		{ id: 'auditoria-y-trazabilidad', etiqueta: 'Auditoria y trazabilidad', icono: Waypoints, alSeleccionar: undefined },
+		// Conectores (2026-12-04): una página con las APIs de terceros de la organización, dadas de alta con su especificación OpenAPI.
+		{ id: 'conectores', etiqueta: 'Conectores', icono: Plug, alSeleccionar: () => goto('/conectores') },
+		// «Auditoría y trazabilidad» quitada del menú por ahora (Moibe, 2026-12-08: «ya que no está en uso»): no tenía pantalla. Para volverla, regresar
+		// esta línea (y el import de `Waypoints`): { id: 'auditoria-y-trazabilidad', etiqueta: 'Auditoria y trazabilidad', icono: Waypoints, alSeleccionar: undefined },
 		// Agregada el 2026-09-23. Va al final del menú, que es donde la pone la
 		// captura del diseño, y con la pieza de rompecabezas que ahí se ve —no una
 		// llave, aunque semánticamente pegaría más.
@@ -153,7 +154,10 @@
 		// captura del menú que lo confirme.
 		{ id: 'webhooks', etiqueta: 'Webhooks', icono: Webhook, alSeleccionar: () => (webhooksAbierto = true) }
 	];
-	const opcionesConfiguracion = $derived(TODAS_LAS_OPCIONES.filter((o) => puedeVerOpcionDelEngrane(usuario, o.id)));
+	// «Conectores» además se esconde en el ambiente que lo pida (`OCULTAR_CONECTORES=1`, 2026-12-14; ver `$lib/server/ambiente`).
+	const opcionesConfiguracion = $derived(
+		TODAS_LAS_OPCIONES.filter((o) => puedeVerOpcionDelEngrane(usuario, o.id) && !(o.id === 'conectores' && page.data.conectoresOcultos))
+	);
 
 	/** La lupa se ve apretada en Búsqueda y en sus ejemplos. */
 	const enBusqueda = $derived(page.url.pathname === '/busqueda' || page.url.pathname.startsWith('/busqueda/ejemplos'));

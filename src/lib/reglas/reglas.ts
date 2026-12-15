@@ -9,7 +9,8 @@
  * conexión viaja un CAMPO (no el documento entero) y su tipo de dato decide qué se puede comparar.
  *
  * Por un cable puede viajar:
- *   · un VALOR: un campo suelto, un valor fijo escrito en el lienzo, o el número que entrega una regla (`Cantidad`, `Suma`);
+ *   · un VALOR: un campo suelto, un valor fijo escrito en el lienzo, o el número que entrega una regla (`Cantidad`, `Suma`, `Días entre fechas`,
+ *     las cuentas);
  *   · una LISTA de valores: un campo «1 a N» o una columna de un grupo que se repite;
  *   · las FILAS de un grupo que se repite (solo para contarlas);
  *   · un VEREDICTO (pasa / no pasa): lo que entrega una comparación, una pregunta por un documento o un operador lógico;
@@ -17,10 +18,16 @@
  *     expediente lo trae (`Existe documento`).
  *
  * Los operadores de COMPARACIÓN (igual, distinto, contiene, parecido, mayor, mayor o igual, menor, menor o igual) reciben dos valores y dan un
- * veredicto; «Entre» (2026-11-10) recibe TRES —el valor y sus dos límites— y es el único con una tercera entrada (`c`). El de FECHAS,
- * «Antigüedad contra hoy» (2026-11-10), recibe UNA fecha y la mide contra el día de hoy con el máximo de su nodo («3 meses»). Los de LISTAS
+ * veredicto; «Entre» (2026-11-10) recibe TRES —el valor y sus dos límites— y es el único con una tercera entrada (`c`), y «Números con tolerancia»
+ * (NEX-648, 2026-12-10) pasa si el valor se aleja de la referencia, como máximo, el porcentaje de tolerancia de su nodo. Las CUENTAS (NEX-647,
+ * 2026-12-10: sumar, restar, multiplicar, dividir y «Porcentaje de») reciben dos números y entregan el que sale, para compararlo o seguir
+ * calculando. Los de FECHAS:
+ * «Antigüedad contra hoy» (2026-11-10) recibe UNA fecha y la mide contra el día de hoy con el máximo de su nodo («3 meses»), y «Días entre
+ * fechas» (NEX-645, 2026-12-10) recibe DOS y entrega cuántos días hay de la primera a la segunda: un número que otra regla compara, y «Fechas con
+ * tolerancia» (NEX-646, 2026-12-10) recibe DOS y pasa si coinciden o se llevan, como máximo, los días de tolerancia de su nodo. Los de LISTAS
  * (cantidad, suma, alguno, todos, unicos) reciben una lista: `cantidad` y `suma` entregan un valor (que se puede comparar) y los demás,
- * un veredicto. `Existe documento` recibe un documento entero y dice si el expediente lo trae. Los LÓGICOS (Y, O, No, Implica) reciben
+ * un veredicto. `Existe documento` recibe un documento entero y dice si el expediente lo trae, y «CLABE válida» (NEX-649, 2026-12-10) recibe un
+ * texto y pasa si es una CLABE de 18 dígitos con su dígito verificador correcto. Los LÓGICOS (Y, O, No, Implica) reciben
  * veredictos de otras reglas, y así se encadenan: `Implica` es el «si… entonces…» (si la primera regla pasa, la segunda también debe
  * pasar; si la primera no pasa no hay nada que exigir).
  *
@@ -67,6 +74,12 @@ export function estadoDeTipoEnLienzo(tipos: readonly Pick<TipoDocumentalGuardado
  *
  * «Igual a» (NEX-579, 2026-11-20) lleva `ignorarEscritura`, su casilla «Ignorar mayúsculas, acentos, guiones y espacios»: es parte de la regla y se
  * guarda, pero SOLO cuando está activada (un «Igual a» de antes, sin ella, se guarda exactamente como antes).
+ *
+ * «Fechas con tolerancia» (NEX-646, 2026-12-10) lleva `tolerancia`: los días que pueden llevarse sus dos fechas. Es parte de la regla y se guarda siempre.
+ * «Números con tolerancia» (NEX-648, 2026-12-10) usa la misma llave, pero en porcentaje de la referencia (de 0 a 100, con dos decimales como mucho).
+ *
+ * «Alguna fila coincide» (NEX-651, 2026-12-10) lleva `columnaB` y `columnaC`: con qué columna del grupo se compara el valor de «Valor» (`b`) y el de
+ * «Y también» (`c`). Son el nombre del subcampo en la biblioteca; se guardan solo si se eligieron. También lleva la casilla de «Igual a».
  */
 export type DatosNodoOperador = {
 	operador: ClaveOperador;
@@ -77,7 +90,10 @@ export type DatosNodoOperador = {
 	maximo?: number;
 	unidad?: UnidadDeTiempo;
 	hoy?: string;
+	tolerancia?: number;
 	ignorarEscritura?: boolean;
+	columnaB?: string;
+	columnaC?: string;
 	/** NEX-613: el nombre de negocio de la regla («Vigencia de la INE»). Opcional: sin él, la regla se llama por su operador y su número. */
 	nombre?: string;
 };
@@ -85,10 +101,28 @@ export type DatosNodoOperador = {
 /** La casilla de «Igual a» (NEX-579), con las palabras del ticket. */
 export const TEXTO_IGNORAR_ESCRITURA = 'Ignorar mayúsculas, acentos, guiones y espacios';
 
-/** ¿Este nodo es un «Igual a» con la casilla activada? Solo cuenta un `true` de verdad: cualquier otra cosa es la casilla apagada. */
+/**
+ * ¿Este nodo es un «Igual a» (o un «Alguna fila coincide», NEX-651) con la casilla activada? Solo cuenta un `true` de verdad: cualquier otra cosa es la
+ * casilla apagada.
+ */
 export function ignoraEscritura(datos: { operador?: unknown; ignorarEscritura?: unknown } | null | undefined): boolean {
-	return datos?.operador === 'igual' && datos.ignorarEscritura === true;
+	return (datos?.operador === 'igual' || datos?.operador === 'fila_coincide') && datos.ignorarEscritura === true;
 }
+
+/** «Alguna fila coincide» (NEX-651): la columna elegida para una de sus entradas de valor (`b` o `c`); vacía si no se eligió. */
+export function columnaDeFila(datos: { columnaB?: unknown; columnaC?: unknown } | null | undefined, entrada: 'b' | 'c'): string {
+	const v = entrada === 'b' ? datos?.columnaB : datos?.columnaC;
+	return typeof v === 'string' && v.trim() ? v : '';
+}
+
+/**
+ * Cómo se escriben las filas de ejemplo de «Alguna fila coincide» (NEX-651): una por renglón, con lo que trae en la columna de «Valor» y, si hay, en la de
+ * «Y también», separado por esta barra («LUIS PÉREZ | cónyuge»). Una ejecución escribe así las filas reales.
+ */
+export const SEPARADOR_DE_COLUMNAS = '|';
+
+/** Las filas de un ejemplo de «Alguna fila coincide»: un renglón por fila, partido por `SEPARADOR_DE_COLUMNAS` (cada celda sin espacios de más). */
+export const filasDeEjemplo = (texto: string): string[][] => lineasDeEjemplo(texto).map((l) => l.split(SEPARADOR_DE_COLUMNAS).map((c) => c.trim()));
 
 /**
  * Un texto reducido a lo que DICE, sin cómo está escrito (NEX-579): sin acentos (ni la tilde de la ñ, como en «Parecido a»), en minúsculas y sin
@@ -145,6 +179,107 @@ export function unidadDeAntiguedad(datos: { unidad?: unknown } | null | undefine
 export function cuantoTiempo(n: number, unidad: UnidadDeTiempo): string {
 	const u = UNIDADES_DE_TIEMPO.find((x) => x.valor === unidad) ?? UNIDADES_DE_TIEMPO[1];
 	return `${n} ${n === 1 ? u.singular : u.plural}`;
+}
+
+/**
+ * «Fechas con tolerancia» (NEX-646 «BS-21», 2026-12-10): cuántos días pueden llevarse las dos fechas para que la regla pase. Un nodo nuevo trae 0 —el
+ * mismo día, lo más estricto— y la organización escribe los que acepte: así una regla a la que se le olvidó la tolerancia falla a la vista en vez de
+ * dejar pasar de más. El back usa los mismos (`TOLERANCIA_FECHAS` y `TOPE_TOLERANCIA_FECHAS` en `servicios/procesos.py`).
+ */
+export const TOLERANCIA_FECHAS = 0;
+export const TOPE_TOLERANCIA_FECHAS = 9999;
+
+/** La tolerancia de un nodo «Fechas con tolerancia»: un entero de 0 a 9999 días; cualquier otra cosa es la de siempre (0). */
+export function toleranciaDeFechas(datos: { tolerancia?: unknown } | null | undefined): number {
+	const t = datos?.tolerancia;
+	return typeof t === 'number' && Number.isInteger(t) && t >= 0 && t <= TOPE_TOLERANCIA_FECHAS ? t : TOLERANCIA_FECHAS;
+}
+
+/**
+ * Lo que salió de un «Fechas con tolerancia» que ya recibió sus dos fechas: con qué `tolerancia` se decidió y cuántos `dias` hay entre las dos (sin
+ * signo: no importa cuál va primero), o por qué no se pudo medir (`motivo`: cuál de las dos no se entiende, o no existe en el calendario).
+ */
+export type MedidaDeTolerancia = { tolerancia: number; dias?: number; motivo?: 'a_ilegible' | 'b_ilegible' };
+
+/**
+ * Lo que dice un «Fechas con tolerancia» ya decidido: «Pasa: es la misma fecha», «Pasa: hay 2 días de diferencia (tolerancia 3 días)» o «No pasa: hay
+ * 5 días de diferencia (tolerancia 3 días)». La tolerancia se dice también cuando pasa: «pasa con 2 días de diferencia» sin ella parecería un error.
+ * Lo usan el nodo y el historial.
+ */
+export function textoDeTolerancia(estado: 'pasa' | 'no_pasa', m: MedidaDeTolerancia): string {
+	if (m.motivo === 'a_ilegible') return 'No pasa: la fecha de «Fecha A» no se entiende';
+	if (m.motivo === 'b_ilegible') return 'No pasa: la fecha de «Fecha B» no se entiende';
+	const dias = m.dias ?? 0;
+	if (dias === 0) return 'Pasa: es la misma fecha';
+	return `${estado === 'pasa' ? 'Pasa' : 'No pasa'}: hay ${cuantoTiempo(dias, 'dias')} de diferencia (tolerancia ${cuantoTiempo(m.tolerancia, 'dias')})`;
+}
+
+/**
+ * «Números con tolerancia» (NEX-648 «BS-23», 2026-12-10): cuánto puede alejarse el valor de la referencia, en porcentaje DE LA REFERENCIA, para que la
+ * regla pase: con 5, un valor de 95 a 105 pasa contra una referencia de 100. Como en «Fechas con tolerancia», un nodo nuevo trae 0 —el mismo número, lo
+ * más estricto— y la organización escribe el que acepte. Va de 0 a 100 con dos decimales como mucho (2.5 %). El back usa los mismos
+ * (`TOLERANCIA_NUMEROS` y `TOPE_TOLERANCIA_NUMEROS` en `servicios/procesos.py`).
+ */
+export const TOLERANCIA_NUMEROS = 0;
+export const TOPE_TOLERANCIA_NUMEROS = 100;
+
+/** ¿Es una tolerancia en porcentaje que se puede guardar? Un número de 0 a 100 con dos decimales como mucho. */
+export function esToleranciaDeNumeros(t: unknown): t is number {
+	return typeof t === 'number' && Number.isFinite(t) && t >= 0 && t <= TOPE_TOLERANCIA_NUMEROS && Math.abs(t * 100 - Math.round(t * 100)) < 1e-6;
+}
+
+/** La tolerancia de un nodo «Números con tolerancia»: un porcentaje de 0 a 100 con dos decimales como mucho; cualquier otra cosa es la de siempre (0). */
+export function toleranciaDeNumeros(datos: { tolerancia?: unknown } | null | undefined): number {
+	const t = datos?.tolerancia;
+	return esToleranciaDeNumeros(t) ? Math.round(t * 100) / 100 : TOLERANCIA_NUMEROS;
+}
+
+/**
+ * Lo que escribe la persona en la caja de tolerancia, ya como porcentaje: «5», «2.5», «2,5» o «5 %». `null` si no es uno que se pueda guardar
+ * (vacío, letras, negativo, más de 100 o más de dos decimales): la caja vuelve entonces a la que tenía.
+ */
+export function leerToleranciaDeNumeros(escrito: string): number | null {
+	const m = /^(\d{1,3})(?:[.,](\d{1,2}))?\s*%?$/.exec(escrito.trim());
+	if (!m) return null;
+	const n = Number(`${m[1]}.${m[2] ?? '0'}`);
+	return esToleranciaDeNumeros(n) ? n : null;
+}
+
+/** «5 %», «2.5 %». */
+export const comoPorcentaje = (n: number): string => `${n} %`;
+
+/**
+ * Lo que salió de un «Números con tolerancia» que ya recibió sus dos números: con qué `tolerancia` se decidió y cuánto se aleja el valor de la
+ * referencia, en porcentaje de ella (`porcentaje`, sin signo), o por qué no se pudo medir (`motivo`): uno de los dos no es un número, o la referencia
+ * es 0 y el valor no (no hay porcentaje de 0 que mida esa distancia).
+ */
+export type MedidaDeToleranciaNumerica = { tolerancia: number; porcentaje?: number; motivo?: 'a_no_es_numero' | 'b_no_es_numero' | 'referencia_cero' };
+
+/**
+ * La diferencia en porcentaje como se lee: con dos decimales, salvo que con dos se vea mal. Una diferencia mínima pero real no se dice «0 %» (sería
+ * «son el mismo número») y una que no pasa no se dice igual a la tolerancia («difieren 5 % (tolerancia 5 %)» y no pasa parecería un error): en esos
+ * casos lleva los decimales que hagan falta, hasta 10.
+ */
+function porcentajeComoTexto(p: number, tolerancia: number, pasa: boolean): string {
+	let decimales = 2;
+	const corto = () => Number(numeroComoTexto(p, decimales));
+	while (decimales < 10 && ((p > 0 && corto() === 0) || (!pasa && corto() <= tolerancia))) decimales++;
+	return numeroComoTexto(p, decimales);
+}
+
+/**
+ * Lo que dice un «Números con tolerancia» ya decidido: «Pasa: son el mismo número», «Pasa: difieren 1.8 % de la referencia (tolerancia 5 %)» o «No pasa:
+ * difieren 18.77 % de la referencia (tolerancia 5 %)». Como en las fechas, la tolerancia se dice también cuando pasa. Lo usan el nodo y el historial.
+ */
+export function textoDeToleranciaNumerica(estado: 'pasa' | 'no_pasa', m: MedidaDeToleranciaNumerica): string {
+	if (m.motivo === 'a_no_es_numero') return 'No pasa: «Valor» no es un número';
+	if (m.motivo === 'b_no_es_numero') return 'No pasa: «Referencia» no es un número';
+	if (m.motivo === 'referencia_cero') return 'No pasa: la referencia es 0, y entonces el valor también tendría que ser 0';
+	const p = m.porcentaje ?? 0;
+	if (p === 0) return 'Pasa: son el mismo número';
+	const pasa = estado === 'pasa';
+	const cuanto = porcentajeComoTexto(p, m.tolerancia, pasa);
+	return `${pasa ? 'Pasa' : 'No pasa'}: difieren ${cuanto === '0' ? 'menos de 0.0000000001' : cuanto} % de la referencia (tolerancia ${comoPorcentaje(m.tolerancia)})`;
 }
 
 /** La zona en la que se cuenta «hoy»: las organizaciones de Biblioratum están en México, y el servidor no necesariamente lo está. */
@@ -214,11 +349,141 @@ export type DatosNodoConstante = { familia: Familia; valor: string };
  */
 export type DatosNodoValorFinal = { nombre: string; a: string };
 
-/** Los tres casos con que puede terminar un proceso: la regla que decide pasa (`si`), no pasa (`no`) o no se puede saber por falta de datos (`sin`). */
-export type CasoDelResultado = 'si' | 'no' | 'sin';
+/**
+ * Los casos con que puede terminar un proceso: la regla que decide pasa (`si`), no pasa (`no`) o no se puede saber por falta de datos (`sin`). Desde el
+ * 2026-12-10 (NEX-650 «BS-25»: «no hay niveles como Alerta») hay un cuarto, `alerta`: la regla que decide pasa, pero la que se conecta a la segunda
+ * entrada del Resultado («Alerta») no pasa o le faltan datos. Solo puede salir si esa entrada tiene cable.
+ */
+export type CasoDelResultado = 'si' | 'no' | 'sin' | 'alerta';
 
-/** Lo que lleva el nodo «Resultado»: la palabra de cada caso, escrita por la organización («Aprobado», «Certificado»…). */
-export type DatosNodoResultado = Record<CasoDelResultado, string>;
+/** Las palabras de los cuatro casos, ya completas (las que la organización no escribió, las de siempre). */
+export type PalabrasDelResultado = Record<CasoDelResultado, string>;
+
+/**
+ * Lo que lleva el nodo «Resultado»: la palabra de cada caso, escrita por la organización («Aprobado», «Certificado»…). La de `alerta` es opcional al
+ * guardar: solo la traen los procesos que la usan (`serializarDibujo`), así un Resultado de antes se guarda igual.
+ */
+export type DatosNodoResultado = Record<'si' | 'no' | 'sin', string> & { alerta?: string; decidir?: CasoDelResultado[] };
+
+/**
+ * HU 7 de HITL (NEX-624, 2026-12-14): las salidas del Resultado marcadas «Requiere decisión humana», tal como se guardan: solo casos que existen, en el
+ * orden de los casos y sin repetir; la de `alerta` solo si el proceso la usa. Una ejecución que termina en una de ellas deja el expediente «Por decidir».
+ */
+export function salidasPorDecidir(marcadas: unknown, usaAlerta = true): CasoDelResultado[] {
+	if (!Array.isArray(marcadas)) return [];
+	return (['si', 'no', 'sin', 'alerta'] as const).filter((c) => marcadas.includes(c) && (c !== 'alerta' || usaAlerta));
+}
+
+// ── «Consultar API» (2026-12-04, Moibe: «haz que el motor de reglas pueda consultar un conector») ─────────────────────────────
+//
+// Un nodo que llama a una operación de un CONECTOR de la organización (una API de un tercero dada de alta en Configuración › Conectores) con los
+// valores que le llegan por sus entradas —una por parámetro de la operación: un campo de un documento, un valor fijo, lo que calculó una regla o el
+// dato de otra consulta— y entrega UN dato de la respuesta (`campo`: una ruta con puntos, «datos.0.estatus»; `$estatus`: el código con que respondió)
+// de la clase que se diga (`familia`), para compararlo en cualquier regla como si fuera un campo. Así se valida un RFC contra un padrón, o se compara el
+// nombre que da un registro con el de la INE.
+//
+// Como «Parecido a», `evaluar` NO llama a nadie: recibe las respuestas ya pedidas (`Consultas`, por `llaveDeConsulta`) y, si a una consulta le falta la
+// suya, la deja «sin valores» y la pone en `consultasPendientes`. Quien llama la pide y vuelve a evaluar: el lienzo (con los valores de ejemplo) y la
+// ejecución (con los reales, en el servidor del front). Del conector y la operación el nodo guarda una FOTO (nombres y parámetros), así el lienzo se lee
+// aunque el conector cambie o se borre.
+
+/** Un parámetro de la operación, como lo guarda el nodo: su nombre (el del punto de entrada, `p:<nombre>`) y si es obligatorio. */
+export type ParametroDeConsulta = { nombre: string; requerido: boolean };
+
+/** Lo que lleva un nodo «Consultar API». Los ejemplos de los parámetros que llegan de un campo van en `p:<nombre>` (como `a` y `b` de un operador). */
+export type DatosNodoConsulta = {
+	conectorId: string;
+	conector: string;
+	operacionId: string;
+	operacion: string;
+	parametros: ParametroDeConsulta[];
+	campo: string;
+	familia: Familia;
+	[ejemplo: `p:${string}`]: string;
+};
+
+/** El punto de entrada de un parámetro. */
+export const handleDeParametro = (nombre: string) => `p:${nombre}`;
+/** El «dato» especial de una respuesta: el código HTTP con que respondió la API (200, 404…). */
+export const CAMPO_ESTATUS = '$estatus';
+/** Hasta cuánto se toma de un dato que es un objeto o una lista entera (se entrega como JSON). */
+export const TOPE_VALOR_DE_CONSULTA = 2000;
+
+/** Lo que respondió una API a una consulta (lo que devuelve `/conectores/<id>/consultar`, sin lo que no hace falta). */
+export type RespuestaDeConsulta = { ok: boolean; estatus: number | null; json?: unknown; error: string | null };
+/** Las respuestas ya pedidas, por `llaveDeConsulta`. */
+export type Consultas = Readonly<Record<string, RespuestaDeConsulta>>;
+/** Una consulta que falta pedir. */
+export type PedidoDeConsulta = { llave: string; conectorId: string; operacionId: string; parametros: Record<string, string> };
+
+/** La llave de una consulta: el conector, la operación y los parámetros (en orden de nombre). Dos nodos que piden lo mismo comparten respuesta. */
+export function llaveDeConsulta(conectorId: string, operacionId: string, parametros: Record<string, string>): string {
+	return JSON.stringify([conectorId, operacionId, Object.entries(parametros).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))]);
+}
+
+/**
+ * El dato que está en `ruta` dentro de una respuesta JSON, como texto: «nombre», «datos.0.estatus» o «datos[0].estatus»; vacía, la respuesta entera.
+ * Un número o un sí/no se entregan como se escriben («21.5», «true»); un objeto o una lista, como JSON (recortado). `null` si ahí no hay nada.
+ */
+export function valorEnRuta(json: unknown, ruta: string): string | null {
+	let actual: unknown = json;
+	const partes = ruta.replace(/\[(\d+)\]/g, '.$1').split('.').map((p) => p.trim()).filter(Boolean);
+	for (const parte of partes) {
+		if (Array.isArray(actual) && /^\d+$/.test(parte)) actual = actual[Number(parte)];
+		else if (actual !== null && typeof actual === 'object' && !Array.isArray(actual)) actual = (actual as Record<string, unknown>)[parte];
+		else return null;
+	}
+	if (actual === null || actual === undefined) return null;
+	if (typeof actual === 'string') return actual;
+	if (typeof actual === 'number' || typeof actual === 'boolean') return String(actual);
+	return JSON.stringify(actual).slice(0, TOPE_VALOR_DE_CONSULTA);
+}
+
+/**
+ * Las rutas de los datos sueltos (texto, número, sí/no) de una respuesta JSON, para sugerirlas en el nodo: «nombre», «datos.0.estatus». De una lista
+ * solo se mira el primer elemento; hasta `tope` rutas y 6 niveles.
+ */
+export function rutasDeRespuesta(json: unknown, tope = 40): string[] {
+	const rutas: string[] = [];
+	const recorrer = (v: unknown, prefijo: string, nivel: number) => {
+		if (rutas.length >= tope || nivel > 6) return;
+		if (Array.isArray(v)) {
+			if (v.length > 0) recorrer(v[0], prefijo ? `${prefijo}.0` : '0', nivel + 1);
+		} else if (v !== null && typeof v === 'object') {
+			for (const [k, hijo] of Object.entries(v as Record<string, unknown>)) recorrer(hijo, prefijo ? `${prefijo}.${k}` : k, nivel + 1);
+		} else if (v !== null && v !== undefined && prefijo) rutas.push(prefijo);
+	};
+	recorrer(json, '', 0);
+	return rutas.slice(0, tope);
+}
+
+/** Cómo salió un nodo «Consultar API» al evaluar: `listo` (con su dato), `sin_valores` (falta un valor, la respuesta o el dato en ella; `motivo`) o `sin_conexion`. */
+export type EvaluacionDeConsulta = {
+	estado: 'listo' | 'sin_valores' | 'sin_conexion';
+	valor?: string;
+	/** Por qué no hay dato, en palabras (cuando se sabe). */
+	motivo?: string;
+	/** La llave y los parámetros con que se pidió (o se pediría). */
+	llave?: string;
+	parametros?: Record<string, string>;
+	respuesta?: RespuestaDeConsulta;
+};
+
+/** «Consultar API #2» o, con conector, «Padrón SAT #2»: cómo se habla de un nodo de consulta en avisos y en el historial. */
+export const nombreDeConsulta = (nodoId: string, datos: { conector?: unknown } | null | undefined): string => {
+	const conector = typeof datos?.conector === 'string' ? datos.conector.trim() : '';
+	return `${conector ? `Consulta a «${conector}»` : 'Consultar API'} #${numeroDeOperador(nodoId)}`;
+};
+
+/** Los parámetros guardados en un nodo, ya limpios (lo que no se entiende se deja fuera). */
+export function parametrosDeConsulta(datos: { parametros?: unknown } | null | undefined): ParametroDeConsulta[] {
+	const crudos = Array.isArray(datos?.parametros) ? datos.parametros : [];
+	return crudos.flatMap((p): ParametroDeConsulta[] =>
+		p && typeof p === 'object' && typeof (p as { nombre?: unknown }).nombre === 'string'
+			? [{ nombre: (p as { nombre: string }).nombre, requerido: (p as { requerido?: unknown }).requerido === true }]
+			: []
+	);
+}
 
 /** Los tipos de nodo que registra el lienzo (`nodeTypes`). */
 export const NODO_TIPO = 'tipo-documental';
@@ -226,6 +491,7 @@ export const NODO_OPERADOR = 'operador';
 export const NODO_CONSTANTE = 'constante';
 export const NODO_VALOR_FINAL = 'valor-final';
 export const NODO_RESULTADO = 'resultado-final';
+export const NODO_CONSULTA = 'consulta';
 
 /** Con qué se arrastra algo desde la paleta hasta el lienzo (`DataTransfer`). */
 export const MIME_TIPO_DOCUMENTAL = 'application/x-nexusdoc-tipo-documental';
@@ -233,17 +499,24 @@ export const MIME_OPERADOR = 'application/x-nexusdoc-operador';
 export const MIME_CONSTANTE = 'application/x-nexusdoc-constante';
 export const MIME_VALOR_FINAL = 'application/x-nexusdoc-valor-final';
 export const MIME_RESULTADO = 'application/x-nexusdoc-resultado-final';
+export const MIME_CONSULTA = 'application/x-nexusdoc-consulta';
 
 /** Los dos nodos finales reciben UN cable, por este punto, y no entregan nada. */
 export const ENTRADA_FINAL = 'a';
+/**
+ * La segunda entrada del Resultado, opcional (NEX-650 «BS-25»): una regla que, si NO pasa (o le faltan datos) cuando la condición sí se cumple, hace que
+ * el proceso termine con la palabra de `alerta` en lugar de la de `si`. Para lo que pide atención sin rechazar (RF-15: ingresos que difieren más de 5 %).
+ */
+export const ENTRADA_ALERTA = 'alerta';
 /** Un proceso termina con UNA palabra, así que el nodo del resultado es único y su id es fijo (como el de un tipo documental, que sale del tipo). */
 export const ID_NODO_RESULTADO = 'resultado-final';
 
 /** Lo que dice cada caso del resultado mientras la organización no escriba otra cosa. */
-export const TEXTOS_DEL_RESULTADO: Readonly<DatosNodoResultado> = { si: 'Aprobado', no: 'Rechazado', sin: 'Sin datos' };
-/** Los casos del resultado, en el orden en que se muestran, con cómo se le llama a cada uno. */
+export const TEXTOS_DEL_RESULTADO: Readonly<PalabrasDelResultado> = { si: 'Aprobado', no: 'Rechazado', sin: 'Sin datos', alerta: 'Alerta' };
+/** Los casos del resultado, en el orden en que se muestran, con cómo se le llama a cada uno. «Con alerta» va junto a «se cumple»: es un «sí, pero». */
 export const CASOS_DEL_RESULTADO: readonly { caso: CasoDelResultado; etiqueta: string }[] = [
 	{ caso: 'si', etiqueta: 'Si se cumple' },
+	{ caso: 'alerta', etiqueta: 'Si se cumple, con alerta' },
 	{ caso: 'no', etiqueta: 'Si no se cumple' },
 	{ caso: 'sin', etiqueta: 'Si faltan datos' }
 ];
@@ -272,18 +545,18 @@ export const CLAVE_VEREDICTOS = 'nexusdoc-veredictos';
 export const idNodoDeTipo = (tipoId: string) => `tipo-${tipoId}`;
 
 /** El número con el que se distingue un operador, un valor fijo o un valor final de otro del mismo tipo («Igual a #2», «Valor fijo #1», «Valor final #3»). */
-export const numeroDeOperador = (nodoId: string) => nodoId.replace(/^(operador|constante|valor-final)-/, '');
+export const numeroDeOperador = (nodoId: string) => nodoId.replace(/^(operador|constante|valor-final|consulta)-/, '');
 
 /**
  * Las palabras de un resultado tal como se guardan: sin espacios de más y, si una quedó vacía o no es texto, la de siempre (`TEXTOS_DEL_RESULTADO`).
  * Un resultado sin palabra para algún caso no diría nada cuando le tocara.
  */
-export function textosDelResultado(datos: Partial<Record<CasoDelResultado, unknown>> | null | undefined): DatosNodoResultado {
+export function textosDelResultado(datos: Partial<Record<CasoDelResultado, unknown>> | null | undefined): PalabrasDelResultado {
 	const de = (caso: CasoDelResultado) => {
 		const texto = datos?.[caso];
 		return typeof texto === 'string' && texto.trim() ? texto.trim().slice(0, MAX_TEXTO_RESULTADO) : TEXTOS_DEL_RESULTADO[caso];
 	};
-	return { si: de('si'), no: de('no'), sin: de('sin') };
+	return { si: de('si'), no: de('no'), sin: de('sin'), alerta: de('alerta') };
 }
 
 // ── El nombre de una regla (NEX-613, 2026-11-26) ───────────────────────────────
@@ -362,6 +635,7 @@ export function usosDeNodo(nodoId: string, nodes: readonly NodoMinimo[], edges: 
 		if (n.type === NODO_CONSTANTE) return `Valor fijo #${numeroDeOperador(n.id)}`;
 		if (n.type === NODO_VALOR_FINAL) return `Valor final «${nombreDeValorFinal(n.id, n.data)}»`;
 		if (n.type === NODO_RESULTADO) return 'Resultado';
+		if (n.type === NODO_CONSULTA) return nombreDeConsulta(n.id, n.data);
 		return n.id;
 	};
 	const usos: UsoDeNodo[] = [];
@@ -369,7 +643,10 @@ export function usosDeNodo(nodoId: string, nodes: readonly NodoMinimo[], edges: 
 		if (e.source !== nodoId) continue;
 		const destino = nodes.find((n) => n.id === e.target);
 		if (!destino) continue;
-		const entrada = operadorDelNodo(destino)?.entradas.find((x) => x.id === e.targetHandle)?.etiqueta ?? null;
+		const entrada =
+			destino.type === NODO_CONSULTA && e.targetHandle?.startsWith('p:')
+				? e.targetHandle.slice(2)
+				: (operadorDelNodo(destino)?.entradas.find((x) => x.id === e.targetHandle)?.etiqueta ?? null);
 		usos.push({ destino: nombreDe(destino), entrada });
 	}
 	return usos;
@@ -423,21 +700,35 @@ export type ClaveOperador =
 	| 'menor'
 	| 'menor_igual'
 	| 'entre'
+	| 'numeros_tolerancia'
 	| 'antiguedad'
+	| 'dias_entre'
+	| 'fechas_tolerancia'
+	| 'sumar'
+	| 'restar'
+	| 'multiplicar'
+	| 'dividir'
+	| 'porcentaje'
 	| 'cantidad'
 	| 'suma'
 	| 'alguno'
+	| 'fila_coincide'
 	| 'todos'
 	| 'unicos'
 	| 'existe'
+	| 'tiene_valor'
+	| 'clabe'
 	| 'y'
 	| 'o'
 	| 'no'
 	| 'implica';
 export type Entrada = 'a' | 'b' | 'c';
 
-/** Lo que una entrada acepta que le llegue: un valor suelto, una lista de valores, el veredicto de otra regla o un documento entero. */
-export type Acepta = 'valor' | 'lista' | 'veredicto' | 'documento';
+/**
+ * Lo que una entrada acepta que le llegue: un valor suelto, una lista de valores, el veredicto de otra regla, un documento entero o (NEX-651, solo
+ * «Alguna fila coincide») las filas de un grupo que se repite.
+ */
+export type Acepta = 'valor' | 'lista' | 'veredicto' | 'documento' | 'filas';
 
 export type DefOperador = {
 	clave: ClaveOperador;
@@ -448,10 +739,11 @@ export type DefOperador = {
 	descripcionEnNodo?: string;
 	/** Lo que se dibuja en el nodo y en la paleta (si el operador no tiene ícono propio, ver `SimboloDeOperador.svelte`). */
 	simbolo: string;
-	grupo: 'comparacion' | 'fecha' | 'lista' | 'documento' | 'logico';
+	grupo: 'comparacion' | 'calculo' | 'fecha' | 'lista' | 'documento' | 'logico';
 	/** Lo que entrega: un pasa / no pasa, o un VALOR (un número) que otra regla puede comparar. */
 	salida: 'veredicto' | 'valor';
-	entradas: readonly { id: Entrada; etiqueta: string; acepta: Acepta }[];
+	/** `opcional`: la regla se decide aunque esa entrada no tenga cable (hoy solo «Y también» de «Alguna fila coincide», NEX-651). */
+	entradas: readonly { id: Entrada; etiqueta: string; acepta: Acepta; opcional?: boolean }[];
 	/** Con qué familias de dato trabaja (en las entradas de valores y de listas). */
 	familias: readonly Familia[];
 	/** Solo «Cantidad»: además de una lista, cuenta las FILAS de un grupo que se repite. */
@@ -481,6 +773,8 @@ const SI_ENTONCES = [
 	{ id: 'a', etiqueta: 'Si (condición)', acepta: 'veredicto' },
 	{ id: 'b', etiqueta: 'Entonces (debe pasar)', acepta: 'veredicto' }
 ] as const;
+/** Lo que dicen en el nodo todas las cuentas (NEX-647) después de su operación: su número no decide nada por sí mismo. */
+const CONECTA_LA_CUENTA = 'Conecta su resultado a una comparación o a otra cuenta.';
 
 /** Los operadores que ofrece la paleta, en el orden en que se muestran. */
 export const OPERADORES: readonly DefOperador[] = [
@@ -596,6 +890,27 @@ export const OPERADORES: readonly DefOperador[] = [
 		textoNoPasa: 'No pasa: está fuera del rango'
 	},
 	{
+		// «Números con tolerancia» (NEX-648 «BS-23», Moibe, 2026-12-10: «ahora sigue con BS-23»). En el reporte de Alexis la regla RF-15 de Fianzas no
+		// se podía armar: no había cómo decir que un número está «dentro de ±5 %» de otro, y «Entre» pide límites fijos. Recibe el valor y la referencia
+		// y pasa si el valor se aleja de ella, como máximo, el porcentaje de `tolerancia`, que vive en el nodo (como los días de «Fechas con
+		// tolerancia») y se guarda con la regla. El porcentaje se mide sobre la REFERENCIA: ±5 % de 100 es de 95 a 105. Se decide en
+		// `evaluarNumerosConTolerancia`.
+		clave: 'numeros_tolerancia',
+		etiqueta: 'Números con tolerancia',
+		simbolo: '±%',
+		grupo: 'comparacion',
+		salida: 'veredicto',
+		descripcion: 'Pasa si un número queda dentro de un porcentaje de otro: ±5 % de 100 es de 95 a 105.',
+		descripcionEnNodo: 'Pasa si el valor queda dentro de la tolerancia, en porcentaje de la referencia: ±5 % de 100 es de 95 a 105.',
+		entradas: [
+			{ id: 'a', etiqueta: 'Valor', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Referencia', acepta: 'valor' }
+		],
+		familias: ['numero'],
+		textoPasa: 'Pasa: el valor está dentro de la tolerancia',
+		textoNoPasa: 'No pasa: el valor se aleja más que la tolerancia'
+	},
+	{
 		// «Antigüedad contra hoy» (2026-11-10, Moibe, con su diseño): ¿la fecha tiene como máximo N días, meses o años, contados hasta hoy? El caso
 		// de siempre es el comprobante «no mayor a tres meses». Recibe UNA fecha; el máximo y la unidad viven en el nodo (como el mínimo de «Parecido
 		// a») y «hoy» es el día en que se ejecuta. Se decide en `evaluarAntiguedad`.
@@ -610,6 +925,133 @@ export const OPERADORES: readonly DefOperador[] = [
 		familias: ['fecha'],
 		textoPasa: 'Pasa: la fecha no rebasa la antigüedad máxima',
 		textoNoPasa: 'No pasa: la fecha rebasa la antigüedad máxima'
+	},
+	{
+		// «Días entre fechas» (NEX-645 «BS-20», Moibe, 2026-12-10: «ahora empieza con BS-20»). En el reporte de Alexis las reglas de plazos legales
+		// (V-05, V-08 y V-10) no se podían armar: dos fechas solo se comparaban entre sí (antes, después, entre), y no había cómo decir «no más de 30
+		// días después». Este operador no decide nada: ENTREGA el número de días que hay de «Desde» a «Hasta» (como `Cantidad` y `Suma` entregan el
+		// suyo) y otra regla lo compara con un valor fijo o con un campo («Menor o igual», «Entre»…). El número lleva signo: si «Hasta» va antes que
+		// «Desde» sale negativo, para que un plazo al revés se note en vez de pasar por bueno. Se calcula en `evaluarDiasEntre`.
+		clave: 'dias_entre',
+		etiqueta: 'Días entre fechas',
+		simbolo: 'Δ',
+		grupo: 'fecha',
+		salida: 'valor',
+		descripcion: 'Cuenta los días que hay de una fecha a otra.',
+		descripcionEnNodo: 'Cuenta los días de «Desde» a «Hasta». Conecta su resultado a una comparación.',
+		entradas: [
+			{ id: 'a', etiqueta: 'Desde', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Hasta', acepta: 'valor' }
+		],
+		familias: ['fecha'],
+		textoPasa: '',
+		textoNoPasa: ''
+	},
+	{
+		// «Fechas con tolerancia» (NEX-646 «BS-21», Moibe, 2026-12-10: «ahora sigue con BS-21»). En el reporte de Alexis la regla V-07 —la fecha
+		// declarada contra la del documento, «con unos días de diferencia permitidos»— no se podía armar: «Igual a» exige el mismo día. Recibe DOS
+		// fechas y pasa si se llevan, como máximo, los días de `tolerancia`, que viven en el nodo (como el máximo de «Antigüedad contra hoy») y se
+		// guardan con la regla. No importa cuál va primero; para exigir además un orden está «Días entre fechas» con «Entre». Se decide en
+		// `evaluarFechasConTolerancia`.
+		clave: 'fechas_tolerancia',
+		etiqueta: 'Fechas con tolerancia',
+		simbolo: '±',
+		grupo: 'fecha',
+		salida: 'veredicto',
+		descripcion: 'Pasa si dos fechas coinciden o difieren, como máximo, los días de tolerancia.',
+		descripcionEnNodo: 'Pasa si las dos fechas coinciden o difieren, como máximo, la tolerancia. No importa cuál va primero.',
+		entradas: [
+			{ id: 'a', etiqueta: 'Fecha A', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Fecha B', acepta: 'valor' }
+		],
+		familias: ['fecha'],
+		textoPasa: 'Pasa: las fechas coinciden dentro de la tolerancia',
+		textoNoPasa: 'No pasa: las fechas difieren más que la tolerancia'
+	},
+	// Las CUENTAS (NEX-647 «BS-22», Moibe, 2026-12-10: «ahora sigue con BS-22»). En el reporte de Alexis las reglas RF-14 y RF-16 de Fianzas no se
+	// podían armar: el motor no sabía operar dos campos entre sí (sumar, restar, sacar un porcentaje) para comparar lo que sale; «Suma» solo suma los
+	// valores de UNA lista. Cada una recibe dos números (un campo de número o de moneda, un valor fijo de número o lo que entregó otra regla) y no
+	// decide nada: ENTREGA su resultado, como «Días entre fechas», para que lo compare otra regla, entre a otra cuenta o quede en un «Valor final».
+	// Así se arman «Activo total − Pasivo total = Capital contable» o «el capital debe ser al menos el 10 % del monto». Se calculan en `evaluarCuenta`.
+	{
+		clave: 'sumar',
+		etiqueta: 'Sumar',
+		simbolo: '+',
+		grupo: 'calculo',
+		salida: 'valor',
+		descripcion: 'Suma dos números.',
+		descripcionEnNodo: `Suma los dos números. ${CONECTA_LA_CUENTA}`,
+		entradas: [
+			{ id: 'a', etiqueta: 'Valor', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Más', acepta: 'valor' }
+		],
+		familias: ['numero'],
+		textoPasa: '',
+		textoNoPasa: ''
+	},
+	{
+		clave: 'restar',
+		etiqueta: 'Restar',
+		simbolo: '−',
+		grupo: 'calculo',
+		salida: 'valor',
+		descripcion: 'Resta un número a otro.',
+		descripcionEnNodo: `Le resta el segundo número al primero. ${CONECTA_LA_CUENTA}`,
+		entradas: [
+			{ id: 'a', etiqueta: 'Valor', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Menos', acepta: 'valor' }
+		],
+		familias: ['numero'],
+		textoPasa: '',
+		textoNoPasa: ''
+	},
+	{
+		clave: 'multiplicar',
+		etiqueta: 'Multiplicar',
+		simbolo: '×',
+		grupo: 'calculo',
+		salida: 'valor',
+		descripcion: 'Multiplica dos números.',
+		descripcionEnNodo: `Multiplica los dos números. ${CONECTA_LA_CUENTA}`,
+		entradas: [
+			{ id: 'a', etiqueta: 'Valor', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Por', acepta: 'valor' }
+		],
+		familias: ['numero'],
+		textoPasa: '',
+		textoNoPasa: ''
+	},
+	{
+		clave: 'dividir',
+		etiqueta: 'Dividir',
+		simbolo: '÷',
+		grupo: 'calculo',
+		salida: 'valor',
+		descripcion: 'Divide un número entre otro.',
+		descripcionEnNodo: `Divide el primer número entre el segundo. ${CONECTA_LA_CUENTA}`,
+		entradas: [
+			{ id: 'a', etiqueta: 'Valor', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Dividido entre', acepta: 'valor' }
+		],
+		familias: ['numero'],
+		textoPasa: '',
+		textoNoPasa: ''
+	},
+	{
+		clave: 'porcentaje',
+		etiqueta: 'Porcentaje de',
+		simbolo: '%',
+		grupo: 'calculo',
+		salida: 'valor',
+		descripcion: 'Saca un porcentaje de un número: el 10 % de 1000 es 100.',
+		descripcionEnNodo: `Saca el porcentaje indicado del valor: el 10 % de 1000 es 100. ${CONECTA_LA_CUENTA}`,
+		entradas: [
+			{ id: 'a', etiqueta: 'Porcentaje', acepta: 'valor' },
+			{ id: 'b', etiqueta: 'Del valor', acepta: 'valor' }
+		],
+		familias: ['numero'],
+		textoPasa: '',
+		textoNoPasa: ''
 	},
 	{
 		clave: 'cantidad',
@@ -652,6 +1094,27 @@ export const OPERADORES: readonly DefOperador[] = [
 		textoNoPasa: 'No pasa: ningún elemento es igual'
 	},
 	{
+		// «Alguna fila coincide» (NEX-651 «BS-26», Moibe, 2026-12-10: «ahora sigue con BS-26», y de las tres opciones eligió ésta). En la demo de Vida (V-03)
+		// no había cómo preguntar si el reclamante está en la lista de beneficiarios con su parentesco: un grupo entero solo se podía contar, y sus
+		// columnas, como listas, pierden de qué fila es cada valor. Recibe el GRUPO (sus filas) y en el nodo se elige con qué columna se compara cada
+		// valor; pasa si una MISMA fila coincide en todas. Compara como «Igual a», con su casilla. Se decide en `evaluarFilas`.
+		clave: 'fila_coincide',
+		etiqueta: 'Alguna fila coincide',
+		// En pantalla se dibujan las filas de lucide (`SimboloDeOperador.svelte`); el carácter solo distingue al operador de los demás.
+		simbolo: '≣',
+		grupo: 'lista',
+		salida: 'veredicto',
+		descripcion: 'Pasa si una fila del grupo trae los valores en las columnas que elijas.',
+		entradas: [
+			{ id: 'a', etiqueta: 'Filas', acepta: 'filas' },
+			{ id: 'b', etiqueta: 'Valor', acepta: 'valor' },
+			{ id: 'c', etiqueta: 'Y también', acepta: 'valor', opcional: true }
+		],
+		familias: TODAS,
+		textoPasa: 'Pasa: una fila coincide',
+		textoNoPasa: 'No pasa: ninguna fila coincide'
+	},
+	{
 		clave: 'todos',
 		etiqueta: 'Todos son iguales a',
 		simbolo: '∀',
@@ -690,6 +1153,39 @@ export const OPERADORES: readonly DefOperador[] = [
 		textoPasa: 'Pasa: el expediente trae el documento',
 		textoNoPasa: 'No pasa: el expediente no trae el documento'
 	},
+	{
+		// «Tiene valor» (NEX-643 «BS-18», Moibe, 2026-12-08: «agrega el operador Tiene valor»). Antes no había cómo pedir «este campo viene lleno»: en el
+		// reporte de Alexis, RF-10 usaba «Distinto de» contra un valor fijo vacío y salía «Sin datos», porque una comparación con un lado vacío no se
+		// decide. Aquí lo vacío ES la respuesta: no pasa (también si el expediente no trae el documento). Solo da «Sin valores» si el dato viene de otra
+		// regla o de una consulta que todavía no lo tiene. Se decide en `evaluarTieneValor`.
+		clave: 'tiene_valor',
+		etiqueta: 'Tiene valor',
+		simbolo: '◉',
+		grupo: 'documento',
+		salida: 'veredicto',
+		descripcion: 'Pasa si el dato viene lleno; no pasa si viene vacío.',
+		entradas: [{ id: 'a', etiqueta: 'Dato', acepta: 'valor' }],
+		familias: TODAS,
+		textoPasa: 'Pasa: el dato tiene valor',
+		textoNoPasa: 'No pasa: el dato viene vacío'
+	},
+	{
+		// «CLABE válida» (NEX-649 «BS-24», Moibe, 2026-12-10: «ahora sigue con BS-24»). En la demo de Vida (V-09) solo se podía comparar el titular de la
+		// cuenta: no había cómo saber si la CLABE misma es buena. Aquí pasa si son 18 dígitos y el último es el dígito verificador que sale de los otros 17
+		// (el cálculo de Banxico). No revisa que el banco o la plaza existan. Recibe TEXTO: como número se perderían los ceros del principio. Se decide en
+		// `evaluarClabe`.
+		clave: 'clabe',
+		etiqueta: 'CLABE válida',
+		// En pantalla se dibuja el edificio de banco de lucide (`SimboloDeOperador.svelte`); el carácter solo distingue al operador de los demás.
+		simbolo: '⌗',
+		grupo: 'documento',
+		salida: 'veredicto',
+		descripcion: 'Pasa si el dato es una CLABE de 18 dígitos con su dígito verificador correcto.',
+		entradas: [{ id: 'a', etiqueta: 'CLABE', acepta: 'valor' }],
+		familias: ['texto'],
+		textoPasa: 'Pasa: la CLABE es válida',
+		textoNoPasa: 'No pasa: la CLABE no es válida'
+	},
 	{ clave: 'y', etiqueta: 'Y', simbolo: 'Y', grupo: 'logico', salida: 'veredicto', descripcion: 'Pasa si las dos reglas conectadas pasan.', entradas: REGLAS_AB, familias: [], textoPasa: 'Pasa: las dos reglas pasan', textoNoPasa: 'No pasa: alguna regla no pasa' },
 	{ clave: 'o', etiqueta: 'O', simbolo: 'O', grupo: 'logico', salida: 'veredicto', descripcion: 'Pasa si al menos una de las reglas pasa.', entradas: REGLAS_AB, familias: [], textoPasa: 'Pasa: alguna regla pasa', textoNoPasa: 'No pasa: ninguna regla pasa' },
 	{
@@ -722,6 +1218,7 @@ export const OPERADORES: readonly DefOperador[] = [
 /** Los grupos de la paleta, en orden. */
 export const GRUPOS_DE_OPERADORES = [
 	{ clave: 'comparacion', titulo: 'Comparan valores' },
+	{ clave: 'calculo', titulo: 'Hacen cuentas' },
 	{ clave: 'fecha', titulo: 'Fechas' },
 	{ clave: 'lista', titulo: 'Operan listas' },
 	{ clave: 'documento', titulo: 'Revisan el expediente' },
@@ -730,7 +1227,10 @@ export const GRUPOS_DE_OPERADORES = [
 
 export const operadorDe = (clave: string): DefOperador | undefined => OPERADORES.find((o) => o.clave === clave);
 
-/** ¿El operador tiene una TERCERA entrada (`c`)? Hoy solo «Entre». Solo esos guardan el ejemplo `c`: los demás siguen guardándose como siempre. */
+/**
+ * ¿El operador tiene una TERCERA entrada (`c`)? «Entre» y, desde NEX-651, «Alguna fila coincide» (opcional ahí). Solo esos guardan el ejemplo `c`: los demás
+ * siguen guardándose como siempre.
+ */
 export const usaTerceraEntrada = (clave: string): boolean => operadorDe(clave)?.entradas.some((e) => e.id === 'c') ?? false;
 
 // ── De dónde sale un dato: la salida de un campo ─────────────────────────────
@@ -739,7 +1239,7 @@ export const usaTerceraEntrada = (clave: string): boolean => operadorDe(clave)?.
  * Qué clase de cosa sale por el punto de un campo:
  *   · `valor`: un dato suelto (un campo, o una columna de un grupo que NO se repite);
  *   · `lista`: varios datos (un campo «1 a N», o una columna de un grupo que se repite);
- *   · `filas`: las filas de un grupo que se repite, que solo se pueden contar;
+ *   · `filas`: las filas de un grupo que se repite: se cuentan, o (NEX-651) se busca en ellas una fila con «Alguna fila coincide»;
  *   · `nada`: un grupo que no se repite no entrega ningún dato por sí mismo (sus columnas, sí);
  *   · `documento`: el documento entero (el punto `HANDLE_DOCUMENTO`), que no es un dato: solo se le puede preguntar si existe.
  */
@@ -757,7 +1257,12 @@ export type Salida = {
 	forma: FormaDeSalida;
 	/** `null` para las filas de un grupo y para lo que el lienzo todavía no sabe comparar. */
 	familia: Familia | null;
+	/** Solo en las filas de un grupo (forma `filas`): sus columnas, en el orden de la biblioteca, para elegir con cuál compara «Alguna fila coincide». */
+	columnas?: ColumnaDeFilas[];
 };
+
+/** Una columna de un grupo que se repite: su nombre en la biblioteca (como llega en cada fila de una ejecución), su tipo de dato y su familia. */
+export type ColumnaDeFilas = { nombre: string; tipoDato: string; familia: Familia | null };
 
 type CampoDeTipo = TipoDocumentalGuardado['campos'][number];
 
@@ -767,7 +1272,7 @@ export function salidaDe(nombreTipo: string, campo: CampoDeTipo, sub?: CampoDeTi
 	const tipoDato = sub ? sub.tipoDato : campo.tipoDato;
 	const esGrupoEntero = !sub && campo.tipoDato === 'grupo';
 	const forma: FormaDeSalida = esGrupoEntero ? (seRepite ? 'filas' : 'nada') : seRepite ? 'lista' : 'valor';
-	return {
+	const salida: Salida = {
 		tipo: nombreTipo,
 		campo: sub ? `${campo.nombre}.${sub.nombre}` : campo.nombre,
 		tipoDato,
@@ -775,6 +1280,10 @@ export function salidaDe(nombreTipo: string, campo: CampoDeTipo, sub?: CampoDeTi
 		forma,
 		familia: esGrupoEntero ? null : familiaDe(tipoDato)
 	};
+	if (forma === 'filas') {
+		salida.columnas = (campo.subcampos ?? []).map((s) => ({ nombre: s.nombre, tipoDato: s.tipoDato, familia: familiaDe(s.tipoDato) }));
+	}
+	return salida;
 }
 
 /** La salida a la que apunta el punto `handleId` de un nodo de tipo. Se compara por nombre completo, sin partirlo por el punto: un campo puede llamarse «no. de folio». */
@@ -841,6 +1350,11 @@ function fuenteDeConexion(c: Conexion, nodos: readonly NodoMinimo[], tipos: read
 		const familia = (origen.data as DatosNodoConstante).familia;
 		return { forma: 'valor', familia: esFamilia(familia) ? familia : 'texto' };
 	}
+	if (origen.type === NODO_CONSULTA) {
+		if (c.sourceHandle !== SALIDA_VALOR) return 'De una consulta solo sale su dato.';
+		const familia = (origen.data as DatosNodoConsulta).familia;
+		return { forma: 'valor', familia: esFamilia(familia) ? familia : 'texto' };
+	}
 	const def = operadorDelNodo(origen);
 	if (def) {
 		if (c.sourceHandle !== SALIDA_RESULTADO) return 'De un operador solo sale su resultado.';
@@ -848,6 +1362,9 @@ function fuenteDeConexion(c: Conexion, nodos: readonly NodoMinimo[], tipos: read
 	}
 	return 'No se puede conectar eso.';
 }
+
+/** Los operadores de fechas con dos entradas: cada una recibe UNA fecha (un campo de fecha, un valor fijo de fecha o el dato de una consulta). */
+const RECIBEN_FECHAS: ReadonlySet<ClaveOperador> = new Set<ClaveOperador>(['dias_entre', 'fechas_tolerancia']);
 
 /** Por qué lo que entrega `fuente` no le sirve a la `entrada` de `def`; `null` si le sirve. */
 function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | null {
@@ -857,7 +1374,27 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 			? null
 			: `«${def.etiqueta}» revisa un documento entero, no un campo ni una regla: conecta el punto «Documento» de un tipo documental.`;
 	}
+	// «Filas» de «Alguna fila coincide» (NEX-651) recibe el grupo ENTERO: sus columnas se eligen en el nodo, para que cada valor se compare en la misma fila.
+	if (acepta === 'filas') {
+		switch (fuente.forma) {
+			case 'filas':
+				return null;
+			case 'lista':
+				return `«${def.etiqueta}» recibe el grupo entero (su punto cuadrado) y aquí eliges las columnas: conecta el grupo, no una de sus columnas.`;
+			case 'documento':
+				return `«${def.etiqueta}» busca en las filas de un grupo, no en un documento entero: conecta el punto cuadrado de su grupo que se repite.`;
+			case 'veredicto':
+				return `«${def.etiqueta}» busca en las filas de un grupo, no en el pasa / no pasa de una regla: conecta el punto cuadrado de un grupo que se repite.`;
+			default:
+				return `«${def.etiqueta}» busca en las filas de un grupo que se repite: a «Filas» conecta el punto cuadrado del grupo; un valor suelto va en «Valor».`;
+		}
+	}
 	if (fuente.forma === 'documento') {
+		if (def.clave === 'tiene_valor') return '«Tiene valor» revisa un campo, no un documento entero: para saber si el expediente lo trae, usa «Existe documento».';
+		if (def.clave === 'clabe') return '«CLABE válida» revisa un campo, no un documento entero: conecta el campo de la CLABE.';
+		// «Días entre fechas» y «Fechas con tolerancia» solo reciben fechas sueltas: sus rechazos propios (éste y los de más abajo) lo dicen con sus palabras.
+		if (RECIBEN_FECHAS.has(def.clave)) return `«${def.etiqueta}» recibe fechas, no un documento entero: conecta uno de sus campos de fecha.`;
+		if (def.grupo === 'calculo') return `«${def.etiqueta}» hace cuentas con números, no con un documento entero: conecta uno de sus campos de número o de moneda.`;
 		return acepta === 'veredicto'
 			? `«${def.etiqueta}» combina resultados de otras reglas, no documentos: conecta antes el documento a «Existe documento».`
 			: acepta === 'lista'
@@ -870,6 +1407,28 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 			: `«${def.etiqueta}» combina resultados de otras reglas, no campos ni valores: conecta antes ese dato a una regla.`;
 	}
 	if (acepta === 'valor') {
+		if (RECIBEN_FECHAS.has(def.clave) && fuente.forma !== 'valor') {
+			// A estos dos no les sirve lo que los otros rechazos aconsejan (un operador lógico, o el número de «Cantidad»): solo una fecha.
+			if (fuente.forma === 'veredicto') return `«${def.etiqueta}» recibe fechas, no el pasa / no pasa de una regla: conecta un campo de fecha o un valor fijo.`;
+			return `Es ${fuente.forma === 'lista' ? 'una lista de valores' : 'un grupo de filas'} y «${def.etiqueta}» necesita una sola fecha en cada entrada: conecta un campo de fecha que no se repita o un valor fijo.`;
+		}
+		if (def.clave === 'clabe' && fuente.forma !== 'valor') {
+			// «CLABE válida» (NEX-649) revisa UNA CLABE: lo que aconsejan los rechazos de abajo (un operador lógico, uno de listas) no le sirve.
+			if (fuente.forma === 'veredicto') return '«CLABE válida» revisa una CLABE, no el pasa / no pasa de una regla: conecta el campo de la CLABE o un valor fijo.';
+			return `Es ${fuente.forma === 'lista' ? 'una lista de valores' : 'un grupo de filas'} y «CLABE válida» revisa una sola CLABE: conecta un campo que no se repita o un valor fijo.`;
+		}
+		if (def.grupo === 'calculo' && fuente.forma !== 'valor') {
+			// Las cuentas (NEX-647) operan dos números sueltos: lo que se le puede sacar a una lista o a un grupo es su total o cuántos son.
+			if (fuente.forma === 'veredicto') return `«${def.etiqueta}» hace cuentas con números, no con el pasa / no pasa de una regla: conecta un campo de número, un valor fijo o el número que calculó otra regla.`;
+			if (fuente.forma === 'lista') return `Es una lista de valores y «${def.etiqueta}» necesita un solo número en cada entrada: pásala antes por «Suma» o «Cantidad».`;
+			return `Es un grupo de filas y «${def.etiqueta}» necesita un solo número en cada entrada: cuéntalas con «Cantidad» o suma una de sus columnas con «Suma».`;
+		}
+		if (def.clave === 'fila_coincide' && fuente.forma !== 'valor') {
+			// «Valor» e «Y también» (NEX-651) son lo que se busca en UNA fila: el grupo va en «Filas» y una lista no dice qué valor buscar.
+			if (fuente.forma === 'veredicto') return '«Alguna fila coincide» busca un valor en las filas, no el pasa / no pasa de una regla: conecta un campo, un valor fijo o el dato de una consulta.';
+			if (fuente.forma === 'filas') return 'Las filas del grupo van en la entrada «Filas»; aquí va el valor que se busca en ellas: un campo que no se repita o un valor fijo.';
+			return 'Es una lista de valores y «Alguna fila coincide» busca un solo valor en las filas: conecta un campo que no se repita o un valor fijo (para buscar en una lista está «Alguno es igual a»).';
+		}
 		switch (fuente.forma) {
 			case 'valor':
 				return null;
@@ -878,7 +1437,7 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 			case 'lista':
 				return `Es una lista de valores y «${def.etiqueta}» necesita uno solo: pásala por un operador de listas (Cantidad, Suma, Alguno es igual a…).`;
 			default:
-				return `Es un grupo de filas y «${def.etiqueta}» necesita un solo valor: cuéntalas con «Cantidad» o conecta una de sus columnas a un operador de listas.`;
+				return `Es un grupo de filas y «${def.etiqueta}» necesita un solo valor: cuéntalas con «Cantidad», busca una fila con «Alguna fila coincide» o conecta una de sus columnas a un operador de listas.`;
 		}
 	}
 	// acepta === 'lista'
@@ -886,7 +1445,9 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
 		case 'lista':
 			return null;
 		case 'filas':
-			return def.aceptaFilas ? null : `«${def.etiqueta}» trabaja con los valores de una lista y un grupo trae filas: conecta una de sus columnas (o cuéntalas con «Cantidad»).`;
+			return def.aceptaFilas
+				? null
+				: `«${def.etiqueta}» trabaja con los valores de una lista y un grupo trae filas: conecta una de sus columnas (o cuéntalas con «Cantidad», o busca una fila con «Alguna fila coincide»).`;
 		case 'veredicto':
 			return `«${def.etiqueta}» trabaja con listas de valores, no con el resultado de una regla.`;
 		default:
@@ -899,16 +1460,33 @@ function noLeSirve(fuente: Fuente, acepta: Acepta, def: DefOperador): string | n
  * «el otro lado» que comparar: solo importa QUÉ llega.
  *   · «Valor final» entrega un dato a la lista de la corrida: sirve un valor, una lista de valores o el pasa / no pasa de una regla. No sirve
  *     el documento entero (no es un dato) ni las filas de un grupo (hay que contarlas o elegir una columna).
- *   · «Resultado» se decide por una regla: solo sirve su pasa / no pasa.
+ *   · «Resultado» se decide por una regla: solo sirve su pasa / no pasa. Tiene una segunda entrada, «Alerta» (NEX-650), que también recibe una
+ *     regla, y no puede ser la misma que decide la condición (si la condición pasa, ella también: nunca daría alerta).
  */
-function motivoDeRechazoFinal(c: Conexion, destino: NodoMinimo, nodos: readonly NodoMinimo[], tipos: readonly TipoDocumentalGuardado[]): string | null {
-	if (c.targetHandle !== ENTRADA_FINAL) return 'Un campo, un valor o un resultado se conecta al punto de entrada del nodo.';
+function motivoDeRechazoFinal(
+	c: Conexion,
+	destino: NodoMinimo,
+	nodos: readonly NodoMinimo[],
+	aristas: readonly Conexion[],
+	tipos: readonly TipoDocumentalGuardado[]
+): string | null {
+	const esAlerta = destino.type === NODO_RESULTADO && c.targetHandle === ENTRADA_ALERTA;
+	if (c.targetHandle !== ENTRADA_FINAL && !esAlerta) return 'Un campo, un valor o un resultado se conecta al punto de entrada del nodo.';
 	const fuente = fuenteDeConexion(c, nodos, tipos);
 	if (typeof fuente === 'string') return fuente;
 	if (destino.type === NODO_RESULTADO) {
-		return fuente.forma === 'veredicto'
-			? null
-			: '«Resultado» se decide por una regla que pasa o no pasa: conecta el resultado de una regla (una comparación, Y, O…), no un campo ni un valor.';
+		if (fuente.forma !== 'veredicto') {
+			return esAlerta
+				? '«Alerta» recibe una regla que pasa o no pasa (si no pasa, el proceso termina con alerta): conecta el resultado de una regla, no un campo ni un valor.'
+				: '«Resultado» se decide por una regla que pasa o no pasa: conecta el resultado de una regla (una comparación, Y, O…), no un campo ni un valor.';
+		}
+		const otra = aristas.find((a) => a.target === destino.id && a.targetHandle === (esAlerta ? ENTRADA_FINAL : ENTRADA_ALERTA));
+		if (otra && otra.source === c.source) {
+			return esAlerta
+				? 'Esa regla ya decide la «Condición» del Resultado: a «Alerta» conecta otra, la que pide atención si no pasa.'
+				: 'Esa regla ya está en «Alerta»: la «Condición» del Resultado lleva otra regla.';
+		}
+		return null;
 	}
 	switch (fuente.forma) {
 		case 'documento':
@@ -918,6 +1496,44 @@ function motivoDeRechazoFinal(c: Conexion, destino: NodoMinimo, nodos: readonly 
 		default:
 			return null;
 	}
+}
+
+/**
+ * Por qué un nodo «Consultar API» no acepta este cable; `null` si lo acepta. Cada parámetro recibe UN valor suelto (un campo, un valor fijo, lo que
+ * calculó una regla o el dato de otra consulta): se manda como texto, así que la clase no importa. Una lista, las filas de un grupo, el documento
+ * entero o el pasa / no pasa de una regla no son un valor.
+ */
+function motivoDeRechazoConsulta(
+	c: Conexion,
+	origen: NodoMinimo,
+	destino: NodoMinimo,
+	nodos: readonly NodoMinimo[],
+	aristas: readonly Conexion[],
+	tipos: readonly TipoDocumentalGuardado[]
+): string | null {
+	const parametros = parametrosDeConsulta(destino.data);
+	if (!c.targetHandle?.startsWith('p:') || !parametros.some((p) => handleDeParametro(p.nombre) === c.targetHandle)) {
+		return parametros.length
+			? 'Un campo o un valor se conecta a uno de los parámetros de la consulta.'
+			: 'Elige primero el conector y la operación de la consulta: sus parámetros son los puntos de entrada.';
+	}
+	const fuente = fuenteDeConexion(c, nodos, tipos);
+	if (typeof fuente === 'string') return fuente;
+	switch (fuente.forma) {
+		case 'documento':
+			return 'Un parámetro lleva un valor, no un documento entero: conecta uno de sus campos.';
+		case 'veredicto':
+			return 'Un parámetro lleva un valor, no el pasa / no pasa de una regla.';
+		case 'lista':
+			return 'Un parámetro lleva un solo valor y esto es una lista: pásala antes por un operador de listas.';
+		case 'filas':
+			return 'Un parámetro lleva un solo valor y un grupo trae filas: conecta una de sus columnas.';
+	}
+	if (origen.id === destino.id) return 'Una consulta no puede usar su propio dato.';
+	if ((origen.type === NODO_OPERADOR || origen.type === NODO_CONSULTA) && alcanza(destino.id, origen.id, aristas)) {
+		return 'Eso cerraría un ciclo: la consulta acabaría dependiendo de sí misma.';
+	}
+	return null;
 }
 
 /**
@@ -933,7 +1549,8 @@ export function motivoDeRechazo(
 	const origen = nodos.find((n) => n.id === c.source);
 	const destino = nodos.find((n) => n.id === c.target);
 	if (!origen || !destino) return 'No se puede conectar eso.';
-	if (destino.type === NODO_VALOR_FINAL || destino.type === NODO_RESULTADO) return motivoDeRechazoFinal(c, destino, nodos, tipos);
+	if (destino.type === NODO_VALOR_FINAL || destino.type === NODO_RESULTADO) return motivoDeRechazoFinal(c, destino, nodos, aristas, tipos);
+	if (destino.type === NODO_CONSULTA) return motivoDeRechazoConsulta(c, origen, destino, nodos, aristas, tipos);
 	const def = operadorDelNodo(destino);
 	const entrada = def?.entradas.find((e) => e.id === c.targetHandle);
 	if (!def || !entrada) return 'Un campo, un valor o un resultado se conecta a una de las entradas de un operador.';
@@ -944,6 +1561,18 @@ export function motivoDeRechazo(
 	const noServe = noLeSirve(fuente, entrada.acepta, def);
 	if (noServe) return noServe;
 	if (fuente.forma !== 'veredicto' && fuente.forma !== 'filas' && fuente.familia && !def.familias.includes(fuente.familia)) {
+		if (def.grupo === 'calculo') {
+			return `«${def.etiqueta}» hace cuentas con números y esto es ${NOMBRE_DE_FAMILIA[fuente.familia]}: conecta un campo de número o de moneda, un valor fijo de número o el número que calculó otra regla.`;
+		}
+		if (def.clave === 'numeros_tolerancia') {
+			return `«${def.etiqueta}» compara números y esto es ${NOMBRE_DE_FAMILIA[fuente.familia]}: conecta un campo de número o de moneda, un valor fijo de número o el número que calculó otra regla.`;
+		}
+		if (def.clave === 'clabe') {
+			// Un número no sirve aunque traiga los 18 dígitos: como número se pierden los ceros del principio, y muchas CLABE empiezan con 0 (002, 012, 014…).
+			return fuente.familia === 'numero'
+				? '«CLABE válida» revisa un texto y esto es un número: como número se pierden los ceros del principio, y muchas CLABE empiezan con 0. Usa un campo de texto o un valor fijo de «Texto».'
+				: `«CLABE válida» revisa un texto de 18 dígitos y esto es ${NOMBRE_DE_FAMILIA[fuente.familia]}: conecta el campo de la CLABE o un valor fijo de «Texto».`;
+		}
 		return `«${def.etiqueta}» solo trabaja con ${def.familias.map((f) => PLURAL_DE_FAMILIA[f]).join(' y ')}.`;
 	}
 
@@ -955,17 +1584,22 @@ export function motivoDeRechazo(
 		const suya = fuenteDeConexion(aristaOtra, nodos, tipos);
 		if (typeof suya === 'string') continue;
 		if (aristaOtra.source === c.source && (aristaOtra.sourceHandle ?? '') === (c.sourceHandle ?? '')) {
-			if (origen.type === NODO_TIPO) return 'Las dos entradas serían el mismo campo: no habría nada que comparar.';
-			if (origen.type === NODO_CONSTANTE) return 'Las dos entradas serían el mismo valor fijo: no habría nada que comparar.';
-			return 'Las dos entradas serían la misma regla: no habría nada que combinar.';
+			// Una cuenta (NEX-647) con el mismo dato en las dos entradas tampoco sirve: para el doble de algo está «Multiplicar» por un valor fijo.
+			const que = def.grupo === 'calculo' ? 'calcular' : 'comparar';
+			if (origen.type === NODO_TIPO) return `Las dos entradas serían el mismo campo: no habría nada que ${que}.`;
+			if (origen.type === NODO_CONSTANTE) return `Las dos entradas serían el mismo valor fijo: no habría nada que ${que}.`;
+			if (origen.type === NODO_CONSULTA) return `Las dos entradas serían el mismo dato de la misma consulta: no habría nada que ${que}.`;
+			return def.grupo === 'calculo' ? 'Las dos entradas serían la misma regla: no habría nada que calcular.' : 'Las dos entradas serían la misma regla: no habría nada que combinar.';
 		}
+		// En «Alguna fila coincide» (NEX-651) cada valor se compara con SU columna, no con el otro valor: un nombre y un porcentaje pueden ir juntos.
+		if (def.clave === 'fila_coincide') continue;
 		if (fuente.familia && suya.familia && fuente.familia !== suya.familia) {
 			return `No se puede comparar ${NOMBRE_DE_FAMILIA[fuente.familia]} con ${NOMBRE_DE_FAMILIA[suya.familia]}.`;
 		}
 	}
 
-	// 3 · un resultado no puede acabar dependiendo de sí mismo.
-	if (origen.type === NODO_OPERADOR) {
+	// 3 · un resultado no puede acabar dependiendo de sí mismo (tampoco a través de una consulta).
+	if (origen.type === NODO_OPERADOR || origen.type === NODO_CONSULTA) {
 		if (origen.id === destino.id) return 'Una regla no puede depender de sí misma.';
 		if (alcanza(destino.id, origen.id, aristas)) return 'Eso cerraría un ciclo: una regla acabaría dependiendo de sí misma.';
 	}
@@ -997,8 +1631,17 @@ const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', '
 const dosCifras = (n: number | string) => String(n).padStart(2, '0');
 
 /** `2020-03-15`, `15/03/2020` y «15 de marzo de 2020» son la misma fecha. `null` si no se reconoce. */
+/**
+ * La hora al final de una fecha (ya en minúsculas), con su zona si la trae: «T12:00», « 12:00:05», « 12:00 h», « 3:15 p.m.», « 12:00 hrs»,
+ * «Z», «-06:00», « (UTC-06:00)», « UTC-6», « GMT+1». La misma que entiende el back (`transformaciones._HORA_AL_FINAL`).
+ */
+const HORA_AL_FINAL =
+	/[t ]\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?: ?(?:[ap]\.? ?m\.?|hrs?\.?|h\.?))?(?: ?(?:z|\(? ?(?:utc|gmt)? ?[+-]\d{1,2}(?::?\d{2})? ?\)?|\(? ?(?:utc|gmt) ?\)?))?$/;
+
 function aFecha(s: string): string | null {
-	const t = textoLimpio(s);
+	// INC-01 (reporte de Alexis del 3-dic): «29/04/2023 12:00 h (UTC-06:00)» no se entendía y «Entre» lo daba fuera de rango. Se queda el día como
+	// lo dice el documento: la hora y la zona no cuentan.
+	const t = textoLimpio(s).replace(HORA_AL_FINAL, '').trim();
 	let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(t);
 	if (m) return `${m[1]}-${dosCifras(m[2])}-${dosCifras(m[3])}`;
 	m = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(t);
@@ -1092,7 +1735,7 @@ function llaveDeComparacion(familia: Familia, s: string): string {
  */
 export type Veredicto = 'pasa' | 'no_pasa' | 'sin_valores' | 'sin_conexion';
 
-/** Lo mismo, más `listo`: una regla que entrega un VALOR (Cantidad, Suma) no «pasa», ya calculó su número. */
+/** Lo mismo, más `listo`: una regla que entrega un VALOR (Cantidad, Suma, Días entre fechas, las cuentas) no «pasa», ya calculó su número. */
 export type Estado = Veredicto | 'listo';
 
 /**
@@ -1216,6 +1859,247 @@ export function evaluarAntiguedad(fecha: string, maximo: number, unidad: UnidadD
 }
 
 /**
+ * Lo que salió de un «Días entre fechas» (NEX-645) que ya recibió sus dos fechas: los `dias` que contó, con su signo, o por qué no pudo contarlos
+ * (`motivo`: cuál de las dos no se entiende, o no existe en el calendario).
+ */
+export type MedidaDeDias = { dias?: number; motivo?: 'desde_ilegible' | 'hasta_ilegible' };
+
+/**
+ * Lo que dice un «Días entre fechas»: «Resultado: 12 días»; con una aclaración cuando el número puede sorprender («0 días (es la misma fecha)»,
+ * «-3 días («Hasta» es anterior a «Desde»)»); o cuál de las dos fechas no se entiende. Lo usan el nodo y el historial.
+ */
+export function textoDeDiasEntre(m: MedidaDeDias): string {
+	if (m.motivo === 'desde_ilegible') return 'No se pudo contar: la fecha de «Desde» no se entiende';
+	if (m.motivo === 'hasta_ilegible') return 'No se pudo contar: la fecha de «Hasta» no se entiende';
+	const dias = m.dias ?? 0;
+	const cuantos = `${dias} ${Math.abs(dias) === 1 ? 'día' : 'días'}`;
+	if (dias < 0) return `Resultado: ${cuantos} («Hasta» es anterior a «Desde»)`;
+	return dias === 0 ? `Resultado: ${cuantos} (es la misma fecha)` : `Resultado: ${cuantos}`;
+}
+
+/**
+ * «Días entre fechas» (NEX-645): cuántos días de calendario hay de `desde` a `hasta`. Del 1 al 31 de marzo hay 30; de una fecha a ella misma, 0; y
+ * si `hasta` va ANTES que `desde` el número sale negativo (no se voltea solo: un plazo al revés en los datos conviene que se vea, como los límites
+ * al revés de «Entre»). Son días NATURALES: no se quitan fines de semana ni días festivos. La hora que traiga una fecha no cuenta (ver `aFecha`).
+ *
+ * Entrega un VALOR (`listo`, con el número como texto: «12», «-3»), no un veredicto: lo compara otra regla. Sin alguna de las dos fechas no hay qué
+ * contar (`sin_valores`); con una que no se entiende o no existe (el 31 de abril) tampoco, y la `medida` dice cuál fue. No se inventa un número: la
+ * regla que lo esperaba se queda sin valores, igual que con una `Suma` a la que le llega algo que no es un número.
+ */
+export function evaluarDiasEntre(desde: string, hasta: string): { estado: Estado; valor?: string; medida?: MedidaDeDias } {
+	if (!desde.trim() || !hasta.trim()) return { estado: 'sin_valores' };
+	const d = diaDe(desde);
+	const h = diaDe(hasta);
+	if (!d) return { estado: 'sin_valores', medida: { motivo: 'desde_ilegible' } };
+	if (!h) return { estado: 'sin_valores', medida: { motivo: 'hasta_ilegible' } };
+	const dias = numeroDeDia(h) - numeroDeDia(d);
+	return { estado: 'listo', valor: String(dias), medida: { dias } };
+}
+
+/**
+ * El veredicto de «Fechas con tolerancia» (NEX-646): pasa si entre las dos fechas hay, como máximo, `tolerancia` días de calendario. No importa cuál
+ * va primero (el 10 contra el 13 es lo mismo que el 13 contra el 10: 3 días) y el límite se incluye; con tolerancia 0 solo pasa el mismo día. Son días
+ * NATURALES y la hora no cuenta, como en «Días entre fechas».
+ *
+ * Como en las demás comparaciones (y en «Antigüedad contra hoy»), una fecha que no se entiende o que no existe (el 31 de abril) no cumple, y la
+ * `medida` dice cuál fue. Sin alguna de las dos, `sin_valores`.
+ */
+export function evaluarFechasConTolerancia(a: string, b: string, tolerancia: number): { estado: Veredicto; medida?: MedidaDeTolerancia } {
+	if (!a.trim() || !b.trim()) return { estado: 'sin_valores' };
+	const x = diaDe(a);
+	const y = diaDe(b);
+	if (!x) return { estado: 'no_pasa', medida: { tolerancia, motivo: 'a_ilegible' } };
+	if (!y) return { estado: 'no_pasa', medida: { tolerancia, motivo: 'b_ilegible' } };
+	const dias = Math.abs(numeroDeDia(x) - numeroDeDia(y));
+	return { estado: dias <= tolerancia ? 'pasa' : 'no_pasa', medida: { tolerancia, dias } };
+}
+
+/**
+ * El veredicto de «Números con tolerancia» (NEX-648): pasa si el valor `a` se aleja de la referencia `b`, como máximo, el `tolerancia` % DE LA
+ * REFERENCIA (|a − b| ≤ tolerancia × |b| / 100), con el límite incluido: ±5 % de 100 deja pasar de 95 a 105, y con 0 solo pasa el mismo número. Los
+ * números se leen como en las demás comparaciones («$1,250.50», «1.250,50», «15 %»). Con negativos cuenta la distancia: −104 está a 4 % de −100.
+ *
+ * Una referencia de 0 no tiene porcentaje que mida nada: solo pasa si el valor también es 0, y si no, la `medida` lo dice. Como en las demás
+ * comparaciones, un número que no se entiende no cumple, y la `medida` dice cuál fue. Sin alguno de los dos, `sin_valores`.
+ *
+ * La computadora no guarda exactos los decimales (1.05 − 1 da 0.050000000000000044), así que la frontera se mide con una holgura de unas cuantas
+ * unidades de su última cifra: 1.05 contra 1 con 5 % pasa, como en papel, y 105.0000000001 contra 100 ya no.
+ */
+export function evaluarNumerosConTolerancia(a: string, b: string, tolerancia: number): { estado: Veredicto; medida?: MedidaDeToleranciaNumerica } {
+	if (!a.trim() || !b.trim()) return { estado: 'sin_valores' };
+	const x = aNumero(a);
+	const y = aNumero(b);
+	if (x === null) return { estado: 'no_pasa', medida: { tolerancia, motivo: 'a_no_es_numero' } };
+	if (y === null) return { estado: 'no_pasa', medida: { tolerancia, motivo: 'b_no_es_numero' } };
+	const diferencia = Math.abs(x - y);
+	const holgura = 4 * Number.EPSILON * Math.max(Math.abs(x), Math.abs(y));
+	if (diferencia <= holgura) return { estado: 'pasa', medida: { tolerancia, porcentaje: 0 } };
+	if (y === 0) return { estado: 'no_pasa', medida: { tolerancia, motivo: 'referencia_cero' } };
+	const pasa = diferencia <= (tolerancia * Math.abs(y)) / 100 + holgura;
+	// Lo que se dice: cuánto se aleja, en porcentaje de la referencia. Si pasa justo en la frontera (1.05 contra 1), es la tolerancia, sin ruido.
+	const porcentaje = Math.min((diferencia / Math.abs(y)) * 100, pasa ? tolerancia : Infinity);
+	return { estado: pasa ? 'pasa' : 'no_pasa', medida: { tolerancia, porcentaje } };
+}
+
+/** Cuántos dígitos lleva una CLABE: 3 del banco, 3 de la plaza, 11 de la cuenta y el dígito verificador. */
+export const DIGITOS_CLABE = 18;
+
+/** Los pesos con los que Banxico saca el dígito verificador: 3, 7 y 1, repetidos sobre los primeros 17 dígitos. */
+const PESOS_CLABE = [3, 7, 1] as const;
+
+/**
+ * El dígito verificador que les toca a los primeros 17 dígitos de una CLABE (el cálculo de Banxico): cada dígito por su peso (3, 7, 1, 3, 7, 1…), de
+ * cada producto solo las unidades, se suman, y el verificador es lo que le falta a esa suma para llegar a la siguiente decena (0 si ya cae en una).
+ * Con 03218000011835971 da 9.
+ */
+export function digitoVerificadorDeClabe(diecisiete: string): string {
+	let suma = 0;
+	for (let i = 0; i < DIGITOS_CLABE - 1; i++) suma += (Number(diecisiete[i]) * PESOS_CLABE[i % 3]) % 10;
+	return String((10 - (suma % 10)) % 10);
+}
+
+/**
+ * Lo que salió de un «CLABE válida» que ya recibió su dato: el verificador con el que pasó, o por qué no pasa: trae algo que no es un dígito (cuál), no
+ * son 18 dígitos (cuántos son), o el último dígito no es el verificador que les toca a los otros 17 (cuál trae y cuál debería).
+ */
+export type MedidaDeClabe =
+	| { motivo?: undefined; verificador: string }
+	| { motivo: 'no_son_digitos'; caracter: string }
+	| { motivo: 'longitud'; digitos: number }
+	| { motivo: 'verificador'; trae: string; esperado: string };
+
+/** Lo que se le quita a una CLABE antes de revisarla: los espacios y los guiones con que suele escribirse en grupos («032 180 00011835971 9»). */
+const SEPARADORES_DE_CLABE = /[\s\-‐-―]/g;
+
+/**
+ * «CLABE válida» (NEX-649): pasa si el dato, sin espacios ni guiones, son 18 dígitos y el último es el verificador de los otros 17. Sin dato, `sin_valores`
+ * (como las comparaciones: para pedir que venga lleno está «Tiene valor»). No revisa que el banco o la plaza existan: eso pide el catálogo de Banxico.
+ */
+export function evaluarClabe(dato: string): { estado: Veredicto; medida?: MedidaDeClabe } {
+	const limpio = dato.replace(SEPARADORES_DE_CLABE, '');
+	if (!limpio) return { estado: 'sin_valores' };
+	for (const caracter of limpio) if (caracter < '0' || caracter > '9') return { estado: 'no_pasa', medida: { motivo: 'no_son_digitos', caracter } };
+	if (limpio.length !== DIGITOS_CLABE) return { estado: 'no_pasa', medida: { motivo: 'longitud', digitos: limpio.length } };
+	const esperado = digitoVerificadorDeClabe(limpio);
+	const trae = limpio[DIGITOS_CLABE - 1];
+	return trae === esperado ? { estado: 'pasa', medida: { verificador: esperado } } : { estado: 'no_pasa', medida: { motivo: 'verificador', trae, esperado } };
+}
+
+/**
+ * Lo que dice un «CLABE válida» ya decidido: «Pasa: 18 dígitos y su dígito verificador (9) es correcto», «No pasa: tiene 17 dígitos y una CLABE lleva 18»,
+ * «No pasa: una CLABE lleva solo dígitos y aquí viene «O»» o «No pasa: termina en 3 y su dígito verificador debería ser 9». Lo usan el nodo y el historial.
+ */
+export function textoDeClabe(m: MedidaDeClabe): string {
+	switch (m.motivo) {
+		case 'no_son_digitos':
+			return `No pasa: una CLABE lleva solo dígitos y aquí viene «${m.caracter}»`;
+		case 'longitud':
+			return `No pasa: tiene ${m.digitos} ${m.digitos === 1 ? 'dígito' : 'dígitos'} y una CLABE lleva ${DIGITOS_CLABE}`;
+		case 'verificador':
+			return `No pasa: termina en ${m.trae} y su dígito verificador debería ser ${m.esperado}`;
+		default:
+			return `Pasa: ${DIGITOS_CLABE} dígitos y su dígito verificador (${m.verificador}) es correcto`;
+	}
+}
+
+/**
+ * Lo que salió de una cuenta (NEX-647) que ya recibió sus dos números: el resultado (`valor`, el mismo texto que entrega a quien lo lea) o por qué no
+ * hubo (`motivo`): una de las dos entradas no es un número, se quiso dividir entre cero o el resultado no cabe.
+ */
+export type MedidaDeCuenta = { valor?: string; motivo?: 'a_no_es_numero' | 'b_no_es_numero' | 'entre_cero' | 'demasiado_grande' };
+
+/** El tope de lo que entrega una cuenta (mil billones): más allá ya no se llevan los centavos exactos, y ninguna regla de negocio llega ahí. */
+export const TOPE_DE_CUENTA = 1e15;
+
+/**
+ * Un resultado como texto, para entregárselo a la siguiente regla: sin el ruido de los decimales de la computadora (0.1 + 0.2 da 0.30000000000000004;
+ * aquí, «0.3»), sin ceros de más y sin notación científica («1e-7» no lo entendería `aNumero`). Lleva `decimales` como mucho (10 si no se dice), y
+ * nunca más de 15 cifras en total: es lo que un número de la computadora guarda sin ruido (con 10 decimales, el 70 % de 12,500,000.50 salía
+ * 8750000.3499999996).
+ */
+export function numeroComoTexto(n: number, decimales = 10): string {
+	const enteras = Math.abs(n) < 1 ? 0 : String(Math.trunc(Math.abs(n))).length;
+	const texto = n.toFixed(Math.max(0, Math.min(decimales, 10, 15 - enteras)));
+	const sinCeros = texto.includes('.') ? texto.replace(/0+$/, '').replace(/\.$/, '') : texto;
+	return sinCeros === '-0' ? '0' : sinCeros;
+}
+
+/** Cuántos decimales trae un número tal como se escribe: 1250.5 trae 1, 8250000.25 trae 2, 1e-7 trae 7 y 1000 ninguno. */
+function decimalesDe(x: number): number {
+	const [mantisa, exponente] = String(Math.abs(x)).split('e');
+	return Math.max(0, (mantisa.split('.')[1]?.length ?? 0) - Number(exponente ?? 0));
+}
+
+/** Lo que dice una cuenta: «Resultado: 1250.5», o por qué no hubo número («No se pudo calcular: «Menos» no es un número»). Lo usan el nodo y el historial. */
+export function textoDeCuenta(clave: string, m: MedidaDeCuenta): string {
+	const nombre = (id: Entrada) => operadorDe(clave)?.entradas.find((e) => e.id === id)?.etiqueta ?? id;
+	switch (m.motivo) {
+		case 'a_no_es_numero':
+			return `No se pudo calcular: «${nombre('a')}» no es un número`;
+		case 'b_no_es_numero':
+			return `No se pudo calcular: «${nombre('b')}» no es un número`;
+		case 'entre_cero':
+			return 'No se pudo calcular: no se puede dividir entre cero';
+		case 'demasiado_grande':
+			return 'No se pudo calcular: el resultado es demasiado grande';
+		default:
+			return `Resultado: ${m.valor ?? ''}`;
+	}
+}
+
+/**
+ * Las cuentas (NEX-647): `a` más, menos, por o entre `b`, o el `a` % de `b`. Los números se leen como en las comparaciones («$1,250.50», «1.250,50» y
+ * «1250.5» son el mismo; «15 %» es 15). Entregan un VALOR (`listo`, con el número como texto), no un veredicto: lo compara otra regla.
+ *
+ * El resultado lleva los decimales que la cuenta puede dar de verdad: sumar o restar montos con centavos da centavos, multiplicar suma los decimales
+ * de los dos (1.1 × 1.1 = 1.21) y el porcentaje dos más; solo dividir puede no acabar, y se corta en 10. Así el ruido de la computadora nunca llega a
+ * la siguiente regla: con millones, 627733.12 − 9340695.04 + 9340695.04 daba 627733.119999999 y «Igual a 627733.12» no pasaba.
+ *
+ * Sin alguna de las dos entradas no hay cuenta (`sin_valores`). Con una que no es un número, al dividir entre cero o con un resultado que no cabe,
+ * tampoco, y la `medida` dice por qué: no se inventa un número (como «Días entre fechas» con una fecha que no se entiende). La regla que lo esperaba
+ * se queda sin valores y el Resultado del proceso termina en «faltan datos».
+ */
+export function evaluarCuenta(clave: ClaveOperador, a: string, b: string): { estado: Estado; valor?: string; medida?: MedidaDeCuenta } {
+	if (!a.trim() || !b.trim()) return { estado: 'sin_valores' };
+	const x = aNumero(a);
+	const y = aNumero(b);
+	if (x === null) return { estado: 'sin_valores', medida: { motivo: 'a_no_es_numero' } };
+	if (y === null) return { estado: 'sin_valores', medida: { motivo: 'b_no_es_numero' } };
+	const dx = decimalesDe(x);
+	const dy = decimalesDe(y);
+	let r: number;
+	let decimales: number;
+	switch (clave) {
+		case 'sumar':
+			r = x + y;
+			decimales = Math.max(dx, dy);
+			break;
+		case 'restar':
+			r = x - y;
+			decimales = Math.max(dx, dy);
+			break;
+		case 'multiplicar':
+			r = x * y;
+			decimales = dx + dy;
+			break;
+		case 'dividir':
+			if (y === 0) return { estado: 'sin_valores', medida: { motivo: 'entre_cero' } };
+			r = x / y;
+			decimales = 10;
+			break;
+		case 'porcentaje':
+			r = (x * y) / 100;
+			decimales = dx + dy + 2;
+			break;
+		default:
+			return { estado: 'sin_conexion' };
+	}
+	if (!Number.isFinite(r) || Math.abs(r) >= TOPE_DE_CUENTA) return { estado: 'sin_valores', medida: { motivo: 'demasiado_grande' } };
+	const valor = numeroComoTexto(r, decimales);
+	return { estado: 'listo', valor, medida: { valor } };
+}
+
+/**
  * El veredicto de un operador LÓGICO a partir del de las reglas que le llegan (ya todas conectadas). Si alguna no tiene veredicto,
  * Y y O solo se atreven a decidir cuando lo que ya se sabe basta: un «no pasa» hunde a Y, un «pasa» salva a O.
  *
@@ -1255,6 +2139,11 @@ export function evaluarExistencia(ejemplo: string): Veredicto {
 	return hay === null ? 'sin_valores' : hay ? 'pasa' : 'no_pasa';
 }
 
+/** «Tiene valor» (NEX-643): pasa si el dato trae algo que no sean espacios. Vacío no es «sin valores»: es justo lo que la regla pregunta. */
+export function evaluarTieneValor(dato: string): Veredicto {
+	return dato.trim() ? 'pasa' : 'no_pasa';
+}
+
 /** Los elementos de una lista de ejemplo: uno por renglón, sin renglones vacíos. */
 export const lineasDeEjemplo = (texto: string): string[] =>
 	texto
@@ -1290,6 +2179,72 @@ export function evaluarLista(clave: ClaveOperador, familia: Familia, elementos: 
 }
 
 /**
+ * Lo que salió de un «Alguna fila coincide» (NEX-651) ya decidido: cuántas filas trae el grupo, con qué columnas se comparó (la de «Valor» y, si hay, la
+ * de «Y también») y la fila que importa: la que coincidió (pasa) o, si no pasa, la primera que coincidió en la primera columna pero no en la segunda,
+ * con lo que trae en ésa (`encontrado`, vacío si no trae nada).
+ */
+export type MedidaDeFilas = { total: number; columnas: string[]; fila?: number; encontrado?: string };
+
+/** Una columna con la que «Alguna fila coincide» compara: su nombre (para decirlo) y cómo se comparan sus valores. */
+export type ColumnaComparada = { nombre: string; familia: Familia };
+
+/**
+ * «Alguna fila coincide» (NEX-651): pasa si UNA MISMA fila trae, en cada columna elegida, el valor que le llega a su entrada. `filas` son las celdas de
+ * cada fila en el orden de `columnas`; `buscados`, los valores, en el mismo orden. Compara como «Igual a» (`sonIguales`, con su casilla). Sin filas o
+ * sin alguno de los valores, `sin_valores`; una celda vacía no coincide con nada.
+ */
+export function evaluarFilas(
+	filas: readonly (readonly string[])[],
+	columnas: readonly ColumnaComparada[],
+	buscados: readonly string[],
+	ignorarEscritura = false
+): { estado: Veredicto; medida?: MedidaDeFilas } {
+	if (filas.length === 0 || buscados.length === 0 || buscados.some((b) => !b.trim())) return { estado: 'sin_valores' };
+	const nombres = columnas.map((c) => c.nombre);
+	const coincide = (fila: readonly string[], k: number) => sonIguales(columnas[k].familia, fila[k] ?? '', buscados[k], ignorarEscritura);
+	const buena = filas.findIndex((f) => columnas.every((_, k) => coincide(f, k)));
+	if (buena !== -1) return { estado: 'pasa', medida: { total: filas.length, columnas: nombres, fila: buena + 1 } };
+	if (columnas.length > 1) {
+		const aMedias = filas.findIndex((f) => coincide(f, 0));
+		if (aMedias !== -1) {
+			return { estado: 'no_pasa', medida: { total: filas.length, columnas: nombres, fila: aMedias + 1, encontrado: (filas[aMedias][1] ?? '').trim() } };
+		}
+	}
+	return { estado: 'no_pasa', medida: { total: filas.length, columnas: nombres } };
+}
+
+/**
+ * Lo que dice un «Alguna fila coincide» ya decidido: «Pasa: la fila 1 de 2 tiene ese Nombre completo», «Pasa: la fila 2 de 2 coincide en Nombre completo
+ * y Parentesco», «No pasa: la fila 1 tiene ese Nombre completo, pero su Parentesco es «hijo»» (o «…pero no trae Parentesco») o «No pasa: ninguna de las
+ * 2 filas tiene ese Nombre completo». Con una sola fila dice «la única fila». Lo usan el nodo y el historial.
+ */
+export function textoDeFilas(estado: 'pasa' | 'no_pasa', m: MedidaDeFilas): string {
+	const [primera, segunda] = m.columnas;
+	const cual = (fila: number) => (m.total === 1 ? 'la única fila' : `la fila ${fila}`);
+	if (estado === 'pasa') {
+		const donde = m.total === 1 ? 'la única fila' : `la fila ${m.fila} de ${m.total}`;
+		return segunda ? `Pasa: ${donde} coincide en ${primera} y ${segunda}` : `Pasa: ${donde} tiene ese ${primera}`;
+	}
+	if (segunda && m.fila !== undefined) {
+		return m.encontrado
+			? `No pasa: ${cual(m.fila)} tiene ese ${primera}, pero su ${segunda} es «${m.encontrado}»`
+			: `No pasa: ${cual(m.fila)} tiene ese ${primera}, pero no trae ${segunda}`;
+	}
+	return m.total === 1 ? `No pasa: la única fila no tiene ese ${primera}` : `No pasa: ninguna de las ${m.total} filas tiene ese ${primera}`;
+}
+
+/**
+ * Las columnas del grupo que llega por un cable a «Filas» (NEX-651); `null` si lo que llega no son las filas de un grupo de un tipo documental. Solo las
+ * que se pueden comparar (con familia): las demás no se ofrecen en el nodo.
+ */
+export function columnasDeFilas(cable: Conexion | undefined, nodos: readonly NodoMinimo[], tipos: readonly TipoDocumentalGuardado[]): ColumnaDeFilas[] | null {
+	const origen = cable && nodos.find((n) => n.id === cable.source);
+	if (!cable || origen?.type !== NODO_TIPO) return null;
+	const salida = salidaDeCampo(tipos, (origen.data as DatosNodoTipo).tipoId, cable.sourceHandle ?? '');
+	return salida?.forma === 'filas' ? (salida.columnas ?? []).filter((c) => c.familia !== null) : null;
+}
+
+/**
  * Lo que entrega un nodo «Valor final» con los valores de ejemplo: `listo` (ya tiene su valor), `sin_valores` (está conectado pero falta el
  * ejemplo de un campo, o la regla de la que viene no lo tiene) o `sin_conexion` (no tiene nada conectado, o lo conectado ya no sirve).
  */
@@ -1311,7 +2266,23 @@ export type EvaluacionDeValorFinal = {
  * Con qué palabra terminaría el proceso con los valores de ejemplo. `condicion` es el veredicto de la regla conectada (`sin_conexion` si no hay
  * ninguna, o está incompleta) y `caso` y `texto` salen de él: pasa → `si`, no pasa → `no`, sin valores → `sin`; sin conexión no dice nada (`null`).
  */
-export type EvaluacionDelResultado = { condicion: Veredicto; caso: CasoDelResultado | null; texto: string | null };
+export type EvaluacionDelResultado = {
+	condicion: Veredicto;
+	/**
+	 * NEX-650 «BS-25»: el veredicto de la regla conectada a «Alerta»; `null` si esa entrada no tiene cable. Solo cuenta cuando la condición pasa: si
+	 * no pasa o faltan datos, manda la condición. Con la condición en «pasa», esta regla en «no pasa» o «sin valores» da el caso `alerta`, y con una
+	 * regla incompleta (`sin_conexion`) no se sabe cómo termina (`caso` null), igual que si la incompleta fuera la de la condición.
+	 */
+	alerta: Veredicto | null;
+	caso: CasoDelResultado | null;
+	texto: string | null;
+	/**
+	 * Por qué terminó así, en los nombres de las reglas (NEX-650: «Rechazada con motivo»): con `no`, las que no pasaron; con `sin`, las que se quedaron
+	 * sin datos; con `alerta`, las de la rama de «Alerta» que no pasaron (o sin datos). Se sigue el pasa / no pasa por Y, O e «Implica» hasta las
+	 * reglas que lo causaron; «No» se nombra a sí misma. Vacío con `si` (y sin caso). En el orden de los nodos, sin repetir.
+	 */
+	motivos: string[];
+};
 
 /** Lo que evaluó el lienzo: el estado de CADA regla y el valor de las que entregan uno, lo que entrega cada valor final y cómo termina el proceso. */
 export type Evaluacion = {
@@ -1328,6 +2299,22 @@ export type Evaluacion = {
 	llavesDeParecido: Record<string, string>;
 	/** Por cada «Antigüedad contra hoy» ya decidida: con qué hoy, máximo y unidad, y cuánto tiene la fecha (o por qué no se pudo medir). */
 	antiguedades: Record<string, MedidaDeAntiguedad>;
+	/** Por cada «Días entre fechas» (NEX-645) que ya recibió sus dos fechas: los días que contó, o cuál de las dos no se entiende. */
+	diasEntre: Record<string, MedidaDeDias>;
+	/** Por cada «Fechas con tolerancia» (NEX-646) ya decidida: con qué tolerancia y cuántos días hay entre las dos (o cuál no se entiende). */
+	tolerancias: Record<string, MedidaDeTolerancia>;
+	/** Por cada «Números con tolerancia» (NEX-648) ya decidida: con qué tolerancia y cuánto se aleja el valor de la referencia (o por qué no se midió). */
+	toleranciasNumericas: Record<string, MedidaDeToleranciaNumerica>;
+	/** Por cada «CLABE válida» (NEX-649) ya decidida: con qué verificador pasó, o por qué no (letras, cuántos dígitos, qué verificador le tocaba). */
+	clabes: Record<string, MedidaDeClabe>;
+	/** Por cada cuenta (NEX-647: Sumar, Restar, Multiplicar, Dividir, Porcentaje de) con sus dos números: lo que dio, o por qué no se pudo calcular. */
+	cuentas: Record<string, MedidaDeCuenta>;
+	/** Por cada «Alguna fila coincide» (NEX-651) ya decidido: cuántas filas, con qué columnas y qué fila coincidió (o cuál casi). */
+	filas: Record<string, MedidaDeFilas>;
+	/** «Consultar API» (2026-12-04): cómo salió cada nodo de consulta. */
+	consultas: Record<string, EvaluacionDeConsulta>;
+	/** Las consultas que algún nodo necesita y todavía no tienen respuesta (sin repetir): quien llama las pide y vuelve a evaluar. */
+	consultasPendientes: PedidoDeConsulta[];
 };
 
 /** Lo que el lienzo les ofrece a sus nodos por contexto (`CLAVE_VEREDICTOS`): lo evaluado para todo el grafo. */
@@ -1344,8 +2331,19 @@ export type EvaluadoDelLienzo = {
 	/** Olvida el fallo de un par (su llave) para que el lienzo lo vuelva a pedir. */
 	reintentarParecido(llave: string): void;
 	readonly antiguedades: Record<string, MedidaDeAntiguedad>;
+	readonly diasEntre: Record<string, MedidaDeDias>;
+	readonly tolerancias: Record<string, MedidaDeTolerancia>;
+	readonly toleranciasNumericas: Record<string, MedidaDeToleranciaNumerica>;
+	readonly clabes: Record<string, MedidaDeClabe>;
+	readonly cuentas: Record<string, MedidaDeCuenta>;
+	readonly filas: Record<string, MedidaDeFilas>;
 	/** La fecha de hoy con la que el lienzo prueba «Antigüedad contra hoy» mientras el nodo no traiga otra escrita. */
 	readonly hoy: string;
+	/** «Consultar API»: cómo salió cada nodo, las llaves que se están pidiendo AHORA, las que fallaron (con el porqué) y volver a pedir una. */
+	readonly consultas: Record<string, EvaluacionDeConsulta>;
+	readonly consultando: ReadonlySet<string>;
+	readonly erroresDeConsulta: Readonly<Record<string, string>>;
+	reintentarConsulta(llave: string): void;
 };
 
 /** Lo que llega a una entrada de un nodo: un campo, un valor fijo o la regla de la que viene. */
@@ -1366,8 +2364,46 @@ export function valoresFinalesRepetidos(nodos: readonly NodoMinimo[]): Set<strin
 }
 
 /**
+ * Las reglas que causaron un veredicto (NEX-650 «BS-25», el «motivo» del Resultado). Desde la regla `desde`, que salió `buscado` («no_pasa» o
+ * «sin_valores»), se baja por Y y O a las reglas que les llegan con ese mismo veredicto, y por un «Implica» que no pasa, a su consecuencia (la que no se
+ * cumplió). Cualquier otra regla (una comparación, «No») es la causa y se nombra. Si una Y u O no tiene de dónde bajar, se nombra ella. Devuelve los
+ * nombres (`nombreDeRegla`) en el orden de los nodos, sin repetir; vacío con otro veredicto o sin regla.
+ */
+export function causasDelVeredicto(
+	desde: string | null,
+	buscado: Veredicto,
+	nodos: readonly NodoMinimo[],
+	aristas: readonly Conexion[],
+	estados: Readonly<Record<string, Estado>>
+): string[] {
+	if (!desde || (buscado !== 'no_pasa' && buscado !== 'sin_valores')) return [];
+	const causas = new Set<string>();
+	const vistos = new Set<string>();
+	const esRegla = (id: string) => nodos.some((n) => n.id === id && operadorDelNodo(n));
+	const bajar = (id: string) => {
+		if (vistos.has(id)) return;
+		vistos.add(id);
+		const nodo = nodos.find((n) => n.id === id);
+		const def = nodo && operadorDelNodo(nodo);
+		if (!nodo || !def) return;
+		if (def.clave === 'y' || def.clave === 'o' || def.clave === 'implica') {
+			const puntos: string[] = def.clave === 'implica' && buscado === 'no_pasa' ? [def.entradas[1]?.id ?? ''] : def.entradas.map((e) => e.id);
+			const hijos = aristas.filter((a) => a.target === id && puntos.includes(a.targetHandle ?? '') && estados[a.source] === buscado && esRegla(a.source));
+			if (hijos.length) {
+				for (const a of hijos) bajar(a.source);
+				return;
+			}
+		}
+		causas.add(id);
+	};
+	bajar(desde);
+	return nodos.filter((n) => causas.has(n.id)).map((n) => nombreDeRegla(n.id, n.data as DatosNodoOperador));
+}
+
+/**
  * El estado de CADA operador del lienzo, siguiendo los cables: las comparaciones y las listas leen sus campos con sus valores de
- * ejemplo, los valores fijos y lo que entregan `Cantidad` y `Suma`; las lógicas leen a las reglas que les llegan.
+ * ejemplo, los valores fijos y lo que entregan `Cantidad`, `Suma`, `Días entre fechas` y las cuentas (NEX-647); las lógicas leen a las reglas que les
+ * llegan.
  *
  * `hoy` es la fecha contra la que se cuenta «Antigüedad contra hoy» cuando el nodo no trae una de ejemplo (`datos.hoy`): la del día en México, si no
  * se dice otra. Una ejecución no la pasa y así usa la del día en que corre (el dibujo guardado nunca trae `datos.hoy`).
@@ -1377,7 +2413,8 @@ export function evaluar(
 	aristas: readonly Conexion[],
 	tipos: readonly TipoDocumentalGuardado[],
 	medidos: Parecidos = {},
-	hoy: string = fechaDeHoy()
+	hoy: string = fechaDeHoy(),
+	respuestas: Consultas = {}
 ): Evaluacion {
 	const estados: Record<string, Estado> = {};
 	const valores: Record<string, string> = {};
@@ -1385,9 +2422,83 @@ export function evaluar(
 	const pendientes = new Map<string, { a: string; b: string }>();
 	const llavesDeParecido: Record<string, string> = {};
 	const antiguedades: Record<string, MedidaDeAntiguedad> = {};
+	const diasEntre: Record<string, MedidaDeDias> = {};
+	const tolerancias: Record<string, MedidaDeTolerancia> = {};
+	const toleranciasNumericas: Record<string, MedidaDeToleranciaNumerica> = {};
+	const clabes: Record<string, MedidaDeClabe> = {};
+	const cuentas: Record<string, MedidaDeCuenta> = {};
+	const filas: Record<string, MedidaDeFilas> = {};
+	const consultas: Record<string, EvaluacionDeConsulta> = {};
+	const consultasPendientes = new Map<string, PedidoDeConsulta>();
 
-	/** Lo que llega por una entrada: qué es, el texto de ejemplo y —si viene de otra regla— el estado de ésa. */
-	type Llega = { fuente: Fuente | null; muestra: string; estadoOrigen?: Estado };
+	/** Lo que entrega un nodo de consulta (y el estado que le pasa a quien lo lee), como el de una regla: `listo` con su dato o por qué no. */
+	const consultaDe = (id: string, enCurso: ReadonlySet<string>): EvaluacionDeConsulta => {
+		if (id in consultas) return consultas[id];
+		const nodo = nodos.find((n) => n.id === id);
+		if (!nodo || nodo.type !== NODO_CONSULTA) return { estado: 'sin_conexion' };
+		if (enCurso.has(id)) return { estado: 'sin_valores' };
+		const dentro = new Set(enCurso).add(id);
+		const datos = nodo.data as DatosNodoConsulta;
+		const guardar = (e: EvaluacionDeConsulta) => (consultas[id] = e);
+		if (!datos.conectorId || !datos.operacionId) return guardar({ estado: 'sin_conexion', motivo: 'Elige el conector y la operación.' });
+		const parametros: Record<string, string> = {};
+		let falta: string | null = null;
+		for (const p of parametrosDeConsulta(datos)) {
+			const handle = handleDeParametro(p.nombre);
+			const cable = aristas.find((a) => a.target === id && a.targetHandle === handle);
+			if (!cable) {
+				if (p.requerido) return guardar({ estado: 'sin_conexion', motivo: `Conecta el parámetro obligatorio «${p.nombre}».` });
+				continue;
+			}
+			const fuente = fuenteDeConexion(cable, nodos, tipos);
+			if (typeof fuente === 'string' || fuente.forma !== 'valor') return guardar({ estado: 'sin_conexion', motivo: `Lo conectado a «${p.nombre}» no es un valor.` });
+			const origen = nodos.find((n) => n.id === cable.source);
+			let valor = '';
+			if (origen?.type === NODO_CONSTANTE) valor = String((origen.data as DatosNodoConstante).valor ?? '');
+			else if (origen?.type === NODO_OPERADOR) {
+				const estado = de(origen.id, dentro);
+				if (estado === 'sin_conexion') return guardar({ estado: 'sin_conexion', motivo: `La regla conectada a «${p.nombre}» está incompleta.` });
+				valor = estado === 'listo' ? (valores[origen.id] ?? '') : '';
+			} else if (origen?.type === NODO_CONSULTA) {
+				const otra = consultaDe(origen.id, dentro);
+				if (otra.estado === 'sin_conexion') return guardar({ estado: 'sin_conexion', motivo: `La consulta conectada a «${p.nombre}» está incompleta.` });
+				valor = otra.valor ?? '';
+			} else valor = String(datos[handle as `p:${string}`] ?? '');
+			valor = valor.trim();
+			if (!valor) {
+				if (p.requerido) falta ??= p.nombre;
+				continue;
+			}
+			parametros[p.nombre] = valor;
+		}
+		if (falta !== null) return guardar({ estado: 'sin_valores', motivo: `Falta el valor de «${falta}».`, parametros });
+		const llave = llaveDeConsulta(datos.conectorId, datos.operacionId, parametros);
+		const respuesta = respuestas[llave];
+		if (!respuesta) {
+			consultasPendientes.set(llave, { llave, conectorId: datos.conectorId, operacionId: datos.operacionId, parametros });
+			return guardar({ estado: 'sin_valores', llave, parametros });
+		}
+		if (respuesta.estatus === null) return guardar({ estado: 'sin_valores', motivo: respuesta.error ?? 'La API no respondió.', llave, parametros, respuesta });
+		const campo = String(datos.campo ?? '').trim();
+		const valor = campo === CAMPO_ESTATUS ? String(respuesta.estatus) : valorEnRuta(respuesta.json, campo);
+		if (valor === null || !valor.trim()) {
+			const motivo = !respuesta.ok
+				? `La API respondió ${respuesta.estatus}${respuesta.error ? `: ${respuesta.error}` : ''}`
+				: respuesta.json === undefined || respuesta.json === null
+					? 'La respuesta no es JSON: elige «Código de respuesta» o revisa la operación.'
+					: campo
+						? `La respuesta no trae «${campo}».`
+						: 'La respuesta vino vacía.';
+			return guardar({ estado: 'sin_valores', motivo, llave, parametros, respuesta });
+		}
+		return guardar({ estado: 'listo', valor, llave, parametros, respuesta });
+	};
+
+	/**
+	 * Lo que llega por una entrada: qué es, el texto de ejemplo y —si viene de otra regla— el estado de ésa. `ausente`: una entrada opcional sin cable
+	 * («Y también» de «Alguna fila coincide», NEX-651), que no deja la regla incompleta.
+	 */
+	type Llega = { fuente: Fuente | null; muestra: string; estadoOrigen?: Estado; ausente?: true };
 
 	const de = (id: string, enCurso: ReadonlySet<string>): Estado => {
 		if (id in estados) return estados[id];
@@ -1401,11 +2512,12 @@ export function evaluar(
 
 		const cables = def.entradas.map((e) => aristas.find((a) => a.target === id && a.targetHandle === e.id));
 		let estado: Estado;
-		if (cables.some((c) => !c)) {
+		if (cables.some((c, i) => !c && !def.entradas[i].opcional)) {
 			estado = 'sin_conexion';
 		} else {
 			const llegan = def.entradas.map((e, i): Llega => {
-				const cable = cables[i] as Conexion;
+				const cable = cables[i];
+				if (!cable) return { fuente: null, muestra: '', ausente: true };
 				const origen = nodos.find((n) => n.id === cable.source);
 				const fuente = fuenteDeConexion(cable, nodos, tipos);
 				if (typeof fuente === 'string') return { fuente: null, muestra: '' };
@@ -1414,10 +2526,15 @@ export function evaluar(
 					const estadoOrigen = de(origen.id, dentro);
 					return { fuente, muestra: valores[origen.id] ?? '', estadoOrigen };
 				}
+				if (origen?.type === NODO_CONSULTA) {
+					// El dato de una consulta llega como el valor de una regla: «listo» con su valor, o lo que le falte.
+					const c = consultaDe(origen.id, dentro);
+					return { fuente, muestra: c.valor ?? '', estadoOrigen: c.estado };
+				}
 				return { fuente, muestra: String(datos[e.id] ?? '') };
 			});
 
-			if (llegan.some((l) => !l.fuente)) estado = 'sin_conexion';
+			if (llegan.some((l) => !l.fuente && !l.ausente)) estado = 'sin_conexion';
 			else if (llegan.some((l) => l.estadoOrigen === 'sin_conexion')) estado = 'sin_conexion';
 			else if (def.grupo === 'logico') {
 				estado = evaluarLogico(def.clave, llegan.map((l) => l.estadoOrigen as Veredicto));
@@ -1442,15 +2559,57 @@ export function evaluar(
 			} else if (def.clave === 'entre') {
 				const familia = (llegan[0].fuente as Fuente).familia;
 				estado = familia ? evaluarEntre(familia, llegan[0].muestra, llegan[1].muestra, llegan[2].muestra) : 'sin_conexion';
+			} else if (def.clave === 'tiene_valor') {
+				estado = evaluarTieneValor(llegan[0].muestra);
+			} else if (def.clave === 'clabe') {
+				const r = evaluarClabe(llegan[0].muestra);
+				estado = r.estado;
+				if (r.medida) clabes[id] = r.medida;
 			} else if (def.clave === 'antiguedad') {
 				const r = evaluarAntiguedad(llegan[0].muestra, maximoDeAntiguedad(datos), unidadDeAntiguedad(datos), typeof datos.hoy === 'string' ? datos.hoy : hoy);
 				estado = r.estado;
 				if (r.medida) antiguedades[id] = r.medida;
+			} else if (def.clave === 'dias_entre') {
+				// Entrega su número (como `Cantidad` y `Suma`): quien lo lea lo encuentra en `valores`.
+				const r = evaluarDiasEntre(llegan[0].muestra, llegan[1].muestra);
+				estado = r.estado;
+				if (r.valor !== undefined) valores[id] = r.valor;
+				if (r.medida) diasEntre[id] = r.medida;
+			} else if (def.clave === 'fechas_tolerancia') {
+				const r = evaluarFechasConTolerancia(llegan[0].muestra, llegan[1].muestra, toleranciaDeFechas(datos));
+				estado = r.estado;
+				if (r.medida) tolerancias[id] = r.medida;
+			} else if (def.clave === 'numeros_tolerancia') {
+				const r = evaluarNumerosConTolerancia(llegan[0].muestra, llegan[1].muestra, toleranciaDeNumeros(datos));
+				estado = r.estado;
+				if (r.medida) toleranciasNumericas[id] = r.medida;
+			} else if (def.grupo === 'calculo') {
+				// Las cuentas (NEX-647) entregan su número como «Días entre fechas»: quien lo lea lo encuentra en `valores`.
+				const r = evaluarCuenta(def.clave, llegan[0].muestra, llegan[1].muestra);
+				estado = r.estado;
+				if (r.valor !== undefined) valores[id] = r.valor;
+				if (r.medida) cuentas[id] = r.medida;
 			} else if (def.grupo === 'comparacion') {
 				const familia = (llegan[0].fuente as Fuente).familia;
 				estado = familia ? evaluarComparacion(def.clave, familia, llegan[0].muestra, llegan[1].muestra, ignoraEscritura(datos)) : 'sin_conexion';
 			} else if (def.grupo === 'documento') {
 				estado = evaluarExistencia(llegan[0].muestra);
+			} else if (def.clave === 'fila_coincide') {
+				// NEX-651: cada valor que llega se compara con SU columna (la elegida en el nodo), en la misma fila. «Y también» sin cable no cuenta.
+				const columnas = columnasDeFilas(cables[0], nodos, tipos);
+				const usadas = (['b', 'c'] as const).filter((_, k) => !llegan[k + 1].ausente);
+				const elegidas = usadas.map((e) => columnas?.find((c) => c.nombre === columnaDeFila(datos, e)));
+				if (!columnas || elegidas.some((c) => !c)) estado = 'sin_conexion';
+				else {
+					// Se compara como la columna; si la columna es texto, como lo que llega (una fecha escrita en un campo de texto sigue siendo esa fecha).
+					const comparadas = (elegidas as ColumnaDeFilas[]).map((c, k): ColumnaComparada => {
+						const delValor = llegan[k + 1].fuente?.familia ?? null;
+						return { nombre: c.nombre, familia: c.familia && c.familia !== 'texto' ? c.familia : (delValor ?? 'texto') };
+					});
+					const r = evaluarFilas(filasDeEjemplo(llegan[0].muestra), comparadas, usadas.map((_, k) => llegan[k + 1].muestra), ignoraEscritura(datos));
+					estado = r.estado;
+					if (r.medida) filas[id] = r.medida;
+				}
 			} else {
 				const familia = (llegan[0].fuente as Fuente).familia ?? 'texto';
 				const r = evaluarLista(def.clave, familia, lineasDeEjemplo(llegan[0].muestra), llegan[1]?.muestra ?? '');
@@ -1463,6 +2622,7 @@ export function evaluar(
 	};
 
 	for (const n of nodos) if (operadorDelNodo(n)) de(n.id, new Set());
+	for (const n of nodos) if (n.type === NODO_CONSULTA) consultaDe(n.id, new Set());
 
 	// Los nodos finales leen lo que ya se evaluó: no entregan nada a nadie, así que no hay dependencias entre ellos.
 	const cableDe = (id: string) => aristas.find((a) => a.target === id && a.targetHandle === ENTRADA_FINAL);
@@ -1473,10 +2633,15 @@ export function evaluar(
 		const fuente = cable ? fuenteDeConexion(cable, nodos, tipos) : null;
 		if (!cable || fuente === null || typeof fuente === 'string' || fuente.forma === 'filas' || fuente.forma === 'documento') return { estado: 'sin_conexion' };
 		const origen = nodos.find((o) => o.id === cable.source);
+		if (origen?.type === NODO_CONSULTA) {
+			const c = consultas[origen.id] ?? { estado: 'sin_conexion' };
+			if (c.estado === 'sin_conexion') return { estado: 'sin_conexion' };
+			return c.estado === 'listo' ? { estado: 'listo', valor: c.valor ?? '', forma: 'valor', familia: fuente.familia } : { estado: 'sin_valores', forma: 'valor', familia: fuente.familia };
+		}
 		if (origen?.type === NODO_OPERADOR) {
 			const estado = estados[origen.id] ?? 'sin_conexion';
 			if (estado === 'sin_conexion') return { estado };
-			// Lo que una regla entrega es un veredicto (pasa / no pasa) o, Cantidad y Suma, un número.
+			// Lo que una regla entrega es un veredicto (pasa / no pasa) o un número (Cantidad, Suma, Días entre fechas y las cuentas).
 			const forma = fuente.forma === 'veredicto' ? 'veredicto' : 'valor';
 			const familia = forma === 'veredicto' ? null : fuente.familia;
 			if (estado === 'sin_valores') return { estado, forma, familia };
@@ -1493,19 +2658,37 @@ export function evaluar(
 	const finales: Record<string, EvaluacionDeValorFinal> = {};
 	for (const n of nodos) if (n.type === NODO_VALOR_FINAL) finales[n.id] = valorFinal(n);
 
-	/** Con qué palabra termina el proceso: la de su nodo de resultado según el veredicto de la regla conectada. Con dos nodos (no debería haberlos), manda el primero. */
+	/**
+	 * Con qué palabra termina el proceso: la de su nodo de resultado según el veredicto de la regla conectada y, si la condición pasa, el de la regla de
+	 * «Alerta» (NEX-650). Con dos nodos (no debería haberlos), manda el primero.
+	 */
 	let resultado: EvaluacionDelResultado | null = null;
 	const nodoResultado = nodos.find((n) => n.type === NODO_RESULTADO);
 	if (nodoResultado) {
-		const cable = cableDe(nodoResultado.id);
-		const fuente = cable ? fuenteDeConexion(cable, nodos, tipos) : null;
-		const origen = cable && nodos.find((o) => o.id === cable.source);
-		const estado = origen && operadorDelNodo(origen) && fuente && typeof fuente !== 'string' && fuente.forma === 'veredicto' ? estados[origen.id] : undefined;
-		const condicion: Veredicto = estado === 'pasa' || estado === 'no_pasa' || estado === 'sin_valores' ? estado : 'sin_conexion';
-		const caso: CasoDelResultado | null = condicion === 'pasa' ? 'si' : condicion === 'no_pasa' ? 'no' : condicion === 'sin_valores' ? 'sin' : null;
-		resultado = { condicion, caso, texto: caso ? textosDelResultado(nodoResultado.data)[caso] : null };
+		/** La regla que llega a una entrada del Resultado y su veredicto (`sin_conexion` si no hay, o lo que llega no es el pasa / no pasa de una regla). */
+		const entradaDelResultado = (punto: string): { cable: Conexion | undefined; origen: string | null; veredicto: Veredicto } => {
+			const cable = aristas.find((a) => a.target === nodoResultado.id && a.targetHandle === punto);
+			const fuente = cable ? fuenteDeConexion(cable, nodos, tipos) : null;
+			const origen = cable && nodos.find((o) => o.id === cable.source);
+			const estado = origen && operadorDelNodo(origen) && fuente && typeof fuente !== 'string' && fuente.forma === 'veredicto' ? estados[origen.id] : undefined;
+			const veredicto: Veredicto = estado === 'pasa' || estado === 'no_pasa' || estado === 'sin_valores' ? estado : 'sin_conexion';
+			return { cable, origen: origen && veredicto !== 'sin_conexion' ? origen.id : null, veredicto };
+		};
+		const principal = entradaDelResultado(ENTRADA_FINAL);
+		const deAlerta = entradaDelResultado(ENTRADA_ALERTA);
+		const condicion = principal.veredicto;
+		const alerta: Veredicto | null = deAlerta.cable ? deAlerta.veredicto : null;
+		let caso: CasoDelResultado | null = condicion === 'pasa' ? 'si' : condicion === 'no_pasa' ? 'no' : condicion === 'sin_valores' ? 'sin' : null;
+		if (caso === 'si' && alerta !== null && alerta !== 'pasa') caso = alerta === 'sin_conexion' ? null : 'alerta';
+		const motivos =
+			caso === 'no' || caso === 'sin'
+				? causasDelVeredicto(principal.origen, condicion, nodos, aristas, estados)
+				: caso === 'alerta'
+					? causasDelVeredicto(deAlerta.origen, alerta as Veredicto, nodos, aristas, estados)
+					: [];
+		resultado = { condicion, alerta, caso, texto: caso ? textosDelResultado(nodoResultado.data)[caso] : null, motivos };
 	}
-	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades };
+	return { estados, valores, finales, resultado, parecidos, pendientes: [...pendientes.values()], llavesDeParecido, antiguedades, diasEntre, tolerancias, toleranciasNumericas, clabes, cuentas, filas, consultas, consultasPendientes: [...consultasPendientes.values()] };
 }
 
 // ── Guardar el dibujo y volver a abrirlo ─────────────────────────────────────
@@ -1513,9 +2696,9 @@ export function evaluar(
 /** Un nodo tal como se guarda: solo lo que el lienzo necesita (la librería le suma medidas y banderas de selección que no van). */
 export type NodoGuardado = {
 	id: string;
-	type: typeof NODO_TIPO | typeof NODO_OPERADOR | typeof NODO_CONSTANTE | typeof NODO_VALOR_FINAL | typeof NODO_RESULTADO;
+	type: typeof NODO_TIPO | typeof NODO_OPERADOR | typeof NODO_CONSTANTE | typeof NODO_VALOR_FINAL | typeof NODO_RESULTADO | typeof NODO_CONSULTA;
 	position: { x: number; y: number };
-	data: DatosNodoTipo | DatosNodoOperador | DatosNodoConstante | DatosNodoValorFinal | DatosNodoResultado;
+	data: DatosNodoTipo | DatosNodoOperador | DatosNodoConstante | DatosNodoValorFinal | DatosNodoResultado | DatosNodoConsulta;
 };
 /** Un cable tal como se guarda. */
 export type AristaGuardada = { id: string; source: string; sourceHandle: string | null; target: string; targetHandle: string | null };
@@ -1525,6 +2708,14 @@ type NodoDeLienzo = NodoMinimo & { position: { x: number; y: number } };
 
 /** Las posiciones se guardan sin decimales: medio píxel de arrastre no es un cambio que valga un «cambios sin guardar». */
 const entero = (n: number) => Math.round(n);
+
+/** Las columnas de un «Alguna fila coincide» (NEX-651) como se guardan y se abren: solo las elegidas, tal cual; ningún otro operador las lleva. */
+function columnasGuardadas(d: { operador?: unknown; columnaB?: unknown; columnaC?: unknown }): { columnaB?: string; columnaC?: string } {
+	if (d.operador !== 'fila_coincide') return {};
+	const b = columnaDeFila(d, 'b');
+	const c = columnaDeFila(d, 'c');
+	return { ...(b ? { columnaB: b } : {}), ...(c ? { columnaC: c } : {}) };
+}
 
 /**
  * El dibujo del lienzo como se guarda. Es DETERMINISTA —mismo lienzo, mismo resultado— porque de ahí sale la huella con la que se
@@ -1557,8 +2748,14 @@ export function serializarDibujo(nodes: readonly NodoDeLienzo[], edges: readonly
 					...(d.operador === 'parecido' ? { minimo: minimoDeParecido(d) } : {}),
 					// «Antigüedad contra hoy»: el máximo y su unidad son parte de la regla. Su `hoy` de ejemplo NO se guarda.
 					...(d.operador === 'antiguedad' ? { maximo: maximoDeAntiguedad(d), unidad: unidadDeAntiguedad(d) } : {}),
+					// «Fechas con tolerancia» (NEX-646): sus días de tolerancia son parte de la regla.
+					...(d.operador === 'fechas_tolerancia' ? { tolerancia: toleranciaDeFechas(d) } : {}),
+					// «Números con tolerancia» (NEX-648): su porcentaje de tolerancia, también.
+					...(d.operador === 'numeros_tolerancia' ? { tolerancia: toleranciaDeNumeros(d) } : {}),
 					// «Igual a» (NEX-579): su casilla, solo si está activada; apagada se guarda como siempre (y la huella de lo de antes no cambia).
 					...(ignoraEscritura(d) ? { ignorarEscritura: true } : {}),
+					// «Alguna fila coincide» (NEX-651): las columnas elegidas, solo las que tienen algo.
+					...columnasGuardadas(d),
 					// NEX-613: el nombre propio, solo si tiene algo (sin espacios de más): una regla sin nombre se guarda igual que antes.
 					...(nombrePropioDeRegla(d) ? { nombre: nombrePropioDeRegla(d) } : {})
 				}
@@ -1571,7 +2768,15 @@ export function serializarDibujo(nodes: readonly NodoDeLienzo[], edges: readonly
 			// El nombre se guarda sin espacios de más: «RFC » y «RFC» son el mismo nombre y escribirle un espacio no es un cambio por guardar.
 			nodos.push({ id: n.id, type: NODO_VALOR_FINAL, position, data: { nombre: (d.nombre ?? '').trim(), a: d.a ?? '' } });
 		} else if (n.type === NODO_RESULTADO) {
-			nodos.push({ id: n.id, type: NODO_RESULTADO, position, data: textosDelResultado(n.data as Partial<DatosNodoResultado>) });
+			const { si, no, sin, alerta } = textosDelResultado(n.data as Partial<DatosNodoResultado>);
+			// NEX-650: la palabra de «alerta» se guarda solo si la usa (su entrada tiene cable) o si se escribió otra que la de siempre; así un Resultado
+			// de antes, que no la tiene, se guarda exactamente igual (y su huella no cambia al abrirlo).
+			const usaAlerta = edges.some((e) => e.target === n.id && e.targetHandle === ENTRADA_ALERTA) || alerta !== TEXTOS_DEL_RESULTADO.alerta;
+			// HU 7 de HITL: las salidas que «Requieren decisión humana», solo si marca alguna (un Resultado sin marcas se guarda como antes).
+			const decidir = salidasPorDecidir((n.data as Partial<DatosNodoResultado>).decidir, usaAlerta);
+			nodos.push({ id: n.id, type: NODO_RESULTADO, position, data: { si, no, sin, ...(usaAlerta ? { alerta } : {}), ...(decidir.length ? { decidir } : {}) } });
+		} else if (n.type === NODO_CONSULTA) {
+			nodos.push({ id: n.id, type: NODO_CONSULTA, position, data: datosDeConsultaLimpios(n.data) });
 		}
 	}
 	const existentes = new Set(nodos.map((n) => n.id));
@@ -1585,6 +2790,30 @@ export function serializarDibujo(nodes: readonly NodoDeLienzo[], edges: readonly
 			targetHandle: e.targetHandle ?? null
 		}));
 	return { nodos, aristas };
+}
+
+/**
+ * Lo que se guarda (y se abre) de un nodo «Consultar API», siempre con las mismas llaves y en el mismo orden (la huella no debe cambiar por abrir y
+ * guardar): la foto del conector y la operación, sus parámetros, el dato que entrega y su clase, y los ejemplos de los parámetros (solo de los que
+ * tiene la operación).
+ */
+function datosDeConsultaLimpios(datos: Record<string, unknown>): DatosNodoConsulta {
+	const texto = (v: unknown) => (typeof v === 'string' ? v : '');
+	const parametros = parametrosDeConsulta(datos);
+	const limpio: DatosNodoConsulta = {
+		conectorId: texto(datos.conectorId),
+		conector: texto(datos.conector),
+		operacionId: texto(datos.operacionId),
+		operacion: texto(datos.operacion),
+		parametros,
+		campo: texto(datos.campo).trim(),
+		familia: esFamilia(datos.familia) ? datos.familia : 'texto'
+	};
+	for (const p of parametros) {
+		const clave = handleDeParametro(p.nombre) as `p:${string}`;
+		if (typeof datos[clave] === 'string' && datos[clave]) limpio[clave] = datos[clave] as string;
+	}
+	return limpio;
 }
 
 /** Lo que identifica a un dibujo: dos lienzos con la misma huella son el mismo. */
@@ -1605,6 +2834,7 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 	operadoresPuestos: number;
 	constantesPuestas: number;
 	valoresFinalesPuestos: number;
+	consultasPuestas: number;
 } {
 	const nodes: ReturnType<typeof hidratarDibujo>['nodes'] = [];
 	for (const n of Array.isArray(guardado.nodos) ? guardado.nodos : []) {
@@ -1631,7 +2861,10 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 					...(usaTerceraEntrada(n.data.operador) ? { c: typeof n.data.c === 'string' ? n.data.c : '' } : {}),
 					...(n.data.operador === 'parecido' ? { minimo: minimoDeParecido(n.data) } : {}),
 					...(n.data.operador === 'antiguedad' ? { maximo: maximoDeAntiguedad(n.data), unidad: unidadDeAntiguedad(n.data) } : {}),
+					...(n.data.operador === 'fechas_tolerancia' ? { tolerancia: toleranciaDeFechas(n.data) } : {}),
+					...(n.data.operador === 'numeros_tolerancia' ? { tolerancia: toleranciaDeNumeros(n.data) } : {}),
 					...(ignoraEscritura(n.data) ? { ignorarEscritura: true } : {}),
+					...columnasGuardadas(n.data),
 					// NEX-613: el nombre propio de la regla, si tiene.
 					...(nombrePropioDeRegla(n.data) ? { nombre: nombrePropioDeRegla(n.data) } : {})
 				}
@@ -1640,9 +2873,17 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 			nodes.push({ id: n.id, type: NODO_CONSTANTE, position, data: { familia: n.data.familia, valor: typeof n.data.valor === 'string' ? n.data.valor : '' } });
 		} else if (n.type === NODO_VALOR_FINAL) {
 			nodes.push({ id: n.id, type: NODO_VALOR_FINAL, position, data: { nombre: typeof n.data.nombre === 'string' ? n.data.nombre : '', a: typeof n.data.a === 'string' ? n.data.a : '' } });
+		} else if (n.type === NODO_CONSULTA) {
+			nodes.push({ id: n.id, type: NODO_CONSULTA, position, data: datosDeConsultaLimpios(n.data) });
 		} else if (n.type === NODO_RESULTADO && !nodes.some((o) => o.type === NODO_RESULTADO)) {
 			// Un proceso termina con UNA palabra: si lo guardado trae más de un nodo de resultado (a mano), solo se abre el primero.
-			nodes.push({ id: n.id, type: NODO_RESULTADO, position, data: textosDelResultado(n.data) });
+			const decidir = salidasPorDecidir((n.data as { decidir?: unknown }).decidir);
+			nodes.push({
+				id: n.id,
+				type: NODO_RESULTADO,
+				position,
+				data: { ...textosDelResultado(n.data as Partial<Record<CasoDelResultado, unknown>>), ...(decidir.length ? { decidir } : {}) }
+			});
 		}
 	}
 	const existentes = new Set(nodes.map((n) => n.id));
@@ -1667,6 +2908,7 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 	let operadoresPuestos = 0;
 	let constantesPuestas = 0;
 	let valoresFinalesPuestos = 0;
+	let consultasPuestas = 0;
 	for (const n of nodes) {
 		const op = n.type === NODO_OPERADOR ? /^operador-(\d+)$/.exec(n.id) : null;
 		if (op) operadoresPuestos = Math.max(operadoresPuestos, Number(op[1]));
@@ -1674,8 +2916,10 @@ export function hidratarDibujo(guardado: { nodos?: unknown; aristas?: unknown })
 		if (k) constantesPuestas = Math.max(constantesPuestas, Number(k[1]));
 		const vf = n.type === NODO_VALOR_FINAL ? /^valor-final-(\d+)$/.exec(n.id) : null;
 		if (vf) valoresFinalesPuestos = Math.max(valoresFinalesPuestos, Number(vf[1]));
+		const cq = n.type === NODO_CONSULTA ? /^consulta-(\d+)$/.exec(n.id) : null;
+		if (cq) consultasPuestas = Math.max(consultasPuestas, Number(cq[1]));
 	}
-	return { nodes, edges, operadoresPuestos, constantesPuestas, valoresFinalesPuestos };
+	return { nodes, edges, operadoresPuestos, constantesPuestas, valoresFinalesPuestos, consultasPuestas };
 }
 
 // ── Abrir, guardar y saber si hay cambios por guardar ────────────────────────

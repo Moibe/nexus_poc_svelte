@@ -19,14 +19,14 @@
  * (`historial`, y `historialFallo` si no se pudo leer). Lo ven todos los roles que ven el expediente, no solo quien organiza.
  */
 
-import { error } from '@sveltejs/kit';
+import { error, isRedirect } from '@sveltejs/kit';
 
 import type { ProcesoOfrecido } from '$lib/ejecuciones/ejecuciones';
-import type { DuplicadoDeTipo, ExpedienteConDocumentos } from '$lib/expedientes/expedientes';
+import { COOKIE_VISTA_DOCUMENTOS, vistaDeDocumentos, type DocumentoDescartado, type DuplicadoDeTipo, type ExpedienteConDocumentos } from '$lib/expedientes/expedientes';
 import { leerHistorialDeExpediente, leerProcesosOfrecidos } from '$lib/server/ejecuciones';
 import { leerDeNexus, listaDe } from '$lib/server/expediente';
 import { tenantDe } from '$lib/server/nexus';
-import { puedeOrganizar } from '$lib/usuarios/permisos';
+import { puedeDecidir, puedeOrganizar } from '$lib/usuarios/permisos';
 import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ cookies, locals, params, url }) => {
@@ -34,7 +34,27 @@ export const load: PageServerLoad = async ({ cookies, locals, params, url }) => 
 	const organiza = puedeOrganizar(locals.usuario);
 	// Las tres lecturas van juntas (no dependen una de otra) y con `Promise.all`: si el expediente no existe y esa lectura falla, las otras no quedan colgadas
 	// con un rechazo que nadie atiende.
-	const [cuerpo, ofrecidos, leido] = await Promise.all([
+	/**
+	 * Los tipos documentales ACTIVOS con su procesador (HU 4 de HITL, entrega 2): con ellos quien organiza elige otro tipo para un documento con
+	 * clasificación dudosa. Solo a quien organiza; si la lectura falla, ninguno (el detalle ofrece igual los tipos cercanos).
+	 */
+	async function tiposActivos(): Promise<{ id: string; nombre: string }[]> {
+		if (!organiza) return [];
+		try {
+			const tipos = listaDe<{ id: string; datos?: { estado?: string; nombre?: string; procesadorId?: string } }>(
+				await leerDeNexus(`/tipos-documentales/?tenant=${tenant}`, { cookies, url }, 'No se pudo leer.'),
+				'tipos'
+			);
+			return tipos
+				.filter((t) => t.datos?.estado === 'activo' && t.datos.procesadorId && t.datos.nombre?.trim())
+				.map((t) => ({ id: t.id, nombre: t.datos!.nombre!.trim() }))
+				.sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+		} catch (err) {
+			if (isRedirect(err)) throw err;
+			return [];
+		}
+	}
+	const [cuerpo, ofrecidos, leido, tipos] = await Promise.all([
 		leerDeNexus(
 			`/expedientes/${encodeURIComponent(params.id)}?tenant=${tenant}`,
 			{ cookies, url },
@@ -42,19 +62,27 @@ export const load: PageServerLoad = async ({ cookies, locals, params, url }) => 
 			'Ese expediente no existe.'
 		),
 		organiza ? leerProcesosOfrecidos(tenant, { cookies, url }) : Promise.resolve({ procesos: [] as ProcesoOfrecido[], fallo: false }),
-		leerHistorialDeExpediente(tenant, params.id, { cookies, url })
+		leerHistorialDeExpediente(tenant, params.id, { cookies, url }),
+		tiposActivos()
 	]);
 	if (typeof cuerpo?.id !== 'string') error(502, 'La respuesta del servidor no es válida.');
 	return {
 		expediente: {
 			...cuerpo,
 			documentos: listaDe(cuerpo, 'documentos'),
-			duplicados: listaDe<DuplicadoDeTipo>(cuerpo, 'duplicados')
+			duplicados: listaDe<DuplicadoDeTipo>(cuerpo, 'duplicados'),
+			// Los descartados (HU 4 de HITL, NEX-621): fuera de la lista y de las cuentas, con quién y cuándo; se pueden devolver. Un servidor anterior no los manda.
+			descartados: listaDe<DocumentoDescartado>(cuerpo, 'descartados')
 		} as unknown as ExpedienteConDocumentos,
 		puedeOrganizar: organiza,
+		// HU 7 de HITL: decidir el resultado final de una ejecución (Administrador, Supervisor y Analista).
+		puedeDecidir: puedeDecidir(locals.usuario),
+		tiposActivos: tipos,
 		procesos: ofrecidos.procesos,
 		procesosFallo: ofrecidos.fallo,
 		historial: leido.historial,
-		historialFallo: leido.fallo
+		historialFallo: leido.fallo,
+		// Lista o mosaico de los documentos (2026-12-08): se lee aquí, así la página llega pintada en la que se eligió, sin destello de la otra.
+		vistaDocumentos: vistaDeDocumentos(cookies.get(COOKIE_VISTA_DOCUMENTOS))
 	};
 };

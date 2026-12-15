@@ -17,6 +17,13 @@
 	 * reinicia solo cuando CAMBIA lo de arriba (la ejecución más reciente o el total), que es cuando se ejecutó algo.
 	 *
 	 * NEX-612: con `?ejecucion=<id>` en la dirección (el «Abrir» de un renglón de la búsqueda), esa ejecución se abre al cargar la página.
+	 *
+	 * Desde el 2026-12-04 (Moibe: las tres pestañas del expediente) vive en la pestaña «Ejecuciones» y ahí se monta SIEMPRE: sin ejecuciones dice «Todavía no
+	 * hay ejecuciones», en vez de dejar la pestaña en blanco. Elegir otra pestaña quita `?ejecucion=` de la dirección, y si el mismo enlace vuelve a traerla,
+	 * la ejecución se abre otra vez.
+	 *
+	 * HU 7 de HITL (NEX-624): una ejecución decidida por una persona enseña el resultado FINAL, con «Decidido manualmente» y el original tachado al lado
+	 * (en el título, quién, cuándo y por qué); una que espera decisión dice «Por decidir».
 	 */
 	import { untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -25,18 +32,36 @@
 
 	import EjecucionModal from '$lib/components/ejecuciones/EjecucionModal.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
-	import { CLASE_DEL_CASO, fechaYHora, type EjecucionCompleta, type EjecucionResumen, type Historial } from '$lib/ejecuciones/ejecuciones';
+	import {
+		CLASE_DEL_CASO,
+		DECIDIDO_MANUALMENTE,
+		cuantosSinRevisar,
+		resultadoFinal,
+		fechaYHora,
+		textoDeDesactualizada,
+		type AccionesDeEjecucion,
+		type EjecucionCompleta,
+		type EjecucionResumen,
+		type Historial
+	} from '$lib/ejecuciones/ejecuciones';
+	import type { DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 
 	let {
 		expedienteId,
 		historial,
-		fallo = false
+		fallo = false,
+		documentos,
+		acciones
 	}: {
 		expedienteId: string;
 		/** Las primeras ejecuciones de este expediente, como las lee el servidor. */
 		historial: Historial;
 		/** No se pudo leer el historial: se dice, en vez de afirmar que no hay ejecuciones. */
 		fallo?: boolean;
+		/** HU 5 de HITL: los documentos de ahora, para que el detalle diga cómo está cada falta. */
+		documentos?: DocumentoDeExpediente[];
+		/** HU 5 de HITL: solo quien organiza (cargar, revisar y ejecutar de nuevo desde el detalle). */
+		acciones?: AccionesDeEjecucion;
 	} = $props();
 
 	const COLUMNAS = ['Fecha de ejecución', 'Proceso', 'Resultado'];
@@ -106,20 +131,25 @@
 	let abiertaDeLaDireccion: string | null = null;
 	$effect(() => {
 		const id = page.url.searchParams.get('ejecucion');
-		if (!id || !/^ejecucion-[0-9a-f]{32}$/.test(id) || id === abiertaDeLaDireccion) return;
+		// Sin `?ejecucion=` (se eligió otra pestaña) se olvida la que se abrió: si el mismo enlace la trae de nuevo, se vuelve a abrir.
+		if (!id) {
+			abiertaDeLaDireccion = null;
+			return;
+		}
+		if (!/^ejecucion-[0-9a-f]{32}$/.test(id) || id === abiertaDeLaDireccion) return;
 		abiertaDeLaDireccion = id;
 		untrack(() => void abrir(id));
 	});
 </script>
 
-<section id="historial-ejecuciones" class="mt-6 scroll-mt-4 rounded-lg border border-border bg-background px-4 py-3" data-testid="historial-seccion" aria-labelledby="titulo-historial-ejecuciones">
+<section id="historial-ejecuciones" class="mt-3 scroll-mt-4 rounded-lg border border-border bg-background px-4 py-3" data-testid="historial-seccion" aria-labelledby="titulo-historial-ejecuciones">
 	<div class="flex items-center gap-3">
 		<span class="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-primary" aria-hidden="true">
 			<History class="size-4" />
 		</span>
 		<h3 id="titulo-historial-ejecuciones" class="text-sm font-medium text-foreground">Historial de ejecuciones</h3>
 		{#if historial.total > 0}
-			<span class="text-xs text-muted-foreground" data-testid="historial-total">{historial.total} {historial.total === 1 ? 'ejecución' : 'ejecuciones'}</span>
+			<span class="shrink-0 text-xs whitespace-nowrap text-muted-foreground" data-testid="historial-total">{historial.total} {historial.total === 1 ? 'ejecución' : 'ejecuciones'}</span>
 		{/if}
 	</div>
 
@@ -146,11 +176,13 @@
 					</tr>
 				{:else}
 					{#each filas as e (e.id)}
+						{@const final = resultadoFinal(e)}
 						<tr
 							class="cursor-pointer border-b border-border transition-colors last:border-0 hover:bg-muted/50"
 							data-testid="fila-ejecucion"
 							data-ejecucion-id={e.id}
-							data-caso={e.resultado.caso}
+							data-caso={final.caso}
+							data-original={e.resultado.caso}
 							data-estado={e.estado}
 							onclick={() => abrir(e.id)}
 						>
@@ -173,8 +205,31 @@
 								{/if}
 							</td>
 							<td class="py-3 pr-4" data-testid="celda-resultado">
-								<span class="inline-block max-w-full truncate rounded-md px-2 py-0.5 text-xs font-medium align-middle {CLASE_DEL_CASO[e.resultado.caso]}" title={e.resultado.texto}>{e.resultado.texto}</span>
-								{#if e.estado === 'incompleta'}<span class="ml-1.5 text-xs text-muted-foreground">Incompleta</span>{/if}
+								<span class="inline-block max-w-full truncate rounded-md px-2 py-0.5 text-xs font-medium align-middle {CLASE_DEL_CASO[final.caso]}" title={final.texto} data-testid="historial-palabra">{final.texto}</span>
+								{#if e.decision}
+									<!-- HU 7 de HITL: el original, tachado; quién, cuándo y por qué, en el título. -->
+									<span class="ml-1.5 text-xs text-muted-foreground line-through" title="Resultado original" data-testid="historial-original">{e.decision.original.texto}</span>
+								{:else if e.estado === 'incompleta'}<span class="ml-1.5 text-xs text-muted-foreground">Incompleta</span>{/if}
+								<!-- HU 6 de HITL: se hizo con documentos sin revisar, o ya no refleja el expediente. HU 7: decidida o por decidir. -->
+								{#if e.sinRevisar || e.desactualizada || e.decision || e.porDecidir}
+									<span class="mt-1 flex flex-wrap gap-1.5">
+										{#if e.decision}
+											<span
+												class="rounded bg-primary/5 px-1.5 py-0.5 text-[11px] font-medium text-primary ring-1 ring-primary/30 ring-inset dark:bg-primary/15 dark:ring-primary/50"
+												title={`${e.decision.tipo === 'cuestionamiento' ? 'Cuestionado' : 'Decidido'} por ${e.decision.por.nombre ?? 'alguien'} el ${fechaYHora(e.decision.en)}: ${e.decision.justificacion}`}
+												data-testid="historial-decidido">{DECIDIDO_MANUALMENTE}</span
+											>
+										{:else if e.porDecidir}
+											<span class="rounded bg-primary/5 px-1.5 py-0.5 text-[11px] font-medium text-primary ring-1 ring-primary/30 ring-inset dark:bg-primary/15 dark:ring-primary/50" title="Terminó en una salida que requiere decisión humana" data-testid="historial-por-decidir">Por decidir</span>
+										{/if}
+										{#if e.sinRevisar}
+											<span class="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800 ring-1 ring-amber-200 ring-inset dark:bg-amber-950 dark:text-amber-200 dark:ring-amber-900" title={`Se ejecutó con ${cuantosSinRevisar(e.sinRevisar)}.`} data-testid="historial-sin-revisar">{`Con ${e.sinRevisar} sin revisar`}</span>
+										{/if}
+										{#if e.desactualizada}
+											<span class="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200 ring-inset dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-700" title={textoDeDesactualizada(e.desactualizada)} data-testid="historial-desactualizada">Desactualizada</span>
+										{/if}
+									</span>
+								{/if}
 							</td>
 						</tr>
 					{/each}
@@ -194,4 +249,4 @@
 	{/if}
 </section>
 
-<EjecucionModal bind:abierto={modalAbierto} ejecucion={modalEjecucion} error={modalError} />
+<EjecucionModal bind:abierto={modalAbierto} ejecucion={modalEjecucion} error={modalError} {documentos} {acciones} alEjecutarDeNuevo={(nueva) => (modalEjecucion = nueva)} />

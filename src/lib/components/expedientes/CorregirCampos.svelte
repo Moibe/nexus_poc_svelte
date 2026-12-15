@@ -14,11 +14,20 @@
 	 *     abre en esa página en otra pestaña;
 	 *   · «Motivo» del diseño es por qué se pide revisar; el motivo de la CORRECCIÓN (opcional) se agrega con «Agregar motivo»;
 	 *   · la lista de pendientes se fija al abrir: un campo recién corregido se queda en su lugar con su palomita en vez de brincar a «Otros campos».
+	 *
+	 * «Está bien» (HU 3 de HITL, NEX-620, 2026-12-14): en un campo que pide revisión, si el valor es correcto se da por bueno sin cambiarlo (también uno sin
+	 * valor: el documento no lo trae). No es una corrección; queda quién y cuándo. Escribir otro valor cambia el botón por «Guardar». Cuando ya no queda
+	 * ninguno por revisar, el servidor da el documento por «Revisado».
+	 *
+	 * Con el documento ya «Revisado» (`revisado`; 2026-12-14, Moibe: «que deje de decir «por revisar» cuando ya está Revisado»), nada se presenta como
+	 * pendiente: los campos que pedían revisión siguen arriba, con «Pedía revisión» en vez de «Motivo» y sin el aviso ámbar ni «Está bien» (marcar el
+	 * documento ya dio por buenos sus datos). Se pueden seguir corrigiendo; «Reabrir» los vuelve a poner en duda.
 	 */
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+	import ScanSearch from '@lucide/svelte/icons/scan-search';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -28,6 +37,7 @@
 		nombreDeCampo,
 		problemaDeCorreccion,
 		quienCorrigio,
+		quienDijoEstaBien,
 		revisionDeCampos,
 		umbralDe,
 		type Campo
@@ -37,8 +47,17 @@
 		documentoId,
 		campos,
 		alCorregir,
+		alVerEnDocumento,
+		rutaVista = null,
+		revisado = false,
 		cambiosSinGuardar = $bindable(0)
 	}: {
+		/** El documento ya está «Revisado»: nada se presenta como pendiente (ver el docstring). */
+		revisado?: boolean;
+		/** Si viene, «Ver en el documento» abre el original a un lado con la zona del campo resaltada (en vez de abrirlo en otra pestaña). */
+		alVerEnDocumento?: (campo: Campo) => void;
+		/** El campo que se está viendo en el original, para marcar su enlace. */
+		rutaVista?: string | null;
 		documentoId: string;
 		campos: Campo[];
 		/** El campo como quedó, para que el detalle lo enseñe ya corregido. */
@@ -47,7 +66,7 @@
 		cambiosSinGuardar?: number;
 	} = $props();
 
-	type Borrador = { valor: string; motivo: string; conMotivo: boolean; estado: 'quieto' | 'guardando' | 'guardado'; error: string };
+	type Borrador = { valor: string; motivo: string; conMotivo: boolean; estado: 'quieto' | 'guardando' | 'guardado' | 'confirmando'; error: string };
 	let borradores = $state<Record<string, Borrador>>({});
 
 	// Qué se pidió revisar, fijado la primera vez que llegan los campos de ESTE documento (ver el docstring).
@@ -67,6 +86,8 @@
 	});
 	const pendientes = $derived(campos.filter((c) => c.ruta in rutasPendientes));
 	const demas = $derived(campos.filter((c) => !(c.ruta in rutasPendientes)));
+	/** Los que pedían revisión y ya se resolvieron (corregidos o «Está bien»): sin pendientes, el aviso lo dice así y no «todos traen buena confianza». */
+	const yaResueltos = $derived(campos.filter((c) => c.pideRevision && c.revision).length);
 
 	const sucio = (c: Campo) => {
 		const b = borradores[c.ruta];
@@ -115,6 +136,36 @@
 		}
 	}
 
+	/** «Está bien»: da por bueno el valor vigente del campo, sin cambiarlo (HU 3 de HITL). */
+	async function confirmar(c: Campo) {
+		const b = borradores[c.ruta];
+		if (!b || b.estado === 'guardando' || b.estado === 'confirmando') return;
+		b.estado = 'confirmando';
+		b.error = '';
+		try {
+			const r = await fetch(`/api/documentos/${encodeURIComponent(documentoId)}/datos/confirmaciones`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ ruta: c.ruta })
+			});
+			const cuerpo = await r.json().catch(() => null);
+			b.estado = 'quieto';
+			if (!r.ok || !cuerpo || typeof cuerpo.ruta !== 'string') {
+				b.error =
+					r.status === 403
+						? 'Tu rol puede ver los datos, pero no revisarlos.'
+						: r.status === 409
+							? 'Este campo ya no pide revisión.'
+							: (cuerpo?.mensaje ?? 'No se pudo guardar. Intenta de nuevo.');
+				return;
+			}
+			alCorregir(cuerpo as Campo);
+		} catch {
+			b.estado = 'quieto';
+			b.error = 'No se pudo guardar. Revisa tu conexión e intenta de nuevo.';
+		}
+	}
+
 	/** «Guardar y cerrar»: guarda, uno por uno, todo lo que tenga algo escrito sin guardar. Devuelve cuántos guardó y si alguno falló. */
 	export async function guardarTodo(): Promise<{ guardados: number; fallidos: number }> {
 		let guardados = 0;
@@ -149,9 +200,11 @@
 			{#if motivoRevision}
 				<div class="mb-3 grid grid-cols-2 gap-3" data-testid="campo-corregir-motivo">
 					<div class="border-r border-border pr-3">
-						<p class="text-xs text-muted-foreground">Motivo</p>
+						<p class="text-xs text-muted-foreground">{revisado ? 'Pedía revisión' : 'Motivo'}</p>
 						<p class="mt-0.5 flex items-center gap-1.5 text-sm text-foreground">
-							<TriangleAlert class="size-3.5 shrink-0 fill-amber-300 text-amber-600 dark:fill-amber-400/30 dark:text-amber-300" aria-hidden="true" />
+							{#if !revisado}
+								<TriangleAlert class="size-3.5 shrink-0 fill-amber-300 text-amber-600 dark:fill-amber-400/30 dark:text-amber-300" aria-hidden="true" />
+							{/if}
 							{motivoRevision}
 						</p>
 					</div>
@@ -191,7 +244,31 @@
 						<BadgeCheck class="size-4" aria-hidden="true" />
 						<span class="sr-only">Corrección guardada</span>
 					</span>
+				{:else if motivoRevision && !cambio && c.revision?.como === 'esta_bien'}
+					<!-- HU 3 de HITL: ya se dio por bueno. -->
+					<span
+						class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-sm font-medium text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+						data-testid="campo-esta-bien-hecho"
+					>
+						<BadgeCheck class="size-4" aria-hidden="true" />
+						Está bien
+					</span>
 				{:else}
+					{#if motivoRevision && !cambio && !c.revision && !revisado}
+						<!-- HU 3 de HITL: el valor (o su ausencia) es correcto; no cambia nada. -->
+						<Button
+							type="button"
+							variant="outline"
+							class="h-9 shrink-0 gap-1.5 px-3"
+							disabled={b.estado === 'confirmando'}
+							title={c.valor === null || c.valor === '' ? 'El documento no trae este dato: dejarlo vacío' : 'El valor leído es correcto: dejarlo como está'}
+							data-testid="campo-esta-bien"
+							onclick={() => confirmar(c)}
+						>
+							{#if b.estado === 'confirmando'}<LoaderCircle class="size-4 animate-spin" />{:else}<BadgeCheck class="size-4" />{/if}
+							Está bien
+						</Button>
+					{/if}
 					<Button
 						type="button"
 						class="h-9 shrink-0 px-4"
@@ -223,7 +300,19 @@
 						Agregar motivo
 					</button>
 				{/if}
-				{#if c.pagina}
+				{#if c.pagina && alVerEnDocumento}
+					<!-- HU 1 y 3 de HITL (2026-12-11): abre el original a un lado, con la zona de donde salió el valor resaltada. -->
+					<button
+						type="button"
+						class="inline-flex items-center gap-1 hover:text-foreground {rutaVista === c.ruta ? 'font-medium text-amber-700 dark:text-amber-300' : 'text-muted-foreground'}"
+						aria-pressed={rutaVista === c.ruta}
+						data-testid="campo-corregir-ver"
+						onclick={() => alVerEnDocumento(c)}
+					>
+						Ver en el documento · pág. {c.pagina}
+						<ScanSearch class="size-3" aria-hidden="true" />
+					</button>
+				{:else if c.pagina}
 					<a
 						href={`/api/documentos/${encodeURIComponent(documentoId)}/abrir?pagina=${c.pagina}`}
 						target="_blank"
@@ -241,6 +330,9 @@
 					{quienCorrigio(c)}{c.valorExtraido && c.valorExtraido !== c.valor ? ` · la extracción leyó «${c.valorExtraido}»` : ''}
 				</p>
 			{/if}
+			{#if quienDijoEstaBien(c)}
+				<p class="mt-1 text-xs text-muted-foreground" data-testid="campo-esta-bien-quien">{quienDijoEstaBien(c)}</p>
+			{/if}
 		</div>
 	</section>
 	{/if}
@@ -250,9 +342,13 @@
 	{#if campos.length === 0}
 		<p class="py-10 text-center text-sm text-muted-foreground">Este documento todavía no tiene datos extraídos que revisar.</p>
 	{:else}
-		<p class="mt-3 text-xs leading-relaxed text-muted-foreground">
-			Confirma que el valor extraído sea correcto. En caso de detectar diferencias o errores, actualiza el contenido con la información correspondiente del
-			documento.
+		<p class="mt-3 text-xs leading-relaxed text-muted-foreground" data-testid="corregir-campos-intro">
+			{#if revisado}
+				Este documento ya está revisado. Si algún valor está mal, todavía puedes corregirlo.
+			{:else}
+				Confirma que el valor extraído sea correcto con «Está bien». En caso de detectar diferencias o errores, actualiza el contenido con la información
+				correspondiente del documento.
+			{/if}
 		</p>
 
 		{#if pendientes.length > 0}
@@ -264,7 +360,9 @@
 		{:else}
 			<p class="mt-3 flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-foreground dark:bg-muted/20" data-testid="sin-pendientes">
 				<BadgeCheck class="size-4 shrink-0 text-green-600 dark:text-green-400" aria-hidden="true" />
-				Ningún campo pide revisión: todos traen valor con buena confianza.
+				{yaResueltos > 0
+					? 'Ningún campo queda por revisar: lo que pedía revisión ya se corrigió o se dio por bueno.'
+					: 'Ningún campo pide revisión: todos traen valor con buena confianza.'}
 			</p>
 		{/if}
 

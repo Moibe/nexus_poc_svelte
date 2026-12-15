@@ -11,7 +11,7 @@
  * Sin dependencias de Svelte (solo `expedientes.ts` y `types/ine.ts`, ambos puros) para poder probarlo suelto con `node --experimental-strip-types`.
  */
 import type { Informe } from '$lib/documentos/descargar';
-import { fechaCorta, formatearTamano, formatoDe, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
+import { fechaCorta, formatearTamano, formatoDe, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 import { calidadDe } from '$lib/types/ine';
 
 export type Campo = {
@@ -34,7 +34,30 @@ export type Campo = {
 	motivoCorreccion?: string | null;
 	/** El «Umbral de confianza» del campo en su tipo documental (paso 3), 0-100; sin él (servidores de antes, campos sin umbral) se usa {@link CONFIANZA_PARA_REVISAR}. */
 	umbral?: number | null;
+	/** De qué parte del documento salió el valor (HU 1 de HITL, NEX-618): la página y la caja de su línea, en fracciones 0-1 desde la esquina superior izquierda. */
+	zona?: ZonaDeCampo | null;
+	/**
+	 * HU 3 de HITL (NEX-620): por qué pide revisión según lo que LEYÓ la extracción (`sin_valor`, `confianza_baja`) o `null` si no la pide; y, si ya
+	 * se revisó desde la última reapertura del documento, cómo (corregido o «Está bien»), cuándo y quién. Pendiente = lo primero sin lo segundo. Los
+	 * servidores de antes no mandan ninguno de los dos (`undefined`): entonces se decide como antes, con el valor y la confianza.
+	 */
+	pideRevision?: MotivoDeRevision | null;
+	revision?: RevisionDeCampo | null;
 };
+
+export type MotivoDeRevision = 'sin_valor' | 'confianza_baja';
+export type RevisionDeCampo = { como: 'corregido' | 'esta_bien'; en: string | null; porNombre: string | null };
+
+export type ZonaDeCampo = { pagina: number; x: number; y: number; ancho: number; alto: number };
+
+/** La zona de un campo si es usable: página entera ≥ 1 y una caja con área dentro de la página. Lo demás, `null`. */
+export function zonaDe(c: Pick<Campo, 'zona'> | null | undefined): ZonaDeCampo | null {
+	const z = c?.zona;
+	if (!z || !Number.isInteger(z.pagina) || z.pagina < 1) return null;
+	const n = [z.x, z.y, z.ancho, z.alto];
+	if (!n.every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1) || z.ancho <= 0 || z.alto <= 0) return null;
+	return z;
+}
 
 // ── Revisar y corregir (HU073, 2026-11-26) ──────────────────────────────────────────────────────────────────────────────
 
@@ -57,12 +80,24 @@ export type CampoPorRevisar = { campo: Campo; motivo: string };
  * Qué campos pedirle a la persona que revise y cuáles no. Pendiente: el que no trae valor (con su motivo: «No apareció», «Ilegible»…) o el que lo trae con
  * confianza menor a su umbral ({@link umbralDe}: «Confianza insuficiente»). Uno ya corregido a mano ya lo revisó alguien: va con los demás. El orden es
  * el del documento.
+ *
+ * Con un servidor de la HU 3 de HITL lo decide él (`pideRevision` y `revision`): así cuentan el «Está bien» y la reapertura del documento (tras
+ * reabrir, un campo ya corregido vuelve a pedir revisión, con su valor corregido).
  */
 export function revisionDeCampos(campos: Campo[] | null | undefined): { pendientes: CampoPorRevisar[]; demas: Campo[] } {
 	const pendientes: CampoPorRevisar[] = [];
 	const demas: Campo[] = [];
 	for (const c of Array.isArray(campos) ? campos : []) {
 		if (!c || typeof c.ruta !== 'string') continue;
+		if (c.pideRevision !== undefined) {
+			if (c.pideRevision && !c.revision)
+				pendientes.push({
+					campo: c,
+					motivo: c.pideRevision === 'sin_valor' ? (MOTIVOS_SIN_VALOR[c.motivoSinValor ?? ''] ?? 'Sin valor') : 'Confianza insuficiente'
+				});
+			else demas.push(c);
+			continue;
+		}
 		const sinValor = c.valor === null || c.valor === undefined || c.valor === '';
 		if (!c.corregido && sinValor) pendientes.push({ campo: c, motivo: MOTIVOS_SIN_VALOR[c.motivoSinValor ?? ''] ?? 'Sin valor' });
 		else if (!c.corregido && typeof c.confianza === 'number' && c.confianza < umbralDe(c)) pendientes.push({ campo: c, motivo: 'Confianza insuficiente' });
@@ -96,6 +131,45 @@ export function quienCorrigio(c: Pick<Campo, 'corregido' | 'corregidoEn' | 'corr
 	return `${quien}${cuando}${motivo}`;
 }
 
+/** «Está bien según Dora Delta el 14/12/2026 · 10:20 h» (HU 3 de HITL), o `null` si lo último que lo revisó no fue un «Está bien». */
+export function quienDijoEstaBien(c: Pick<Campo, 'revision'>): string | null {
+	if (c.revision?.como !== 'esta_bien') return null;
+	const quien = c.revision.porNombre ? `según ${c.revision.porNombre}` : '';
+	const cuando = c.revision.en ? `el ${fechaHoraDe(c.revision.en)}` : '';
+	return ['Está bien', quien, cuando].filter(Boolean).join(' ');
+}
+
+/** Un renglón del historial de la revisión del documento (HU 3 de HITL: «conserva el historial de lo anterior»). */
+export type EventoDeRevision = {
+	accion: 'verificado' | 'reabierto' | 'corregido' | 'esta_bien';
+	en: string | null;
+	porNombre: string | null;
+	campo: string | null;
+	valor: string | null;
+	motivo: string | null;
+	/** En «verificado»: cuántos campos pedían revisión cuando se marcó. */
+	pedia: number | null;
+};
+
+/** El historial en palabras: «Dora Delta reabrió el documento», «corrigió Curp: «LORA850315…»», «dijo que Vigencia está bien (sin valor)». */
+export function textoDeEvento(e: EventoDeRevision): string {
+	const quien = e.porNombre ?? 'Alguien';
+	const campo = e.campo ? nombreDeCampo(e.campo) : '';
+	const valor = e.valor === null || e.valor === '' ? 'sin valor' : `«${e.valor}»`;
+	switch (e.accion) {
+		case 'verificado':
+			return `${quien} marcó el documento como revisado${e.pedia ? ` (${e.pedia === 1 ? 'pedía revisar 1 campo' : `pedían revisión ${e.pedia} campos`})` : ''}`;
+		case 'reabierto':
+			return `${quien} reabrió el documento`;
+		case 'corregido':
+			return `${quien} corrigió ${campo}: ${valor}${e.motivo?.trim() ? ` (${e.motivo.trim()})` : ''}`;
+		case 'esta_bien':
+			return `${quien} dijo que ${campo} está bien (${valor})`;
+		default:
+			return quien;
+	}
+}
+
 /** Una corrección a mano de la extracción anterior que NO pasó a la vigente (NEX-614), con su motivo. */
 export type CorreccionSinTrasladar = { ruta: string; valor: string | null; motivo: string; deExtraccion?: string | null };
 
@@ -119,6 +193,9 @@ export type Datos = {
 	campos: Campo[];
 	/** NEX-614: lo corregido a mano que no pasó a la extracción vigente. Los servidores de antes no lo mandan. */
 	correccionesSinTrasladar?: CorreccionSinTrasladar[];
+	/** HU 3 de HITL: el estado del documento (el mismo de las listas) y lo que ha pasado con su revisión. Los servidores de antes no los mandan. */
+	verificacion?: VerificacionDeDocumento | null;
+	historialRevision?: EventoDeRevision[];
 };
 
 /**
@@ -193,7 +270,8 @@ function filaDeCampo(c: Campo): { etiqueta: string; valor: string } {
 	if (c.corregido && c.valorExtraido && c.valorExtraido !== c.valor) partes.push(`la extracción dice: ${c.valorExtraido}`);
 	if (c.confianza !== null && c.confianza !== undefined) {
 		const cal = calidadDe(c.confianza);
-		partes.push(`${c.confianza.toFixed(2)} %${cal ? ` · ${cal}` : ''}`);
+		// El umbral del campo va junto a su confianza (HU 1 de HITL, NEX-618): es contra lo que se juzga si pide revisión.
+		partes.push(`${c.confianza.toFixed(2)} %${cal ? ` · ${cal}` : ''} · umbral ${umbralDe(c)} %`);
 	}
 	if (c.valorCrudo && c.valorCrudo !== c.valor) partes.push(`leído como: ${c.valorCrudo}`);
 	if (c.pagina !== null && c.pagina !== undefined) partes.push(`pág. ${c.pagina}`);

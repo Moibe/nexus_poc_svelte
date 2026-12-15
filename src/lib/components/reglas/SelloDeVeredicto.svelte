@@ -14,7 +14,8 @@
 	import Check from '@lucide/svelte/icons/check';
 	import X from '@lucide/svelte/icons/x';
 
-	let { tipo, chico = false }: { tipo: 'pasa' | 'no_pasa' | 'sin_dato'; chico?: boolean } = $props();
+	// NEX-650 «BS-25»: `alerta` — círculo naranja con un «!» blanco: el Resultado se cumplió, pero con alerta.
+	let { tipo, chico = false }: { tipo: 'pasa' | 'no_pasa' | 'sin_dato' | 'alerta'; chico?: boolean } = $props();
 </script>
 
 <span
@@ -25,12 +26,16 @@
 		? 'bg-green-600 text-yellow-300'
 		: tipo === 'no_pasa'
 			? 'bg-red-600 text-white'
-			: 'bg-slate-500 text-white'}"
+			: tipo === 'alerta'
+				? 'bg-orange-500 text-white'
+				: 'bg-slate-500 text-white'}"
 >
 	{#if tipo === 'pasa'}
 		<Check class={chico ? 'size-2.5' : 'size-4'} strokeWidth={4} />
 	{:else if tipo === 'no_pasa'}
 		<X class={chico ? 'size-2.5' : 'size-4'} strokeWidth={4} />
+	{:else if tipo === 'alerta'}
+		<span class="leading-none font-extrabold {chico ? 'text-[10px]' : 'text-sm'}">!</span>
 	{:else}
 		<span class="leading-none font-extrabold {chico ? 'text-[10px]' : 'text-sm'}">?</span>
 	{/if}

@@ -4,16 +4,26 @@
 	 * (`OPERADORES`):
 	 *
 	 *   · de COMPARACIÓN (igual, distinto, contiene, parecido, mayor, menor y sus «o igual», entre): sus entradas reciben VALORES: un campo de
-	 *     un documento, un valor fijo, o el número que entrega `Cantidad` o `Suma`. Dan pasa / no pasa. «Entre» tiene tres (Valor, Desde, Hasta).
-	 *   · de FECHAS («Antigüedad contra hoy», 2026-11-10): recibe una fecha; su máximo y su unidad («3 meses») se eligen en el nodo, y el «hoy» con
-	 *     que se prueba también se escribe ahí (al ejecutar, es el día de la ejecución).
+	 *     un documento, un valor fijo, o el número que entrega `Cantidad`, `Suma`, `Días entre fechas` o una cuenta. Dan pasa / no pasa. «Entre»
+	 *     tiene tres (Valor, Desde, Hasta). «Números con tolerancia» (NEX-648, 2026-12-10) pasa si el valor se aleja de la referencia, como máximo,
+	 *     el porcentaje de «Tolerancia» que se escribe en el nodo (de ella: ±5 % de 100 es de 95 a 105).
+	 *   · CUENTAS (NEX-647, 2026-12-10: Sumar, Restar, Multiplicar, Dividir y «Porcentaje de»): reciben dos números y entregan el que sale, para que
+	 *     lo compare otra regla o entre a otra cuenta. Si no hay número (una entrada que no lo es, dividir entre cero) lo dicen.
+	 *   · de FECHAS: «Antigüedad contra hoy» (2026-11-10) recibe una fecha; su máximo y su unidad («3 meses») se eligen en el nodo, y el «hoy» con
+	 *     que se prueba también se escribe ahí (al ejecutar, es el día de la ejecución). «Días entre fechas» (NEX-645, 2026-12-10) recibe dos
+	 *     («Desde» y «Hasta») y no da pasa / no pasa: entrega el número de días que hay de una a otra, para que otra regla lo compare. «Fechas con
+	 *     tolerancia» (NEX-646, 2026-12-10) recibe dos y pasa si coinciden o se llevan, como máximo, los días de «Tolerancia» que se escriben en el nodo.
 	 *   · de LISTAS (cantidad, suma, alguno, todos, unicos): reciben una LISTA (un campo «1 a N» o una columna de un grupo que se repite;
-	 *     «Cantidad» también las filas de un grupo). `Cantidad` y `Suma` entregan un número; los demás, pasa / no pasa.
+	 *     «Cantidad» también las filas de un grupo). `Cantidad` y `Suma` entregan un número; los demás, pasa / no pasa. «Alguna fila coincide»
+	 *     (NEX-651, 2026-12-10) recibe el GRUPO entero y uno o dos valores; bajo cada valor se elige con qué columna se compara, y pasa si una misma
+	 *     fila los trae. Sus filas de ejemplo se escriben una por renglón, con las columnas separadas por « | ».
 	 *   · LÓGICOS (Y, O, No, Implica): sus entradas reciben el pasa / no pasa de OTRAS reglas. Así se encadenan. «Implica» tiene una
 	 *     entrada «Si (condición)» y otra «Entonces (debe pasar)»; pasa también cuando la condición no se cumple, y el nodo lo dice
 	 *     (si no, una regla que «pasa» cuando la regla de entrada no pasa parece un error).
 	 *   · «Existe documento»: su entrada recibe el DOCUMENTO entero (el rombo de un tipo documental) y dice si el expediente lo trae.
 	 *     Su ejemplo no es un texto sino una elección: el expediente de ejemplo SÍ o NO trae el documento.
+	 *   · «CLABE válida» (NEX-649, 2026-12-10): recibe un texto y pasa si es una CLABE de 18 dígitos con su dígito verificador correcto; si no, dice
+	 *     por qué (trae una letra, le faltan o le sobran dígitos, o qué verificador le tocaba).
 	 *
 	 * Como el lienzo todavía no corre sobre un expediente de verdad, cada entrada que viene de un CAMPO trae una cajita de VALOR DE
 	 * EJEMPLO (si es una lista, un área con un elemento por renglón): se escribe lo que traería el campo y el nodo dice qué daría la
@@ -39,8 +49,12 @@
 		SALIDA_RESULTADO,
 		TEXTO_IGNORAR_ESCRITURA,
 		TOPE_MAXIMO_ANTIGUEDAD,
+		TOPE_TOLERANCIA_FECHAS,
 		UNIDADES_DE_TIEMPO,
+		SEPARADOR_DE_COLUMNAS,
+		columnaDeFila,
 		esNumero,
+		filasDeEjemplo,
 		ignoraEscritura,
 		lineasDeEjemplo,
 		maximoDeAntiguedad,
@@ -50,7 +64,16 @@
 		reglasRepetidas,
 		tipoDeRegla,
 		textoDeAntiguedad,
+		textoDeClabe,
+		textoDeCuenta,
+		textoDeDiasEntre,
+		textoDeFilas,
 		textoDeParecido,
+		textoDeTolerancia,
+		textoDeToleranciaNumerica,
+		leerToleranciaDeNumeros,
+		toleranciaDeFechas,
+		toleranciaDeNumeros,
 		unidadDeAntiguedad,
 		type DatosNodoOperador,
 		type EvaluadoDelLienzo,
@@ -72,7 +95,12 @@
 	const estado = $derived<Estado>(evaluado.todos[id] ?? 'sin_conexion');
 	const valorDeSalida = $derived(evaluado.valores[id]);
 	const esLogico = $derived(def?.grupo === 'logico');
-	const esDocumento = $derived(def?.grupo === 'documento');
+	// «Existe documento» recibe el documento entero. «Tiene valor» (NEX-643) es del mismo grupo de la paleta pero recibe un dato: no es «de documento».
+	const esDocumento = $derived(def?.entradas.some((e) => e.acepta === 'documento') ?? false);
+	const esTieneValor = $derived(def?.clave === 'tiene_valor');
+	// «CLABE válida» (NEX-649): no tiene nada que configurar; lo que revisó (o por qué no pasa) llega por el contexto.
+	const esClabe = $derived(def?.clave === 'clabe');
+	const medidaDeClabe = $derived(evaluado.clabes?.[id]);
 	const entregaValor = $derived(def?.salida === 'valor');
 
 	// «Parecido a» (2026-11-10): el mínimo vive en el nodo; el porcentaje lo mide la IA y llega por el contexto del lienzo.
@@ -111,9 +139,76 @@
 		else maximoEscrito = String(maximo);
 	}
 
+	// «Días entre fechas» (NEX-645): no tiene nada propio que configurar. Lo que contó (o cuál de sus dos fechas no se entiende) llega por el contexto.
+	const esDiasEntre = $derived(def?.clave === 'dias_entre');
+	const medidaDeDias = $derived(evaluado.diasEntre?.[id]);
+
+	// «Fechas con tolerancia» (NEX-646): los días de tolerancia viven en el nodo y se guardan con la regla, como el máximo de la antigüedad.
+	const esTolerancia = $derived(def?.clave === 'fechas_tolerancia');
+	const tolerancia = $derived(toleranciaDeFechas(data));
+	const medidaDeTolerancia = $derived(evaluado.tolerancias?.[id]);
+	let toleranciaEscrita = $state('');
+	$effect(() => {
+		toleranciaEscrita = String(tolerancia);
+	});
+	/** Se guarda al salir de la caja (o con Enter) si son solo cifras, de 0 a 9999; vacía o con otra cosa vuelve a la que tenía (vacía NO es 0). */
+	function fijarTolerancia() {
+		const escrito = toleranciaEscrita.trim();
+		const n = Number(escrito);
+		if (/^\d{1,4}$/.test(escrito) && n <= TOPE_TOLERANCIA_FECHAS) {
+			updateNodeData(id, { tolerancia: n });
+			toleranciaEscrita = String(n);
+		} else toleranciaEscrita = String(tolerancia);
+	}
+
+	// «Números con tolerancia» (NEX-648): el porcentaje de tolerancia vive en el nodo y se guarda con la regla, como los días de las fechas.
+	const esToleranciaNumerica = $derived(def?.clave === 'numeros_tolerancia');
+	const porcentajeDeTolerancia = $derived(toleranciaDeNumeros(data));
+	const medidaDeToleranciaNumerica = $derived(evaluado.toleranciasNumericas?.[id]);
+	let porcentajeEscrito = $state('');
+	$effect(() => {
+		porcentajeEscrito = String(porcentajeDeTolerancia);
+	});
+	/** Se guarda al salir de la caja (o con Enter) si es un porcentaje de 0 a 100 con dos decimales como mucho («2.5», «2,5», «5 %»); si no, vuelve al que tenía. */
+	function fijarPorcentaje() {
+		const n = leerToleranciaDeNumeros(porcentajeEscrito);
+		if (n !== null) {
+			updateNodeData(id, { tolerancia: n });
+			porcentajeEscrito = String(n);
+		} else porcentajeEscrito = String(porcentajeDeTolerancia);
+	}
+
+	// Las cuentas (NEX-647: Sumar, Restar, Multiplicar, Dividir, Porcentaje de): no tienen nada propio que configurar. Lo que dieron —o por qué no se
+	// pudo calcular: una entrada que no es número, dividir entre cero— llega por el contexto.
+	const esCuenta = $derived(def?.grupo === 'calculo');
+	const medidaDeCuenta = $derived(evaluado.cuentas?.[id]);
+	/** ¿Alguna entrada viene de otra regla que todavía no tiene su número? Entonces no hay nada que escribir aquí: falta lo de aquélla. */
+	const esperaOtraRegla = $derived(
+		(def?.entradas ?? []).some((e) => {
+			const o = origenDe(e.id);
+			return o?.clase === 'regla' && o.estado !== 'listo';
+		})
+	);
+
 	// «Igual a» (NEX-579): la casilla «Ignorar mayúsculas, acentos, guiones y espacios» vive en el nodo y se guarda con la regla.
 	const esIgual = $derived(def?.clave === 'igual');
 	const ignorar = $derived(ignoraEscritura(data));
+
+	// «Alguna fila coincide» (NEX-651): recibe el grupo entero en «Filas» y, bajo «Valor» e «Y también», se elige con qué columna se compara cada uno.
+	// Las columnas salen del grupo conectado (las que se pueden comparar). Lleva la misma casilla que «Igual a». Lo que encontró llega por el contexto.
+	const esFilas = $derived(def?.clave === 'fila_coincide');
+	const medidaDeFilas = $derived(evaluado.filas?.[id]);
+	const columnasDisponibles = $derived.by(() => {
+		const o = origenDe('a');
+		return o?.clase === 'campo' && o.salida.forma === 'filas' ? (o.salida.columnas ?? []).filter((c) => c.familia !== null) : [];
+	});
+	const llevaTambien = $derived(esFilas && origenDe('c') !== null);
+	/** ¿La columna elegida para `entrada` es una del grupo conectado? Una que ya no está (se renombró en la biblioteca) es como no haber elegido. */
+	const columnaValida = (entrada: 'b' | 'c') => columnasDisponibles.some((c) => c.nombre === columnaDeFila(data, entrada));
+	/** Lo que sugiere la caja de las filas de ejemplo: las columnas en el orden en que se escriben («Nombre completo | Parentesco»). */
+	const ayudaDeFilas = $derived(
+		`Una fila por renglón: ${columnaDeFila(data, 'b') || 'Valor'}${llevaTambien ? ` ${SEPARADOR_DE_COLUMNAS} ${columnaDeFila(data, 'c') || 'Y también'}` : ''}`
+	);
 
 	/** El renglón de una lista de ejemplo que no es número, cuando la regla suma: se avisa en vez de dejar un «sin valores» mudo. */
 	function lineaQueNoEsNumero(): string | null {
@@ -129,6 +224,10 @@
 			case 'pasa': {
 				if (esParecido && medida) return textoDeParecido('pasa', medida);
 				if (esAntiguedad && medidaDeAntiguedad) return textoDeAntiguedad('pasa', medidaDeAntiguedad);
+				if (esTolerancia && medidaDeTolerancia) return textoDeTolerancia('pasa', medidaDeTolerancia);
+				if (esToleranciaNumerica && medidaDeToleranciaNumerica) return textoDeToleranciaNumerica('pasa', medidaDeToleranciaNumerica);
+				if (esClabe && medidaDeClabe) return textoDeClabe(medidaDeClabe);
+				if (esFilas && medidaDeFilas) return textoDeFilas('pasa', medidaDeFilas);
 				// «Implica» pasa de dos maneras: porque se cumple lo que exige, o porque la condición no se cumple y no hay nada que
 				// exigir. Se dice cuál, porque lo segundo —pasar cuando la regla de entrada no pasa— parece un error.
 				const condicion = def.textoPasaSinCondicion ? origenDe('a') : null;
@@ -136,12 +235,35 @@
 			}
 			case 'no_pasa':
 				if (esAntiguedad && medidaDeAntiguedad) return textoDeAntiguedad('no_pasa', medidaDeAntiguedad);
+				if (esTolerancia && medidaDeTolerancia) return textoDeTolerancia('no_pasa', medidaDeTolerancia);
+				if (esToleranciaNumerica && medidaDeToleranciaNumerica) return textoDeToleranciaNumerica('no_pasa', medidaDeToleranciaNumerica);
+				if (esClabe && medidaDeClabe) return textoDeClabe(medidaDeClabe);
+				if (esFilas && medidaDeFilas) return textoDeFilas('no_pasa', medidaDeFilas);
 				return esParecido && medida ? textoDeParecido('no_pasa', medida) : def.textoNoPasa;
 			case 'listo':
+				// «Días entre fechas» dice su número con la unidad y, si sale 0 o negativo, por qué («Hasta» es anterior a «Desde»).
+				if (esDiasEntre && medidaDeDias) return textoDeDiasEntre(medidaDeDias);
+				if (esCuenta && medidaDeCuenta) return textoDeCuenta(def.clave, medidaDeCuenta);
 				return `Resultado: ${valorDeSalida ?? ''}`;
 			case 'sin_valores': {
 				if (esLogico) return 'Falta el veredicto de alguna regla';
+				// Una cuenta sin número dice por qué: una entrada que no es número, dividir entre cero, o que lo de otra regla todavía no llega.
+				if (esCuenta) {
+					if (medidaDeCuenta?.motivo) return textoDeCuenta(def.clave, medidaDeCuenta);
+					return esperaOtraRegla ? 'Todavía no llega el número de la regla conectada' : 'Escribe un número de ejemplo en cada entrada';
+				}
+				// Con las dos fechas puestas y sin número, es que una no se entiende (o no existe, como el 31 de abril): se dice cuál.
+				if (esDiasEntre) return medidaDeDias?.motivo ? textoDeDiasEntre(medidaDeDias) : 'Escribe una fecha de ejemplo en cada entrada';
+				if (esTolerancia) return 'Escribe una fecha de ejemplo en cada entrada';
+				if (esToleranciaNumerica) return esperaOtraRegla ? 'Todavía no llega el número de la regla conectada' : 'Escribe un número de ejemplo en cada entrada';
 				if (esDocumento) return 'Elige si el expediente de ejemplo trae el documento';
+				// Vacío ya es «No pasa»: aquí solo se llega si el dato viene de una regla o una consulta que todavía no lo tiene.
+				if (esTieneValor) return 'Todavía no llega el dato de lo conectado';
+				if (esClabe) return esperaOtraRegla ? 'Todavía no llega el dato de lo conectado' : 'Escribe una CLABE de ejemplo';
+				if (esFilas) {
+					if (filasDeEjemplo(String(data.a ?? '')).length === 0) return 'Escribe las filas de ejemplo (una por renglón)';
+					return esperaOtraRegla ? 'Todavía no llega el dato de lo conectado' : 'Escribe un valor de ejemplo';
+				}
 				if (esParecido && midiendoElPar) return 'Midiendo el parecido con IA…';
 				if (esParecido && errorDelPar) return errorDelPar;
 				if (esAntiguedad) return hoyDeEjemplo.trim() ? 'Escribe una fecha de ejemplo' : 'Escribe la fecha de hoy con la que quieres probar';
@@ -153,8 +275,18 @@
 			default:
 				if (esDocumento) return 'Conecta el documento de un tipo documental';
 				if (esLogico) return def.entradas.length === 1 ? 'Conecta una regla' : 'Conecta una regla a cada entrada';
+				if (esFilas) {
+					if (!origenDe('a') || !origenDe('b')) return 'Conecta las filas de un grupo y un valor';
+					if (!columnaValida('b')) return 'Elige la columna de «Valor»';
+					if (llevaTambien && !columnaValida('c')) return 'Elige la columna de «Y también»';
+					return 'Conecta las filas de un grupo y un valor';
+				}
 				if (def.grupo === 'lista') return def.entradas.length === 1 ? 'Conecta una lista' : 'Conecta una lista y un valor';
 				if (esAntiguedad) return 'Conecta un campo de fecha o un valor fijo';
+				if (esDiasEntre || esTolerancia) return 'Conecta un campo de fecha o un valor fijo a cada entrada';
+				if (esCuenta) return 'Conecta un número a cada entrada: un campo, un valor fijo u otra cuenta';
+				if (esTieneValor) return 'Conecta el campo que debe venir lleno';
+				if (esClabe) return 'Conecta el campo de la CLABE o un valor fijo';
 				return 'Conecta un campo o un valor fijo a cada entrada';
 		}
 	});
@@ -216,17 +348,50 @@
 		{#each def.entradas as entrada (entrada.id)}
 			<div class="relative border-b border-border px-3 py-2.5" data-testid="entrada-operador" data-entrada={entrada.id}>
 				<Handle type="target" position={Position.Left} id={entrada.id} />
-				<p class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{entrada.etiqueta}</p>
+				<p class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+					{entrada.etiqueta}{#if entrada.opcional}{' '}<span class="font-normal normal-case">(opcional)</span>{/if}
+				</p>
 				<OrigenDeEntrada
 					{entrada}
 					origen={origenDe(entrada.id)}
 					ejemplo={String(data[entrada.id] ?? '')}
 					alEscribir={(texto) => updateNodeData(id, { [entrada.id]: texto })}
+					sinOrigen={esFilas && entrada.id === 'c' ? 'Opcional: otro valor que deba estar en la misma fila' : undefined}
+					ayudaDeFilas={esFilas && entrada.id === 'a' ? ayudaDeFilas : undefined}
 				/>
+				{#if esFilas && (entrada.id === 'b' || (entrada.id === 'c' && llevaTambien))}
+					<!-- NEX-651: con qué columna del grupo se compara este valor. Sin grupo conectado no hay columnas que ofrecer; una elegida que ya no está
+					     en el grupo se sigue enseñando (así se ve por qué la regla quedó incompleta). -->
+					{@const llave = entrada.id === 'b' ? 'columnaB' : 'columnaC'}
+					{@const elegida = columnaDeFila(data, entrada.id)}
+					<label class="mt-2 block text-[11px] text-muted-foreground" for="columna-{id}-{entrada.id}">En la columna</label>
+					<select
+						id="columna-{id}-{entrada.id}"
+						data-testid="columna-de-fila"
+						data-columna-de={entrada.id}
+						value={elegida}
+						disabled={columnasDisponibles.length === 0}
+						class="nodrag nowheel mt-1 h-8 w-full rounded-md border border-border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-60"
+						onchange={(e) => updateNodeData(id, { [llave]: e.currentTarget.value })}
+						onkeydown={(e) => e.stopPropagation()}
+					>
+						{#if columnasDisponibles.length === 0}
+							<option value={elegida}>{elegida || 'Conecta primero las filas de un grupo'}</option>
+						{:else}
+							<option value="">Elige una columna…</option>
+							{#each columnasDisponibles as c (c.nombre)}
+								<option value={c.nombre}>{c.nombre}</option>
+							{/each}
+							{#if elegida && !columnaValida(entrada.id)}
+								<option value={elegida}>{elegida} (ya no está en el grupo)</option>
+							{/if}
+						{/if}
+					</select>
+				{/if}
 			</div>
 		{/each}
 
-		{#if esIgual}
+		{#if esIgual || esFilas}
 			<!-- NEX-579: apagada (lo de siempre), los textos se comparan sin mayúsculas ni espacios de más; activada, además sin acentos, guiones ni
 			     ningún espacio: «ABC-123-D» = «abc123d». Números, fechas y sí/no ya se comparan por lo que valen y no cambian. -->
 			<div class="border-b border-border px-3 py-2.5" data-testid="igual-ignorar-escritura" data-activa={ignorar}>
@@ -322,6 +487,63 @@
 			</div>
 		{/if}
 
+		{#if esTolerancia}
+			<!-- «Fechas con tolerancia» (NEX-646): los días que pueden llevarse las dos fechas. Son parte de la regla (no llevan punto de entrada) y se
+			     guardan con ella. Con 0, solo pasa el mismo día. -->
+			<div class="border-b border-border px-3 py-2.5" data-testid="tolerancia-fechas">
+				<label class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase" for="tolerancia-{id}">Tolerancia</label>
+				<div class="mt-1.5 flex items-center gap-2">
+					<input
+						id="tolerancia-{id}"
+						type="text"
+						maxlength="4"
+						inputmode="numeric"
+						autocomplete="off"
+						data-testid="tolerancia-fechas-valor"
+						aria-describedby="tolerancia-{id}-unidad"
+						class="nodrag nowheel h-8 w-20 rounded-md border border-border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary"
+						bind:value={toleranciaEscrita}
+						onblur={fijarTolerancia}
+						onkeydown={(e) => {
+							e.stopPropagation();
+							if (e.key === 'Enter') fijarTolerancia();
+						}}
+					/>
+					<span id="tolerancia-{id}-unidad" class="text-xs text-muted-foreground" data-testid="tolerancia-fechas-unidad"
+						>{tolerancia === 1 ? 'día' : 'días'}, antes o después</span
+					>
+				</div>
+			</div>
+		{/if}
+
+		{#if esToleranciaNumerica}
+			<!-- «Números con tolerancia» (NEX-648): cuánto puede alejarse el valor de la referencia, en porcentaje de ella. Es parte de la regla (no lleva
+			     punto de entrada) y se guarda con ella. Con 0, solo pasa el mismo número. -->
+			<div class="border-b border-border px-3 py-2.5" data-testid="tolerancia-numeros">
+				<label class="text-[11px] font-medium tracking-wide text-muted-foreground uppercase" for="tolerancia-numeros-{id}">Tolerancia</label>
+				<div class="mt-1.5 flex items-center gap-2">
+					<span class="text-xs text-muted-foreground" aria-hidden="true">±</span>
+					<input
+						id="tolerancia-numeros-{id}"
+						type="text"
+						maxlength="8"
+						inputmode="decimal"
+						autocomplete="off"
+						data-testid="tolerancia-numeros-valor"
+						aria-describedby="tolerancia-numeros-{id}-unidad"
+						class="nodrag nowheel h-8 w-20 rounded-md border border-border bg-background px-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary"
+						bind:value={porcentajeEscrito}
+						onblur={fijarPorcentaje}
+						onkeydown={(e) => {
+							e.stopPropagation();
+							if (e.key === 'Enter') fijarPorcentaje();
+						}}
+					/>
+					<span id="tolerancia-numeros-{id}-unidad" class="text-xs text-muted-foreground" data-testid="tolerancia-numeros-unidad">% de la referencia</span>
+				</div>
+			</div>
+		{/if}
+
 		<!-- El veredicto de la regla (2026-11-04, Moibe: «el resultado final, ligeramente más grande, y la palomota más prominente»). El texto sube
 		     de 12 a 14 px, y «pasa» y «no pasa» llevan su sello: círculo verde con paloma amarilla, círculo rojo con tache blanco. Todos los estados
 		     comparten la misma caja de 24 px para el ícono, así el nodo no cambia de alto ni se mueve su punto de salida al cambiar el veredicto.
@@ -356,7 +578,7 @@
 				type="source"
 				position={Position.Right}
 				id={SALIDA_RESULTADO}
-				title={entregaValor ? 'El número que calculó: conéctalo a una comparación' : 'Resultado de la regla: conéctalo a un operador lógico (Y, O, No o Implica)'}
+				title={entregaValor ? 'El número que calculó: conéctalo a una comparación o a una cuenta' : 'Resultado de la regla: conéctalo a un operador lógico (Y, O, No o Implica)'}
 			/>
 		</div>
 	</div>

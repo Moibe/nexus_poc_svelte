@@ -19,7 +19,8 @@
 		origen,
 		ejemplo,
 		alEscribir,
-		sinOrigen
+		sinOrigen,
+		ayudaDeFilas
 	}: {
 		entrada: { id: string; etiqueta: string; acepta: Acepta };
 		origen: OrigenDeEntrada | null;
@@ -28,6 +29,8 @@
 		alEscribir: (texto: string) => void;
 		/** Lo que se dice cuando no hay nada conectado; sin esto, lo que acepta la entrada. */
 		sinOrigen?: string;
+		/** Lo que sugiere la caja de las filas de un grupo cuando está vacía; sin esto, «Una fila por renglón». */
+		ayudaDeFilas?: string;
 	} = $props();
 
 	const ESTADO_CORTO: Record<Estado, string> = { pasa: 'Pasa', no_pasa: 'No pasa', sin_valores: 'Sin valores', sin_conexion: 'Incompleta', listo: 'Listo' };
@@ -40,7 +43,9 @@
 					? 'Conecta el documento de un tipo documental'
 					: entrada.acepta === 'lista'
 						? 'Conecta una lista'
-						: 'Conecta un campo o un valor fijo')
+						: entrada.acepta === 'filas'
+							? 'Conecta el punto cuadrado de un grupo que se repite'
+							: 'Conecta un campo o un valor fijo')
 	);
 </script>
 
@@ -78,7 +83,7 @@
 		<textarea
 			data-testid="valor-de-ejemplo"
 			aria-label="Valores de ejemplo de «{entrada.etiqueta}»"
-			placeholder={origen.salida.forma === 'filas' ? 'Una fila por renglón' : 'Un elemento por renglón'}
+			placeholder={origen.salida.forma === 'filas' ? (ayudaDeFilas ?? 'Una fila por renglón') : 'Un elemento por renglón'}
 			rows="3"
 			value={ejemplo}
 			class="nodrag nowheel mt-1.5 min-h-16 w-full resize-y rounded-md border border-border bg-background px-2 py-1.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-primary"
