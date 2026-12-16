@@ -2,7 +2,8 @@
  * BFF: preguntar en lenguaje natural sobre los datos extraídos (NEX-607, 2026-11-23). Reenvía `{pregunta}` a nexus_back (`POST /busqueda/preguntar`) con
  * el tenant de la sesión (`tenantDe`, nunca el navegador) y el JWT de la persona (HU11). Cualquier rol de la organización puede preguntar: solo lee.
  *
- * La espera va por encima de lo que puede tardar el back: el modelo (hasta GEMINI_TIMEOUT, 30 s) dos veces si corrige, más la consulta (15 s) dos veces.
+ * La espera va por encima de lo que puede tardar el back: el modelo (hasta GEMINI_TIMEOUT, 30 s) dos veces si corrige, más la consulta (15 s) dos veces y,
+ * si usa un conector, sus llamadas (20 s todas juntas; NEX-659).
  *
  * Los errores llegan como `{ mensaje, codigo }`. Los 422 del back (`no_se_puede`, `consulta_invalida`, `tardo`) y el 429 traen un texto curado para la
  * persona y se reenvían tal cual; el 503 (sin configurar) también, porque dice lo justo («no está disponible en este servidor») sin nada interno. Los
@@ -24,7 +25,7 @@ import { mensajeDeError, urlNexus } from '$lib/server/nexus';
 import { cabecerasConSesion } from '$lib/server/sesion';
 import { tenantDe } from '$lib/server/nexus';
 
-const ESPERA_MS = 100_000;
+const ESPERA_MS = 125_000;
 
 export const POST: RequestHandler = async ({ cookies, request, locals }) => {
 	const datos = await request.json().catch(() => null);

@@ -47,6 +47,7 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 
 	import CorregirCampos from '$lib/components/expedientes/CorregirCampos.svelte';
+	import RegistrarComoEjemplo from '$lib/components/expedientes/RegistrarComoEjemplo.svelte';
 	import ZonaEnDocumento from '$lib/components/expedientes/ZonaEnDocumento.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { avisarExito } from '$lib/state/avisos.svelte';
@@ -467,14 +468,17 @@
 				</div>
 			{/if}
 
-			<div class="flex min-h-0 flex-col gap-3 lg:flex-row">
-			<div class="min-w-0 flex-1 px-1 pb-2">
+			<!-- La parte que cede cuando arriba hay más que decir (una duda por resolver) y abajo va la franja del ejemplo: se desplaza su contenido, en vez de
+			     salirse y encimarse con lo de abajo (2026-12-16). Con muy poco alto ya no se achica y se desplaza la ventana entera. -->
+			<div class="flex min-h-48 flex-col gap-3 lg:flex-row">
+			<div class="flex min-h-0 min-w-0 flex-1 flex-col px-1 pb-2">
 				{#if error}
 					<p class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200" role="alert">{error}</p>
 				{:else if !datos}
 					<p class="py-10 text-center text-sm text-muted-foreground">Cargando…</p>
 				{:else if vista === 'revisar' && documento}
-					<div class="max-h-[56vh] overflow-auto pr-1">
+					<!-- 4.5rem menos que antes: es lo que ocupa abajo la franja de «Registrar como ejemplo» (HU 8 de HITL). -->
+					<div class="max-h-[calc(56vh-4.5rem)] overflow-auto pr-1">
 						{#key vueltas}
 							<CorregirCampos bind:this={corregir} bind:cambiosSinGuardar documentoId={documento.id} campos={datos.campos} revisado={estaRevisado(verificacion)} {alCorregir} alVerEnDocumento={(c) => (rutaVista = c.ruta)} {rutaVista} />
 						{/key}
@@ -574,9 +578,14 @@
 			{/if}
 			</div>
 
+			{#if puedeCorregir && datos && documento}
+				<!-- HU 8 de HITL (NEX-625): dejar el documento revisado como ejemplo candidato de su tipo; el servidor dice si se puede y por qué no. -->
+				<RegistrarComoEjemplo documentoId={documento.id} nombre={documento.nombre} marca={datos} {cambiosSinGuardar} />
+			{/if}
+
 			<!-- Abajo, «Descargar» baja lo que se está viendo (PDF o JSON), como en el detalle de las bandejas. -->
 			{#if vista === 'revisar'}
-				<!-- El pie del diseño (HU073): «Guardar y cerrar» guarda todo lo escrito. Sin «Registrar como ejemplo» (HU074). -->
+				<!-- El pie del diseño (HU073): «Guardar y cerrar» guarda todo lo escrito. «Registrar como ejemplo» (HU074) va arriba del pie, en `RegistrarComoEjemplo`. -->
 				<div class="flex flex-wrap items-center justify-end gap-2 border-t border-border p-2.5">
 					{#if preguntarAlCerrar && cambiosSinGuardar > 0}
 						<p class="mr-auto text-xs text-amber-700 dark:text-amber-300" role="alert" data-testid="aviso-sin-guardar">

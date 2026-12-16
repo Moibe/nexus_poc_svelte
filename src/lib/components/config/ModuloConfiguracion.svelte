@@ -64,6 +64,7 @@
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import * as Tooltip from '$lib/components/ui/tooltip/index.js';
 	import { ConfirmarAccion } from '$lib/components/ui/confirmar/index.js';
+	import CandidatosDeTipo from './CandidatosDeTipo.svelte';
 	import CargarDocumentoEjemplo from './CargarDocumentoEjemplo.svelte';
 	import RecortarEjemploCampo from './RecortarEjemploCampo.svelte';
 	import EtiquetarEjemplo from './EtiquetarEjemplo.svelte';
@@ -145,6 +146,22 @@
 	// se pide, no se pisa (ver `cargarBiblioteca`).
 	$effect(() => {
 		if (open) untrack(() => void cargarBiblioteca({ refrescar: true }));
+	});
+
+	/**
+	 * Cuántos ejemplos candidatos esperan en cada tipo (HU 8 de HITL, NEX-625): documentos revisados en un expediente que alguien propuso como
+	 * ejemplo. Se pregunta al abrir y cada vez que se vuelve a la biblioteca (al salir de «Ejemplo documental» pudo activarse o descartarse alguno).
+	 * Si falla no estorba: la tarjeta simplemente no lo dice.
+	 */
+	let candidatosPendientes = $state<Record<string, number>>({});
+	$effect(() => {
+		if (!open || vista !== 'biblioteca') return;
+		fetch('/api/tipos-documentales/candidatos-pendientes')
+			.then(async (r) => {
+				const cuerpo = r.ok ? await r.json().catch(() => null) : null;
+				if (cuerpo?.pendientes && typeof cuerpo.pendientes === 'object') candidatosPendientes = cuerpo.pendientes as Record<string, number>;
+			})
+			.catch(() => undefined);
 	});
 
 	// El módulo tiene tres vistas:
@@ -1648,6 +1665,18 @@
 											{/if}
 										</span>
 									</div>
+									{#if candidatosPendientes[tipo.id]}
+										<!-- HU 8 de HITL (NEX-625): documentos revisados que alguien propuso como ejemplo de este tipo y esperan a que se activen o descarten. -->
+										<button
+											type="button"
+											data-testid="candidatos-pendientes"
+											title="Documentos revisados que esperan como ejemplo candidato: ábrelos en «Ejemplo documental»"
+											class="shrink-0 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200 dark:hover:bg-amber-950"
+											onclick={() => abrirCalibracion(tipo.id)}
+										>
+											{candidatosPendientes[tipo.id] === 1 ? '1 ejemplo candidato' : `${candidatosPendientes[tipo.id]} ejemplos candidatos`}
+										</button>
+									{/if}
 
 									<!-- Los dos estados de la tarjeta están dibujados en el archivo: sin
 									     activar lleva un Button de 82x38 (1077:65581), y ya activada lo
@@ -2148,6 +2177,16 @@
 								<MedicionDeTipo estado={estadoEtiquetado} documentos={tipoEnCalibracion.documentosEjemplo} />
 							</div>
 						{/if}
+						<!-- HU 8 de HITL (NEX-625): los documentos que alguien revisó en su expediente y propuso como ejemplo. Activar uno lo agrega a los
+						     chips de abajo, ya etiquetado; por eso se vuelven a leer las etiquetas y queda seleccionado. -->
+						<CandidatosDeTipo
+							tipoId={tipoEnCalibracion.id}
+							nombreTipo={tipoEnCalibracion.nombre}
+							alActivar={(idEjemplo) => {
+								documentoSeleccionadoId = idEjemplo;
+								void estadoEtiquetado?.cargar();
+							}}
+						/>
 						<!-- Selector de instancias: un chip por documento ya subido,
 						     más un "+" para agregar otro. Sin frame de Figma — no hay
 						     mockup de esta parte, se diseñó desde cero para el pedido

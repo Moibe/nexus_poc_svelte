@@ -13,7 +13,7 @@
 	 *
 	 * Desde 2026-10-25 (pedido de Moibe) el listado es una tabla con columnas. Cada columna ordena al picar su encabezado (en el mosaico,
 	 * que no tiene encabezados, ordena el menú «Ordenar»: son los mismos órdenes). Los filtros son el buscador —el nombre, sin importar
-	 * mayúsculas ni acentos—, con o sin documentos y la fecha de creación. Un expediente se abre con un clic en su fila o en su carpeta.
+	 * mayúsculas ni acentos—, «Requieren revisión» (los «Con dudas», NEX-668), con o sin documentos y la fecha de creación. Un expediente se abre con un clic en su fila o en su carpeta.
 	 * (Hasta el 2026-10-29 la columna y el filtro que más importaban eran los del tipo; se fueron con él. Del 2026-11-03 al 2026-11-06 hubo
 	 * además una columna y un filtro por GRUPO, y el alta pedía elegirlo; se fueron con los grupos.)
 	 *
@@ -47,6 +47,7 @@
 	import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
 	import {
 		COOKIE_VISTA_EXPEDIENTES,
+		expedienteRequiereRevision,
 		filtrarExpedientes,
 		hayFiltros,
 		mensajeSinResultados,
@@ -75,6 +76,8 @@
 	const vista = $derived(vistaElegida ?? data.vista);
 
 	const filtrando = $derived(hayFiltros(filtros));
+	/** Cuántos están «Con dudas»; `null` si el servidor todavía no lo dice de ninguno. */
+	const porRevisar = $derived(expedientes.some((e) => e.revision !== undefined) ? expedientes.filter(expedienteRequiereRevision).length : null);
 	const visibles = $derived(ordenarExpedientes(filtrarExpedientes(expedientes, filtros), orden));
 
 	function elegirVista(nueva: VistaExpedientes) {
@@ -226,6 +229,7 @@
 
 		<BarraFiltrosExpedientes
 			bind:filtros
+			{porRevisar}
 			{filtrando}
 			mostrados={visibles.length}
 			total={expedientes.length}

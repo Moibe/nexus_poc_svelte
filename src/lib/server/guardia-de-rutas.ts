@@ -40,6 +40,9 @@ const REGLAS: readonly Regla[] = [
 	// Administrar — solo al escribir (leer lo abre el back a quien opera en la organización: el pipeline y las pantallas de uso lo necesitan).
 	{ patron: /^\/api\/procesos(\/.*)?$/, metodos: 'escritura', exige: 'administrar' },
 	{ patron: /^\/api\/tipos-documentales(\/.*)?$/, metodos: 'escritura', exige: 'administrar' },
+	// Ejemplos candidatos (HU 8 de HITL, NEX-625): verlos también es de quien administra tipos (activarlos y descartarlos ya lo cubre la regla de arriba).
+	{ patron: /^\/api\/tipos-documentales\/candidatos-pendientes$/, metodos: 'todos', exige: 'administrar' },
+	{ patron: /^\/api\/tipos-documentales\/[^/]+\/candidatos$/, metodos: 'todos', exige: 'administrar' },
 	// Los ejemplos de la búsqueda (NEX-609): aprobarlos, quitarlos y descartar lo que está «Por revisar» es de quien administra
 	// (`aislamiento.exigir_administrar` en nexus_back). Preguntar y valorar lo propio no están aquí: los deja el back a cualquier rol.
 	{ patron: /^\/api\/busqueda\/ejemplos(\/.*)?$/, metodos: 'todos', exige: 'administrar' },
@@ -52,6 +55,8 @@ const REGLAS: readonly Regla[] = [
 	// «Está bien» por campo y «Reabrir» (HU 3 de HITL, NEX-620): lo mismo que exige el back.
 	{ patron: /^\/api\/documentos\/[^/]+\/datos\/confirmaciones$/, metodos: 'todos', exige: 'organizar' },
 	{ patron: /^\/api\/documentos\/[^/]+\/datos\/reapertura$/, metodos: 'todos', exige: 'organizar' },
+	// «Registrar como ejemplo» (HU 8 de HITL, NEX-625): registrar es de quien organiza; preguntar si se puede, de cualquiera que opere.
+	{ patron: /^\/api\/documentos\/[^/]+\/ejemplo-candidato$/, metodos: 'escritura', exige: 'organizar' },
 	{ patron: /^\/api\/ejecuciones(\/.*)?$/, metodos: 'escritura', exige: 'organizar' }
 ];
 

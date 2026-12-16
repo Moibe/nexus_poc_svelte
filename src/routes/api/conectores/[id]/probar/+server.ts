@@ -5,6 +5,7 @@
 
 import { json, type RequestHandler } from '@sveltejs/kit';
 
+import { ESPERA_MS } from '$lib/server/conectores';
 import { reenviarANexus } from '$lib/server/expediente';
 import { tenantDe } from '$lib/server/nexus';
 
@@ -13,5 +14,5 @@ export const POST: RequestHandler = async ({ cookies, request, locals, params })
 	const operacion = typeof datos?.operacion === 'string' ? datos.operacion : '';
 	if (!operacion) return json({ mensaje: 'Elige la operación que quieres probar.' }, { status: 400 });
 	const parametros = datos?.parametros && typeof datos.parametros === 'object' && !Array.isArray(datos.parametros) ? datos.parametros : {};
-	return reenviarANexus(cookies, 'POST', `/conectores/${encodeURIComponent(params.id ?? '')}/probar`, { tenant: tenantDe(locals), operacion, parametros });
+	return reenviarANexus(cookies, 'POST', `/conectores/${encodeURIComponent(params.id ?? '')}/probar`, { tenant: tenantDe(locals), operacion, parametros }, ESPERA_MS);
 };

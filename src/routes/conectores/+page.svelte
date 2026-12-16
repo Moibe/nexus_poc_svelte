@@ -7,7 +7,8 @@
 	 * cómo salió la última prueba. «Nuevo conector» y «Editar» abren `ConectorModal` (especificación → operaciones y credencial); «Probar» abre
 	 * `ProbarConector`; «Borrar» pregunta con la confirmación de la casa. Todo es de quien administra la organización.
 	 *
-	 * Usar lo que traen estas APIs dentro de Biblioratum (en un proceso del motor de reglas, en la búsqueda) es el paso que sigue.
+	 * Lo que traen estas APIs se usa en los procesos del motor de reglas («Consultar API») y en la Búsqueda, con las operaciones que aquí se le dejen
+	 * usar (`ConectorEnBusqueda`, NEX-659).
 	 */
 	import { invalidateAll } from '$app/navigation';
 	import FlaskConical from '@lucide/svelte/icons/flask-conical';
@@ -17,12 +18,13 @@
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 
+	import ConectorEnBusqueda from '$lib/components/conectores/ConectorEnBusqueda.svelte';
 	import ConectorModal from '$lib/components/conectores/ConectorModal.svelte';
 	import ProbarConector from '$lib/components/conectores/ProbarConector.svelte';
 	import AvisoVerde from '$lib/components/config/AvisoVerde.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { ConfirmarAccion } from '$lib/components/ui/confirmar/index.js';
-	import { cuantasOperaciones, textoDeAuth, type Conector } from '$lib/conectores/conectores';
+	import { cuantasOperaciones, textoDeAuth, textoDeBusqueda, type Conector } from '$lib/conectores/conectores';
 	import { fechaYHora } from '$lib/ejecuciones/ejecuciones';
 
 	let { data } = $props();
@@ -31,6 +33,10 @@
 	let editando = $state<Conector | null>(null);
 	let probarAbierto = $state(false);
 	let probando = $state<Conector | null>(null);
+	let operacionAProbar = $state<string | null>(null);
+	let busquedaAbierta = $state(false);
+	let enBusqueda = $state<Conector | null>(null);
+	let modalBusqueda = $state<ConectorEnBusqueda>();
 	let aBorrar = $state<Conector | null>(null);
 	let borrando = $state(false);
 	let aviso = $state<{ titulo: string; cuerpo: string } | null>(null);
@@ -50,9 +56,17 @@
 		editorAbierto = true;
 	}
 
-	function probar(c: Conector) {
+	function probar(c: Conector, operacionId: string | null = null) {
 		probando = c;
+		operacionAProbar = operacionId;
 		probarAbierto = true;
+	}
+
+	function elegirParaBusqueda(c: Conector) {
+		aviso = null;
+		error = '';
+		enBusqueda = c;
+		busquedaAbierta = true;
 	}
 
 	async function borrar(c: Conector) {
@@ -181,6 +195,19 @@
 							<span class="truncate">{textoDeAuth(c.auth)}</span>
 						</dd>
 					</div>
+					<div class="flex min-w-0 gap-2">
+						<dt class="w-24 shrink-0 text-muted-foreground">Búsqueda</dt>
+						<dd class="min-w-0 text-foreground" data-testid="tarjeta-busqueda">
+							{textoDeBusqueda(c)} ·
+							<button
+								type="button"
+								class="rounded-sm text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50 dark:text-blue-300"
+								aria-label="Elegir qué puede usar la Búsqueda de «{c.nombre}»"
+								onclick={() => elegirParaBusqueda(c)}
+								data-testid="elegir-busqueda">{c.busqueda?.length ? 'Cambiar' : 'Elegir'}</button
+							>
+						</dd>
+					</div>
 				</dl>
 
 				<ul class="mt-3 flex flex-wrap gap-1.5" aria-label="Operaciones">
@@ -230,7 +257,30 @@
 	}}
 />
 
-<ProbarConector bind:open={probarAbierto} conector={probando} alProbar={() => void invalidateAll().catch(() => undefined)} />
+<ConectorEnBusqueda
+	bind:this={modalBusqueda}
+	bind:open={busquedaAbierta}
+	conector={enBusqueda}
+	alProbar={(operacionId) => enBusqueda && probar(enBusqueda, operacionId)}
+	alGuardar={async (c, cuantas) => {
+		aviso =
+			cuantas > 0
+				? { titulo: 'Cambios guardados', cuerpo: `Desde la siguiente pregunta, la Búsqueda puede consultar ${cuantasOperaciones(cuantas)} de «${c.nombre}».` }
+				: { titulo: 'Cambios guardados', cuerpo: `La Búsqueda ya no consulta «${c.nombre}».` };
+		await invalidateAll();
+	}}
+/>
+
+<!-- Después de `ConectorEnBusqueda`: «Probarla» la abre encima. -->
+<ProbarConector
+	bind:open={probarAbierto}
+	conector={probando}
+	operacionInicial={operacionAProbar}
+	alProbar={() => {
+		modalBusqueda?.recargar();
+		void invalidateAll().catch(() => undefined);
+	}}
+/>
 
 <ConfirmarAccion
 	abierto={aBorrar !== null}

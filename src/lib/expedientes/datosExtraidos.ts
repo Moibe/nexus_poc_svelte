@@ -11,7 +11,7 @@
  * Sin dependencias de Svelte (solo `expedientes.ts` y `types/ine.ts`, ambos puros) para poder probarlo suelto con `node --experimental-strip-types`.
  */
 import type { Informe } from '$lib/documentos/descargar';
-import { fechaCorta, formatearTamano, formatoDe, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
+import { fechaCorta, formatearTamano, formatoDe, motivoDeEstado, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 import { calidadDe } from '$lib/types/ine';
 
 export type Campo = {
@@ -255,6 +255,8 @@ const CANAL: Record<string, string> = { API: 'API', MANUAL: 'Carga manual' };
 export function estadoDeExtraccion(datos: Datos): string {
 	const e = datos.extraccion;
 	if (e) return e.estado === 'ok' ? 'Datos extraídos' : e.estado === 'no_reconocido' ? 'No se reconocieron sus campos' : 'Falló la extracción';
+	// Sin extracción porque ni siquiera se pudo abrir (NEX-664): no es que falte procesarlo.
+	if (datos.verificacion?.estado === 'no_se_pudo_leer') return 'No se pudo leer';
 	return datos.clasificacion?.tipoDocumental ? 'Clasificado, sin datos extraídos' : 'Sin procesar';
 }
 
@@ -297,6 +299,8 @@ export function construirInformeDeDatos(documento: DocumentoDeExpediente, datos:
 		});
 	} else if (e?.estado === 'no_reconocido') {
 		avisos.push({ titulo: 'No se reconocieron sus campos', texto: 'El extractor no reconoció los campos de este documento.' });
+	} else if (!e && datos.verificacion?.estado === 'no_se_pudo_leer') {
+		avisos.push({ titulo: 'No se pudo leer', texto: `${motivoDeEstado(datos.verificacion)}.` });
 	}
 	const sinTrasladar = avisoDeCorreccionesSinTrasladar(datos);
 	if (sinTrasladar) avisos.push(sinTrasladar);

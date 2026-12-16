@@ -45,7 +45,7 @@
 
 	import EstadoDeDocumento from '$lib/components/expedientes/EstadoDeDocumento.svelte';
 	import ArchivoIlustracion from '$lib/components/icons/ArchivoIlustracion.svelte';
-	import { fechaCorta, formatearTamano, formatoDe, sinTipoPorResolver, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
+	import { ayudaSinClasificar, fechaCorta, formatearTamano, formatoDe, sinTipoPorResolver, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 	import { porcentaje } from '$lib/expedientes/clasificador';
 
 	let {
@@ -53,6 +53,7 @@
 		alQuitar,
 		alVerDetalle,
 		archivoRepetido = false,
+		sinProcesar = false,
 		reservarTipoRepetido = false,
 		reservarDuplicado = false,
 		quitando = false,
@@ -67,6 +68,8 @@
 		alVerDetalle?: () => void;
 		/** El expediente trae otro archivo IDÉNTICO a este (misma huella): es un «Duplicado». Lo calcula la página (`archivosRepetidos`). */
 		archivoRepetido?: boolean;
+		/** Se quedó sin procesar y el expediente ya tiene otros procesados (`documentosSinProcesar`): dice «Sin procesar» (NEX-665). */
+		sinProcesar?: boolean;
 		/** Otra tarjeta a la vista lleva «Tipo documental repetido»: si esta no, deja su renglón vacío, para que todas queden alineadas. */
 		reservarTipoRepetido?: boolean;
 		/** Lo mismo con «Duplicado». */
@@ -133,15 +136,15 @@
 			</p>
 		{:else}
 			<!-- Sin tipo: la misma etiqueta en gris, para que se note que le falta (2026-12-04). -->
-			<p class="flex min-w-0" title="Al subirlo no se reconoció como ninguno de los tipos documentales de tu organización.">
+			<p class="flex min-w-0" title={ayudaSinClasificar(documento)}>
 				<span class="max-w-full truncate rounded-sm border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground" data-testid="documento-sin-tipo"
 					><span class="font-normal">Tipo:</span> Sin clasificar</span
 				>
 			</p>
 		{/if}
 		<!-- Su estado (HU 1 de HITL, NEX-618, 2026-12-11): el mismo de la columna «Estado» de la lista. Sin intento de extracción su renglón queda vacío, para que las tarjetas sigan alineadas. -->
-		<p class="flex h-5 min-w-0 items-center" data-testid="documento-verificacion" data-estado={documento.verificacion?.estado ?? 'sin_datos'}>
-			<EstadoDeDocumento verificacion={documento.verificacion} tipoRepetido={tipoRepetido ? (tipo?.nombre ?? '') : null} clasificacionDudosa={documento.clasificacion?.dudosa ? documento.clasificacion : null} sinTipo={sinTipoPorResolver(documento)} sinRaya recortar />
+		<p class="flex h-5 min-w-0 items-center" data-testid="documento-verificacion" data-estado={documento.verificacion?.estado ?? (sinProcesar ? 'sin_procesar' : 'sin_datos')}>
+			<EstadoDeDocumento verificacion={documento.verificacion} tipoRepetido={tipoRepetido ? (tipo?.nombre ?? '') : null} clasificacionDudosa={documento.clasificacion?.dudosa ? documento.clasificacion : null} sinTipo={sinTipoPorResolver(documento)} {sinProcesar} sinRaya recortar />
 		</p>
 		<!-- Las dos marcas, juntas si hacen falta (2026-11-06): el tipo repetido frena procesos; el duplicado es solo una copia que sobra. -->
 		<!-- «Detalle» (2026-11-06, Moibe): un solo botón gris y discreto que abre los datos extraídos (PDF y JSON, con «Descargar»). Lo ve quien vea el expediente. -->

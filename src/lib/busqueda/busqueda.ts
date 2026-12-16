@@ -47,6 +47,35 @@ export const MOSTRAR_INSTRUCCIONES = false;
 /** De dónde salió la consulta (NEX-609): el modelo, un ejemplo aprobado por la organización o una pregunta igual que ya había salido bien. */
 export type Origen = 'modelo' | 'ejemplo' | 'anterior';
 
+/** Una llamada a la API de un conector: con qué parámetros y cómo salió. */
+export type LlamadaAlConector = {
+	parametros: { nombre: string; valor: string }[];
+	ok: boolean;
+	estatus: number | null;
+	ms: number | null;
+	error: string | null;
+};
+
+/**
+ * Lo que se consultó en un conector para contestar (NEX-659, 2026-12-16): cuál, con qué parámetros y cómo salió cada llamada. `columnas` son las que trajo
+ * su API; `filtro`, lo que se pidió que cumplieran («Al corriente: No»); `llamadaDeFila`, de cada renglón, cuál llamada fue la suya (null: de ese no se
+ * consultó); y `avisos`, lo que hay que saber para no leer de más en la respuesta (a cuáles no se les preguntó y por qué, cuáles fallaron).
+ */
+export type ConectorUsado = {
+	conectorId: string;
+	nombre: string;
+	/** La operación: su id y cómo se llama. */
+	operacion: string;
+	titulo: string;
+	columnas: number[];
+	filtro: string | null;
+	llamadas: LlamadaAlConector[];
+	llamadaDeFila: (number | null)[];
+	/** A cuál tope se llegó: el de cada pregunta o el de la organización por minuto. */
+	tope: 'pregunta' | 'minuto' | null;
+	avisos: string[];
+};
+
 export type Respuesta = {
 	columnas: string[];
 	filas: unknown[][];
@@ -68,6 +97,10 @@ export type Respuesta = {
 	/** NEX-612: el expediente desde el que se preguntó (null: toda la organización) y, sin renglones, por qué (sin ejecuciones o sin documentos). */
 	expediente?: string | null;
 	aviso?: string | null;
+	/** NEX-659: si además de los documentos se consultó un conector. */
+	conector?: ConectorUsado | null;
+	/** NEX-666: los índices de las columnas que son montos (sus números se leen «$9,048.00»). */
+	columnasDinero?: number[];
 };
 
 /** Lo que sale de preguntar: la tabla, o un caso que se dice con sus palabras. `tope`: se llegó al tope de uso (NEX-609) o se preguntó muy seguido. */
@@ -143,10 +176,12 @@ export function notaDeOrigen(origen: Origen | undefined): string | null {
 	return null;
 }
 
-/** «1 renglón», «14 renglones», o el aviso de que hay más de los que se muestran. */
-export function textoDeRenglones(respuesta: Pick<Respuesta, 'filas' | 'hayMas' | 'tope'>): string {
+/** «1 renglón», «14 renglones», o el aviso de que hay más de los que se muestran. Sin ninguno porque el conector no contestó, no se dice que no hay. */
+export function textoDeRenglones(respuesta: Pick<Respuesta, 'filas' | 'hayMas' | 'tope' | 'conector'>): string {
 	const n = respuesta.filas.length;
 	if (respuesta.hayMas) return `Hay más de ${formatearNumero(respuesta.tope)} renglones: se muestran los primeros ${formatearNumero(respuesta.tope)}.`;
+	const c = respuesta.conector;
+	if (n === 0 && c && (c.tope || c.llamadas.some((l) => !l.ok))) return `No se pudo consultar «${c.nombre}».`;
 	if (n === 0) return 'No hay información que responda a eso.';
 	return n === 1 ? '1 renglón' : `${formatearNumero(n)} renglones`;
 }
@@ -157,19 +192,22 @@ const FECHA_HORA = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d
 const MES = /^(\d{4})-(0[1-9]|1[0-2])$/;
 export const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
-export function formatearNumero(n: number): string {
-	return new Intl.NumberFormat('es-MX', { maximumFractionDigits: 6 }).format(n);
+/** Un número con separador de miles y sin ceros de más; si es un monto (NEX-666), como se escribe el dinero: «$9,048.00», «-$1,200.50». */
+export function formatearNumero(n: number, dinero = false): string {
+	if (!dinero) return new Intl.NumberFormat('es-MX', { maximumFractionDigits: 6 }).format(n);
+	const cifra = new Intl.NumberFormat('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(n));
+	return `${n < 0 ? '-' : ''}$${cifra}`;
 }
 
 /**
  * Una celda como la lee una persona: `null` es «—»; una fecha `AAAA-MM-DD` sale «15 mar 2024»; un mes `AAAA-MM` sale «mar 2024» (NEX-610: igual que
  * en la gráfica); una fecha con hora (UTC, como la guarda el servidor) sale en la hora local «15 mar 2024, 10:30»; un número con separador de miles y
- * sin ceros de más; un booleano «Sí»/«No»; lo demás, tal cual.
+ * sin ceros de más (o como dinero, si su columna es de montos); un booleano «Sí»/«No»; lo demás, tal cual.
  */
-export function formatearCelda(valor: unknown): string {
+export function formatearCelda(valor: unknown, dinero = false): string {
 	if (valor === null || valor === undefined) return '—';
 	if (typeof valor === 'boolean') return valor ? 'Sí' : 'No';
-	if (typeof valor === 'number') return Number.isFinite(valor) ? formatearNumero(valor) : String(valor);
+	if (typeof valor === 'number') return Number.isFinite(valor) ? formatearNumero(valor, dinero) : String(valor);
 	if (typeof valor === 'string') {
 		const m = MES.exec(valor);
 		if (m) return `${MESES[Number(m[2]) - 1]} ${m[1]}`;
@@ -254,6 +292,8 @@ export type PorRevisar = {
 	veces: number;
 	personasUtil: number;
 	autor: Persona;
+	/** NEX-659: el conector que usó, si usó uno, y cómo se llama la operación. */
+	conector?: { nombre: string; titulo: string } | null;
 };
 
 /** Un ejemplo aprobado de la organización (`GET /busqueda/ejemplos`). */
@@ -265,6 +305,7 @@ export type EjemploAprobado = {
 	aprobadoEn: string | null;
 	reusos: number;
 	aprobadoPor: Persona;
+	conector?: { nombre: string; titulo: string } | null;
 };
 
 /** Cómo se nombra a una persona en las listas: su nombre, si no su correo, si no «alguien de tu organización» (una cuenta retirada). */
@@ -345,6 +386,24 @@ export function ordenarFilas(filas: unknown[][], orden: Orden): unknown[][] {
 		if (vacioA) return 1;
 		if (vacioB) return -1;
 		return signo * comparar(a, b);
+	});
+}
+
+export const SIN_CONSULTAR = 'Sin consultar';
+export const NO_CONTESTO = 'No contestó';
+
+/**
+ * Los renglones como se leen, en la tabla y en el CSV: en su orden y, si una celda que trajo un conector viene vacía porque de ese renglón no se le preguntó
+ * o porque la llamada falló, con eso en vez de un «—», que querría decir que la API contestó sin ese dato (NEX-659).
+ */
+export function renglonesParaLeer({ filas, conector }: Pick<Respuesta, 'filas' | 'conector'>, orden: Orden): unknown[][] {
+	if (!conector) return ordenarFilas(filas, orden);
+	// Cada renglón con su lugar al final, para saber cuál llamada fue la suya después de ordenarlos.
+	const conLugar = filas.map((f, i) => [...f, i]);
+	return ordenarFilas(conLugar, orden).map((f) => {
+		const suya = conector.llamadaDeFila[f[f.length - 1] as number] ?? null;
+		const porque = suya === null ? SIN_CONSULTAR : conector.llamadas[suya]?.ok === false ? NO_CONTESTO : null;
+		return f.slice(0, -1).map((v, i) => v ?? (conector.columnas.includes(i) ? porque : null));
 	});
 }
 
@@ -666,13 +725,13 @@ export function sugerenciasDe(valor: unknown, pregunta: string): string[] {
 }
 
 /** El valor de una respuesta que es UN dato (un renglón con una sola columna a la vista), para enseñarlo en el resumen de una pregunta anterior. */
-export function valorUnico(respuesta: Pick<Respuesta, 'columnas' | 'filas'>): { columna: string; valor: string } | null {
+export function valorUnico(respuesta: Pick<Respuesta, 'columnas' | 'filas' | 'columnasDinero'>): { columna: string; valor: string } | null {
 	if (respuesta.filas.length !== 1) return null;
 	const ocultas = indicesOcultos(respuesta.columnas);
 	const visibles = respuesta.columnas.map((_, i) => i).filter((i) => !ocultas.has(i));
 	if (visibles.length !== 1) return null;
 	const i = visibles[0];
-	return { columna: respuesta.columnas[i] || 'Respuesta', valor: formatearCelda(respuesta.filas[0][i]) };
+	return { columna: respuesta.columnas[i] || 'Respuesta', valor: formatearCelda(respuesta.filas[0][i], respuesta.columnasDinero?.includes(i) ?? false) };
 }
 
 /**
