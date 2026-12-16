@@ -20,6 +20,11 @@ export type Expediente = {
 	tamanoBytes?: number;
 	/** HU 7 de HITL (NEX-624): cuántas ejecuciones lo dejan «Por decidir» (la más reciente de su proceso, en una salida que pide decisión, sin decidir). */
 	porDecidir?: number;
+	/**
+	 * «Listo» o «Con dudas · N» en el listado (NEX-668). Lo calcula nexus_back con la MISMA regla que pinta el expediente abierto (`estadoDeExpediente`):
+	 * si cambia una, cambia la otra. `estado` nulo = de ninguno de sus documentos se ha intentado nada. Falta si no se pidió o el servidor es anterior.
+	 */
+	revision?: { estado: 'listo' | 'con_dudas' | null; porRevisar: number };
 };
 
 /** HU 7 de HITL: una ejecución que deja el expediente «Por decidir». */
@@ -80,6 +85,19 @@ export type GenericoDeDocumento = {
 /** Un documento SIN tipo documental que nadie ha resuelto (HU 4 de HITL, criterio 1): ni aceptado como genérico. Solo cuenta si ya se intentó clasificar. */
 export const sinTipoPorResolver = (d: Pick<DocumentoDeExpediente, 'tipoDocumental' | 'generico' | 'clasificacion'>): boolean =>
 	!d.tipoDocumental && d.clasificacion !== undefined && d.clasificacion !== null && d.generico?.aceptado !== true;
+
+/** Lo que hace falta de un documento para saber si pide revisión dentro de su expediente. */
+type ParaRevisar = Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado' | 'clasificacion' | 'tipoDocumental' | 'generico'>;
+
+/** La ayuda del estado de un documento sin procesar. */
+export const AYUDA_SIN_PROCESAR = 'Todavía no se ha procesado: no tiene datos extraídos. En Detalle puedes procesarlo.';
+
+/** Al pasar el cursor por «Sin clasificar»: por qué no tiene tipo. Que no se haya podido leer, o que nadie lo haya procesado, no es «no se reconoció» (NEX-664). */
+export function ayudaSinClasificar(d: Pick<DocumentoDeExpediente, 'verificacion' | 'clasificacion'>): string {
+	if (d.verificacion?.estado === 'no_se_pudo_leer') return 'No se pudo leer, así que no se sabe de qué tipo documental es.';
+	if (d.clasificacion === null && !d.verificacion) return 'Todavía no se ha clasificado.';
+	return 'Al subirlo no se reconoció como ninguno de los tipos documentales de tu organización.';
+}
 
 /** La ayuda del estado de un documento sin tipo. */
 export const AYUDA_SIN_TIPO =
@@ -235,18 +253,40 @@ export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefine
 	}
 }
 
+/** ¿De este documento ya se intentó algo? Se clasificó, se extrajo, falló al leerse o pide que alguien decida. */
+const seIntento = (d: ParaRevisar): boolean => Boolean(d.verificacion || d.tipoDocumental) || requiereRevisionEnExpediente(d);
+
 /**
- * El estado del EXPEDIENTE (HU 1 de HITL): «Con dudas» si algún documento está «En duda» o «No se pudo leer»; si no, «Listo». Un expediente sin
- * documentos, o sin ninguno que se haya intentado extraer, no dice nada (`null`). Los documentos que nunca se intentaron extraer no cuentan.
+ * Los documentos SIN PROCESAR de un expediente (NEX-665): nunca se intentó extraerlos. Solo cuentan si de algún otro del expediente sí se intentó algo: en
+ * una organización que nada más guarda archivos no se ha procesado ninguno, y eso no es una duda.
  */
-export function estadoDeExpediente(
-	documentos: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado' | 'clasificacion' | 'tipoDocumental' | 'generico'>[]
-): { etiqueta: 'Listo' | 'Con dudas'; conDudas: number; ayuda: string } | null {
-	// Sin documentos, o si de ninguno se ha intentado extraer nada (ni hay un tipo repetido ni uno por resolver: sin tipo o con clasificación dudosa,
-	// que no llegan a extraerse), no hay de qué decir «Listo».
-	if (!Array.isArray(documentos) || !documentos.some((d) => d.verificacion || requiereRevisionEnExpediente(d))) return null;
-	const conDudas = documentos.filter(requiereRevisionEnExpediente).length;
-	if (conDudas === 0) return { etiqueta: 'Listo', conDudas: 0, ayuda: 'Ningún documento está en duda ni quedó sin leer.' };
+export function documentosSinProcesar<T extends ParaRevisar>(documentos: readonly T[]): T[] {
+	if (!documentos.some(seIntento)) return [];
+	return documentos.filter((d) => d.verificacion === null && !requiereRevisionEnExpediente(d));
+}
+
+/**
+ * Los documentos del expediente que alguien tiene que atender, en el orden en que vienen: los que piden revisión y los que se quedaron sin procesar. Son los
+ * que cuentan «Con dudas · N», el aviso «N documentos necesitan revisión», el filtro «Requieren revisión» y el aviso antes de ejecutar. nexus_back hace la
+ * misma cuenta para el listado (`revision` en `servicios/expedientes.py`): si cambia una, cambia la otra.
+ */
+export function documentosPorRevisar<T extends ParaRevisar>(documentos: readonly T[]): T[] {
+	const sinProcesar = new Set(documentosSinProcesar(documentos));
+	return documentos.filter((d) => requiereRevisionEnExpediente(d) || sinProcesar.has(d));
+}
+
+/**
+ * El estado del EXPEDIENTE (HU 1 de HITL): «Con dudas» si algún documento pide revisión o se quedó sin procesar (NEX-665); si no, «Listo», que quiere decir
+ * que no falta ninguno. Un expediente sin documentos, o sin ninguno del que se haya intentado algo, no dice nada (`null`).
+ */
+export function estadoDeExpediente(documentos: ParaRevisar[]): { etiqueta: 'Listo' | 'Con dudas'; conDudas: number; ayuda: string } | null {
+	if (!Array.isArray(documentos) || !documentos.some(seIntento)) return null;
+	const conDudas = documentosPorRevisar(documentos).length;
+	if (conDudas === 0) {
+		// Sin `verificacion` es que no se pudo leer de la base: con lo que falte no se afirma «Listo».
+		if (documentos.some((d) => d.verificacion === undefined)) return null;
+		return { etiqueta: 'Listo', conDudas: 0, ayuda: 'Ningún documento está en duda, quedó sin leer ni falta por procesar.' };
+	}
 	return {
 		etiqueta: 'Con dudas',
 		conDudas,
@@ -258,26 +298,29 @@ export function estadoDeExpediente(
  * ¿El documento necesita que alguien lo atienda DENTRO del expediente? Lo de `requiereRevision` y, además (HU 4 de HITL, NEX-621), ser de un tipo documental
  * repetido: el tipo admite uno solo y el expediente trae más de uno, así que alguien tiene que elegir cuál se usa.
  */
-export const requiereRevisionEnExpediente = (d: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado' | 'clasificacion' | 'tipoDocumental' | 'generico'>): boolean =>
+export const requiereRevisionEnExpediente = (d: ParaRevisar): boolean =>
 	d.duplicado === true || d.clasificacion?.dudosa === true || sinTipoPorResolver(d) || requiereRevision(d.verificacion);
 
 /**
  * Las partes del aviso «N documentos necesitan revisión», cada documento contado una vez: primero el tipo repetido (es lo que hay que decidir antes), luego
- * los que no se pudieron leer y luego los que están en duda por sus campos. Ej.: `['2 con tipo documental repetido', '1 en duda']`.
+ * los que no se pudieron leer, los que están en duda por sus campos y los que se quedaron sin procesar. Ej.: `['2 con tipo documental repetido', '1 en duda']`.
+ * Recibe los documentos del expediente ENTERO: los que faltan por procesar solo se cuentan si de otro sí se intentó algo.
  */
-export function desgloseDeRevision(documentos: Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado' | 'clasificacion' | 'tipoDocumental' | 'generico'>[]): string[] {
+export function desgloseDeRevision(documentos: ParaRevisar[]): string[] {
 	const repetidos = documentos.filter((d) => d.duplicado === true).length;
 	const dudosas = documentos.filter((d) => d.duplicado !== true && d.clasificacion?.dudosa === true).length;
 	const sinTipo = documentos.filter((d) => d.duplicado !== true && d.clasificacion?.dudosa !== true && sinTipoPorResolver(d)).length;
 	const resto = documentos.filter((d) => d.duplicado !== true && d.clasificacion?.dudosa !== true && !sinTipoPorResolver(d));
 	const sinLeer = resto.filter((d) => d.verificacion?.estado === 'no_se_pudo_leer').length;
 	const enDuda = resto.filter((d) => d.verificacion?.estado === 'requiere_verificacion').length;
+	const sinProcesar = documentosSinProcesar(documentos).length;
 	return [
 		repetidos ? `${repetidos} con tipo documental repetido` : '',
 		dudosas ? `${dudosas} con clasificación dudosa` : '',
 		sinTipo ? `${sinTipo} sin tipo documental` : '',
 		enDuda ? `${enDuda} en duda` : '',
-		sinLeer ? `${sinLeer} que no se ${sinLeer === 1 ? 'pudo' : 'pudieron'} leer` : ''
+		sinLeer ? `${sinLeer} que no se ${sinLeer === 1 ? 'pudo' : 'pudieron'} leer` : '',
+		sinProcesar ? `${sinProcesar} sin procesar` : ''
 	].filter(Boolean);
 }
 
@@ -324,8 +367,13 @@ export function textoDeDescarte(d: Pick<DocumentoDescartado, 'descarte'>): { por
 }
 
 /** El aviso verde tras volver a procesar un documento (`clasificacion` y `extraccion` como los devuelve nexus_back). */
-export function avisoDeReproceso(nombre: string, r: { clasificacion?: { estado?: string; tipo?: { nombre?: string | null } | null } | null; extraccion?: { estado?: string } | null }): { titulo: string; cuerpo: string; bien: boolean } {
+export function avisoDeReproceso(nombre: string, r: { clasificacion?: { estado?: string; motivo?: string | null; tipo?: { nombre?: string | null } | null } | null; extraccion?: { estado?: string } | null }): { titulo: string; cuerpo: string; bien: boolean } {
 	const tipo = r.clasificacion?.tipo?.nombre;
+	// NEX-664: ni siquiera se pudo clasificar (un archivo dañado, con contraseña, o el servicio no contestó). No es lo mismo que «no es de ningún tipo».
+	if (r.clasificacion?.estado === 'no_clasificado') {
+		const motivo = (r.clasificacion.motivo ?? '').trim().replace(/[.\s]+$/, '');
+		return { titulo: 'No se pudo leer', cuerpo: `«${nombre}» se volvió a procesar y no se pudo leer${motivo ? `: ${motivo.replace(/^./, (c) => c.toLowerCase())}` : ''}. Puedes reemplazar el archivo o descartarlo.`, bien: false };
+	}
 	switch (r.extraccion?.estado) {
 		case 'extraido':
 			return { titulo: 'Documento procesado', cuerpo: `«${nombre}» se volvió a procesar${tipo ? ` como «${tipo}»` : ''} y ya tiene sus datos.`, bien: true };
@@ -515,15 +563,14 @@ export const OPCIONES_ORDEN_DOCUMENTOS: { valor: OrdenDocumentos; etiqueta: stri
 ];
 
 /**
- * Qué tan urgente es un documento para el orden «Motivo» (menor = antes): primero los que no se pudieron leer, luego los que están en duda (más campos en
- * duda antes), luego los revisados, los procesados y al final los que nunca se intentaron extraer.
+ * Qué tan urgente es un documento para el orden «Motivo» (menor = antes): primero los que no se pudieron leer, luego los que piden revisión (más campos en
+ * duda antes; después los que la piden por otra cosa: su tipo repetido, dudoso o ninguno, o que falta procesarlos), luego los revisados, los procesados y al
+ * final los que nunca se intentaron extraer. `pide`: pide revisión aunque su extracción no lo diga (solo se sabe dentro de un expediente; NEX-667).
  */
-function urgencia(v: VerificacionDeDocumento | null | undefined): [number, number] {
+function urgencia(v: VerificacionDeDocumento | null | undefined, pide: boolean): [number, number] {
+	if (v?.estado === 'no_se_pudo_leer') return [0, 0];
+	if (pide || v?.estado === 'requiere_verificacion') return [1, v?.estado === 'requiere_verificacion' ? -v.pendientes : 0];
 	switch (v?.estado) {
-		case 'no_se_pudo_leer':
-			return [0, 0];
-		case 'requiere_verificacion':
-			return [1, -v.pendientes];
 		case 'verificado':
 		case 'verificado_sin_solicitud':
 			return [2, 0];
@@ -626,28 +673,33 @@ export const OPCIONES_FILTRO_DOCUMENTOS: { valor: FiltroDocumentos; etiqueta: st
 ];
 
 /**
- * Lo que el listado puede filtrar: el texto (el nombre, sin importar mayúsculas ni acentos), si tienen o no documentos y el rango de
+ * Lo que el listado puede filtrar: el texto (el nombre, sin importar mayúsculas ni acentos), si requieren revisión, si tienen o no documentos y el rango de
  * fechas en que se crearon (extremos incluidos, en la hora de quien mira; solo se aplica con los dos extremos, como el calendario del
  * resto de la app). Desde el 2026-10-29 el expediente no tiene tipo, así que ya no se filtra por tipo; del 2026-11-03 al 2026-11-06 se
  * filtró por grupo, y los grupos se quitaron.
  */
 export type FiltrosExpedientes = {
 	texto: string;
+	/** Solo los que «Requieren revisión»: los «Con dudas» (NEX-668). */
+	soloRevision: boolean;
 	documentos: FiltroDocumentos[];
 	desde: Date | null;
 	hasta: Date | null;
 };
 
-export const SIN_FILTROS: FiltrosExpedientes = { texto: '', documentos: [], desde: null, hasta: null };
+export const SIN_FILTROS: FiltrosExpedientes = { texto: '', soloRevision: false, documentos: [], desde: null, hasta: null };
 
-type Filtrable = Ordenable;
+type Filtrable = Ordenable & Pick<Expediente, 'revision'>;
+
+/** ¿El expediente tiene documentos que alguien tiene que atender? Lo que dice el servidor en el listado. */
+export const expedienteRequiereRevision = (e: Pick<Expediente, 'revision'>): boolean => e.revision?.estado === 'con_dudas';
 
 const inicioDelDia = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 const finDelDia = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate(), 23, 59, 59, 999).getTime();
 
 /** ¿Hay algún filtro puesto, además del texto? Los dos «con/sin documentos» juntos o un rango a medias no filtran nada. */
 function hayFiltrosAparte(f: FiltrosExpedientes): boolean {
-	return filtraDocumentos(f) !== null || (f.desde !== null && f.hasta !== null);
+	return f.soloRevision || filtraDocumentos(f) !== null || (f.desde !== null && f.hasta !== null);
 }
 
 /** ¿Hay algo filtrando? Un texto de solo espacios cuenta como ningún texto. */
@@ -665,6 +717,7 @@ function filtraDocumentos(f: FiltrosExpedientes): FiltroDocumentos | null {
 export function mensajeSinResultados(f: FiltrosExpedientes): string {
 	const texto = f.texto.trim();
 	if (!hayFiltrosAparte(f)) return `No encontramos expedientes con «${texto}». Revisa el nombre e intenta de nuevo.`;
+	if (f.soloRevision && !texto && !hayFiltrosAparte({ ...f, soloRevision: false })) return 'Ningún expediente requiere revisión: no hay documentos en duda, sin leer ni sin procesar.';
 	const busqueda = texto ? `con «${texto}» que cumplan` : 'que cumplan';
 	return `No encontramos expedientes ${busqueda} los filtros elegidos. Quita o cambia alguno e intenta de nuevo.`;
 }
@@ -676,6 +729,7 @@ export function filtrarExpedientes<T extends Filtrable>(lista: T[], f: FiltrosEx
 	const rango = f.desde && f.hasta ? { de: inicioDelDia(f.desde), a: finDelDia(f.hasta) } : null;
 	return lista.filter((e) => {
 		if (q && !normalizar(e.nombre).includes(q)) return false;
+		if (f.soloRevision && !expedienteRequiereRevision(e)) return false;
 		if (documentos === 'con' && !((e.totalDocumentos ?? 0) > 0)) return false;
 		if (documentos === 'sin' && (e.totalDocumentos ?? 0) > 0) return false;
 		if (rango) {
@@ -689,12 +743,13 @@ export function filtrarExpedientes<T extends Filtrable>(lista: T[], f: FiltrosEx
 /**
  * Lo mismo para los documentos, que se llaman `nombreOriginal`; con «tamano», el más grande primero. «motivo» y «confianza» (HU 2 de HITL): ver
  * `urgencia`; la confianza de menor a mayor, y los que no tienen (sin extraer) al final. En un empate se queda el orden en que entraron.
+ * `piden` (dentro de un expediente): los ids de los que piden revisión (`documentosPorRevisar`), que en «motivo» van antes que los que no.
  */
-export function ordenarDocumentos<T extends DocumentoDeExpediente>(lista: T[], orden: OrdenDocumentos): T[] {
+export function ordenarDocumentos<T extends DocumentoDeExpediente>(lista: T[], orden: OrdenDocumentos, piden?: ReadonlySet<string>): T[] {
 	if (orden === 'tamano') return [...lista].sort((a, b) => b.tamanoBytes - a.tamanoBytes);
 	if (orden === 'motivo')
 		return [...lista].sort((a, b) => {
-			const [x, y] = [urgencia(a.verificacion), urgencia(b.verificacion)];
+			const [x, y] = [urgencia(a.verificacion, piden?.has(a.id) === true), urgencia(b.verificacion, piden?.has(b.id) === true)];
 			return x[0] - y[0] || x[1] - y[1];
 		});
 	if (orden === 'confianza')

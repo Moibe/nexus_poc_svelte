@@ -8,6 +8,7 @@
 	 * El menú de tres puntos del diseño no está. Con `alBorrar` (solo quien organiza, 2026-11-10) lleva un bote de basura en la esquina de arriba,
 	 * hermano del enlace (un botón no puede ir dentro de un `<a>`), que pide borrar el expediente.
 	 */
+	import RevisionDeExpediente from '$lib/components/expedientes/RevisionDeExpediente.svelte';
 	import CarpetaIlustracion from '$lib/components/icons/CarpetaIlustracion.svelte';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 
@@ -37,8 +38,12 @@
 	<div class="flex flex-col gap-1.5 px-3 pb-4">
 		<p class="truncate text-xs font-medium text-foreground" data-testid="expediente-nombre" title={expediente.nombre}>{expediente.nombre}</p>
 		<p class="text-xs font-medium text-muted-foreground" data-testid="expediente-resumen">{resumen}</p>
-		<!-- HU 7 de HITL: alguna ejecución espera que una persona decida el resultado. -->
-		{#if expediente.porDecidir}<p class="-ml-1.5"><span class="ml-1.5 inline-flex shrink-0 items-center rounded-sm border border-primary/30 bg-primary/5 px-1.5 py-px text-[11px] font-medium text-primary dark:border-primary/50 dark:bg-primary/15" title="Una ejecución terminó en una salida que requiere decisión humana" data-testid="expediente-por-decidir">Por decidir{#if expediente.porDecidir > 1}<span class="tabular-nums">{` · ${expediente.porDecidir}`}</span>{/if}</span></p>{/if}
+		<!-- «Listo» o «Con dudas · N» (NEX-668) y, por la HU 7 de HITL, «Por decidir»: alguna ejecución espera que una persona decida el resultado. Mide siempre
+		     un renglón, aunque no diga nada, para que las carpetas sigan alineadas. -->
+		<p class="flex min-h-5 flex-wrap items-center gap-1">
+			<RevisionDeExpediente revision={expediente.revision} />
+			{#if expediente.porDecidir}<span class="inline-flex shrink-0 items-center rounded-sm border border-primary/30 bg-primary/5 px-1.5 py-px text-[11px] font-medium text-primary dark:border-primary/50 dark:bg-primary/15" title="Una ejecución terminó en una salida que requiere decisión humana" data-testid="expediente-por-decidir">Por decidir{#if expediente.porDecidir > 1}<span class="tabular-nums">{` · ${expediente.porDecidir}`}</span>{/if}</span>{/if}
+		</p>
 	</div>
 </a>
 {#if alBorrar}

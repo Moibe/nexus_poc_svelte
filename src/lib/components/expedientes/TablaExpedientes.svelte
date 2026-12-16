@@ -12,6 +12,8 @@
 	 * Con `alBorrar` (solo quien organiza, 2026-11-10) cada fila lleva al final un bote de basura que pide borrar el expediente; va por encima del
 	 * enlace estirado de la fila, así que picarlo no abre el expediente.
 	 *
+	 * «Estado» (NEX-668): «Listo» o «Con dudas · N», lo mismo que dice el expediente abierto, y «Por decidir» (hasta entonces junto al nombre). No ordena.
+	 *
 	 * Recibe los expedientes YA filtrados y ordenados. «Creado por» no es una columna: el servidor solo guarda el id de quien lo creó.
 	 */
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
@@ -19,6 +21,7 @@
 	import ChevronsUpDown from '@lucide/svelte/icons/chevrons-up-down';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 
+	import RevisionDeExpediente from '$lib/components/expedientes/RevisionDeExpediente.svelte';
 	import {
 		COLUMNAS_EXPEDIENTES,
 		columnaDeOrden,
@@ -46,10 +49,10 @@
 
 	/** Cuánto ocupa cada columna (la tabla es de ancho fijo para que un nombre largo se corte con «…» en vez de ensanchar la lista). */
 	const ANCHO: Record<ColumnaExpedientes, string> = {
-		nombre: 'w-[52%]',
-		archivos: 'w-[14%]',
-		peso: 'w-[14%]',
-		creado: 'w-[20%]'
+		nombre: 'w-[40%]',
+		archivos: 'w-[11%]',
+		peso: 'w-[12%]',
+		creado: 'w-[17%]'
 	};
 </script>
 
@@ -86,6 +89,7 @@
 							{/if}
 						</button>
 					</th>
+					{#if c.columna === 'nombre'}<th scope="col" class="w-[20%] py-1.5 pr-4 font-normal">Estado</th>{/if}
 				{/each}
 				{#if alBorrar}
 					<th scope="col" class="w-12 py-1.5"><span class="sr-only">Acciones</span></th>
@@ -103,14 +107,18 @@
 							href={`/expediente/${expediente.id}`}
 							class="block outline-none after:absolute after:inset-0 focus-visible:after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50"
 						>
-							<span class="flex min-w-0 items-center">
-								<span class="block truncate font-medium text-foreground" data-testid="expediente-nombre" title={expediente.nombre}>
-									{expediente.nombre}
-								</span>
-								<!-- HU 7 de HITL: alguna ejecución espera que una persona decida el resultado. -->
-								{#if expediente.porDecidir}<span class="ml-1.5 inline-flex shrink-0 items-center rounded-sm border border-primary/30 bg-primary/5 px-1.5 py-px text-[11px] font-medium text-primary dark:border-primary/50 dark:bg-primary/15" title="Una ejecución terminó en una salida que requiere decisión humana" data-testid="expediente-por-decidir">Por decidir{#if expediente.porDecidir > 1}<span class="tabular-nums">{` · ${expediente.porDecidir}`}</span>{/if}</span>{/if}
+							<span class="block truncate font-medium text-foreground" data-testid="expediente-nombre" title={expediente.nombre}>
+								{expediente.nombre}
 							</span>
 						</a>
+					</td>
+					<td class="py-2 pr-4" data-testid="expediente-estado">
+						<span class="flex flex-wrap items-center gap-1">
+							<RevisionDeExpediente revision={expediente.revision} />
+							<!-- HU 7 de HITL: alguna ejecución espera que una persona decida el resultado. -->
+							{#if expediente.porDecidir}<span class="inline-flex shrink-0 items-center rounded-sm border border-primary/30 bg-primary/5 px-1.5 py-px text-[11px] font-medium text-primary dark:border-primary/50 dark:bg-primary/15" title="Una ejecución terminó en una salida que requiere decisión humana" data-testid="expediente-por-decidir">Por decidir{#if expediente.porDecidir > 1}<span class="tabular-nums">{` · ${expediente.porDecidir}`}</span>{/if}</span>{/if}
+							{#if !expediente.revision?.estado && !expediente.porDecidir}<span class="text-xs text-muted-foreground/60" title="Todavía no se ha procesado ninguno de sus documentos">—</span>{/if}
+						</span>
 					</td>
 					<td class="py-3 pr-4 text-foreground tabular-nums" data-testid="expediente-archivos">{expediente.totalDocumentos}</td>
 					<!-- Un servidor anterior al peso no lo manda: sin dato se calla, en vez de decir «0 MB» de algo que sí tiene documentos. -->

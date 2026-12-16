@@ -2,14 +2,16 @@
 	/**
 	 * El ESTADO de un documento dentro de un expediente, como insignia (HU 1 de HITL, NEX-618; Moibe, 2026-12-11): «Procesado», «En duda · N»,
 	 * «No se pudo leer» o «Revisado», con su ayuda al pasar el cursor (cuántos campos, quién y cuándo, el motivo). Sale igual en la lista y en el
-	 * mosaico. Un documento que nunca se intentó extraer no tiene estado: una raya en la lista y nada en la tarjeta (`sinRaya`).
+	 * mosaico. Un documento que nunca se intentó extraer dice «Sin procesar» si de los demás de su expediente sí se intentó algo (`sinProcesar`, NEX-665); si no
+	 * se ha procesado ninguno no hay estado: una raya en la lista y nada en la tarjeta (`sinRaya`).
 	 */
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import Check from '@lucide/svelte/icons/check';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
+	import FileClock from '@lucide/svelte/icons/file-clock';
 	import FileX from '@lucide/svelte/icons/file-x';
 
-	import { AYUDA_SIN_TIPO, ayudaDeClasificacionDudosa, ayudaDeTipoRepetido, textoDeVerificacion, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
+	import { AYUDA_SIN_PROCESAR, AYUDA_SIN_TIPO, ayudaDeClasificacionDudosa, ayudaDeTipoRepetido, textoDeVerificacion, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 
 	/**
 	 * `recortar`: solo en la tarjeta del mosaico, donde el ancho es fijo, la etiqueta se corta con «…». En una tabla no: la columna se encogía al
@@ -21,7 +23,8 @@
 		recortar = false,
 		tipoRepetido = null,
 		clasificacionDudosa = null,
-		sinTipo = false
+		sinTipo = false,
+		sinProcesar = false
 	}: {
 		verificacion: VerificacionDeDocumento | null | undefined;
 		sinRaya?: boolean;
@@ -35,6 +38,8 @@
 		clasificacionDudosa?: { tipoNombre: string | null; confianza: number | null } | null;
 		/** HU 4 de HITL (entrega 3): no tiene tipo documental y nadie lo ha resuelto (`sinTipoPorResolver`). También «En duda». */
 		sinTipo?: boolean;
+		/** NEX-665: nunca se intentó extraer y el expediente ya tiene otros procesados (`documentosSinProcesar`). Cuenta como pendiente. */
+		sinProcesar?: boolean;
 	} = $props();
 
 	/** Por qué está en duda, si no es por sus campos: el tipo repetido manda (hay que elegir cuál se usa antes que nada). */
@@ -46,7 +51,9 @@
 				? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: ayudaDeClasificacionDudosa(clasificacionDudosa) }
 				: sinTipo
 					? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: AYUDA_SIN_TIPO }
-					: textoDeVerificacion(verificacion)
+					: sinProcesar
+						? { etiqueta: 'Sin procesar', tono: 'duda' as const, ayuda: AYUDA_SIN_PROCESAR }
+						: textoDeVerificacion(verificacion)
 	);
 	const TONOS = {
 		duda: 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-200',
@@ -61,9 +68,10 @@
 		class="inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 text-[11px] font-medium {recortar ? 'max-w-full' : 'whitespace-nowrap'} {TONOS[texto.tono]}"
 		title={texto.ayuda}
 		data-testid="documento-estado"
-		data-estado={dudaDeTipo ?? verificacion?.estado}
+		data-estado={dudaDeTipo ?? (sinProcesar ? 'sin_procesar' : verificacion?.estado)}
 	>
-		{#if texto.tono === 'duda'}<CircleAlert class="size-3 shrink-0" aria-hidden="true" />
+		{#if dudaDeTipo === null && sinProcesar}<FileClock class="size-3 shrink-0" aria-hidden="true" />
+		{:else if texto.tono === 'duda'}<CircleAlert class="size-3 shrink-0" aria-hidden="true" />
 		{:else if texto.tono === 'revisado'}<BadgeCheck class="size-3 shrink-0" aria-hidden="true" />
 		{:else if texto.tono === 'sin_leer'}<FileX class="size-3 shrink-0" aria-hidden="true" />
 		{:else}<Check class="size-3 shrink-0" aria-hidden="true" />{/if}

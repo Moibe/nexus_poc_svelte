@@ -11,11 +11,12 @@
 
 	import EstadoDeDocumento from '$lib/components/expedientes/EstadoDeDocumento.svelte';
 	import { porcentaje } from '$lib/expedientes/clasificador';
-	import { fechaCorta, formatearTamano, formatoDe, sinTipoPorResolver, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
+	import { ayudaSinClasificar, fechaCorta, formatearTamano, formatoDe, sinTipoPorResolver, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 
 	let {
 		documentos,
 		conCopia,
+		sinProcesar = new Set(),
 		alVerDetalle,
 		alQuitar,
 		quitando = null
@@ -23,6 +24,8 @@
 		documentos: DocumentoDeExpediente[];
 		/** Los ids de los documentos que tienen una copia idéntica en el expediente («Duplicado»). */
 		conCopia: Set<string>;
+		/** Los ids de los que se quedaron sin procesar (`documentosSinProcesar`): dicen «Sin procesar» (NEX-665). */
+		sinProcesar?: ReadonlySet<string>;
 		alVerDetalle: (documento: DocumentoDeExpediente) => void;
 		/** Si viene, cada fila ofrece «Descartar» (HU 4 de HITL: sale del expediente, queda a la vista y se puede devolver). */
 		alQuitar?: (documento: DocumentoDeExpediente) => void;
@@ -36,7 +39,7 @@
 
 	function ayudaDelTipo(d: DocumentoDeExpediente): string | undefined {
 		const tipo = d.tipoDocumental;
-		if (!tipo) return 'Al subirlo no se reconoció como ninguno de los tipos documentales de tu organización.';
+		if (!tipo) return ayudaSinClasificar(d);
 		return tipo.origen === 'clasificacion' && tipo.confianza !== null ? `Clasificado como «${tipo.nombre}» con ${porcentaje(tipo.confianza)}` : `Tipo documental: ${tipo.nombre}`;
 	}
 </script>
@@ -93,8 +96,8 @@
 					<td class="py-2.5 pr-4 text-xs text-muted-foreground tabular-nums" data-testid="documento-detalle">{formatoDe(documento)} | {formatearTamano(documento.tamanoBytes)}</td>
 					<td class="py-2.5 pr-4 text-xs text-muted-foreground" data-testid="documento-fecha">{fechaCorta(documento.recibidoEn)}</td>
 					<!-- El estado del documento (HU 1 de HITL, NEX-618): Procesado, En duda, No se pudo leer o Revisado; una raya si nunca se intentó extraer. -->
-					<td class="py-2.5 pr-4" data-testid="documento-verificacion" data-estado={documento.verificacion?.estado ?? 'sin_datos'}>
-						<EstadoDeDocumento verificacion={documento.verificacion} tipoRepetido={tipoRepetido ? (tipo?.nombre ?? '') : null} clasificacionDudosa={documento.clasificacion?.dudosa ? documento.clasificacion : null} sinTipo={sinTipoPorResolver(documento)} />
+					<td class="py-2.5 pr-4" data-testid="documento-verificacion" data-estado={documento.verificacion?.estado ?? (sinProcesar.has(documento.id) ? 'sin_procesar' : 'sin_datos')}>
+						<EstadoDeDocumento verificacion={documento.verificacion} tipoRepetido={tipoRepetido ? (tipo?.nombre ?? '') : null} clasificacionDudosa={documento.clasificacion?.dudosa ? documento.clasificacion : null} sinTipo={sinTipoPorResolver(documento)} sinProcesar={sinProcesar.has(documento.id)} />
 					</td>
 					<td class="py-2.5 pr-4">
 						{#if tipoRepetido || copia}

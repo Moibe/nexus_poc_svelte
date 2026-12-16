@@ -114,16 +114,20 @@
 		archivosRepetidos,
 		COOKIE_VISTA_DOCUMENTOS,
 		desgloseDeRevision,
+		documentosPorRevisar,
+		documentosSinProcesar,
 		estadoDeExpediente,
+		estaRevisado,
+		FILTROS_DE_REVISION,
 		textoPorDecidir,
 		MAX_MOTIVO_DESCARTE,
 		normalizar,
 		OPCIONES_ORDEN_DOCUMENTOS,
 		ordenarDocumentos,
-		requiereRevisionEnExpediente,
 		textoDeDescarte,
 		type DocumentoDeExpediente,
 		type DocumentoDescartado,
+		type FiltroDeRevision,
 		type OrdenDocumentos,
 		type VistaExpedientes
 	} from '$lib/expedientes/expedientes';
@@ -222,12 +226,14 @@
 	/**
 	 * Los documentos que necesitan revisión («En duda» o «No se pudo leer»; HU 2 de HITL, NEX-619), en el orden elegido (sin el filtro del buscador: el aviso
 	 * cuenta los del expediente entero). «Revisar» abre el primero y el detalle sigue con los demás. Desde la HU 4 (NEX-621) también los de un tipo documental
-	 * repetido: hasta elegir cuál se usa, los procesos que usan ese tipo no se ejecutan.
+	 * repetido: hasta elegir cuál se usa, los procesos que usan ese tipo no se ejecutan. Y desde NEX-665 los que se quedaron sin procesar.
 	 */
-	const pendientes = $derived(ordenarDocumentos(expediente.documentos, orden).filter(requiereRevisionEnExpediente));
+	const idsPorRevisar = $derived(new Set(documentosPorRevisar(expediente.documentos).map((d) => d.id)));
+	const idsSinProcesar = $derived(new Set(documentosSinProcesar(expediente.documentos).map((d) => d.id)));
+	const pendientes = $derived(ordenarDocumentos(expediente.documentos, orden, idsPorRevisar).filter((d) => idsPorRevisar.has(d.id)));
 	const colaDePendientes = $derived(pendientes.map(abrible));
 	const desgloseDePendientes = $derived.by(() => {
-		const partes = desgloseDeRevision(pendientes);
+		const partes = desgloseDeRevision(expediente.documentos);
 		const juntas = partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}` : (partes[0] ?? '');
 		return `${juntas.replace(/^./, (c) => c.toUpperCase())}. «Revisar» los abre uno tras otro.`;
 	});
@@ -374,11 +380,29 @@
 		}
 	}
 
+	/**
+	 * El filtro por revisión (NEX-668), el mismo de «Archivos procesados»: todos, los que requieren revisión (los mismos que cuenta «Con dudas · N») y los ya
+	 * revisados. Cuenta los del expediente entero, sin el buscador.
+	 */
+	let filtroRevision = $state<FiltroDeRevision>('todos');
+	const pasaFiltro = (d: DocumentoDeExpediente, f: FiltroDeRevision) =>
+		f === 'revision' ? idsPorRevisar.has(d.id) : f === 'revisados' ? estaRevisado(d.verificacion) && !idsPorRevisar.has(d.id) : true;
+	const cuantosPorFiltro = $derived(
+		Object.fromEntries(FILTROS_DE_REVISION.map((f) => [f.valor, expediente.documentos.filter((d) => pasaFiltro(d, f.valor)).length])) as Record<FiltroDeRevision, number>
+	);
 	const visibles = $derived.by(() => {
 		const q = normalizar(busqueda);
-		const coinciden = q ? expediente.documentos.filter((d) => normalizar(d.nombreOriginal).includes(q)) : expediente.documentos;
-		return ordenarDocumentos(coinciden, orden);
+		const coinciden = expediente.documentos.filter((d) => (!q || normalizar(d.nombreOriginal).includes(q)) && pasaFiltro(d, filtroRevision));
+		return ordenarDocumentos(coinciden, orden, idsPorRevisar);
 	});
+	/** Por qué no queda ninguno a la vista. */
+	const sinVisibles = $derived(
+		busqueda.trim()
+			? `No encontramos documentos con «${busqueda.trim()}»${filtroRevision === 'todos' ? '' : filtroRevision === 'revision' ? ' que requieran revisión' : ' ya revisados'}. Revisa el nombre e intenta de nuevo.`
+			: filtroRevision === 'revision'
+				? 'Ningún documento de este expediente requiere revisión.'
+				: 'Todavía no se ha revisado ningún documento de este expediente.'
+	);
 	/**
 	 * Si alguna tarjeta a la vista lleva una marca, TODAS le dejan su renglón (vacío en las que no la llevan): así las tarjetas miden lo mismo y cada etiqueta
 	 * queda a la misma altura en todas, y se ve de un vistazo cuáles la tienen y cuáles no (Moibe, 2026-12-04). Si ninguna la lleva, nadie reserva nada.
@@ -424,7 +448,7 @@
 						data-testid="total-documentos">{expediente.documentos.length}</span
 					>
 					<span class="shrink-0">Total de documentos</span>
-					<!-- El estado del expediente (HU 1 de HITL, NEX-618, 2026-12-11): «Con dudas» si algún documento está «En duda» o «No se pudo leer»; si no, «Listo». -->
+					<!-- El estado del expediente (HU 1 de HITL, NEX-618, 2026-12-11): «Con dudas» si algún documento pide revisión o falta por procesar; si no, «Listo». -->
 					{#if estado}
 						<span
 							class="ml-1.5 inline-flex shrink-0 items-center gap-1 rounded-sm border px-1.5 py-px text-[11px] font-medium {estado.conDudas
@@ -520,6 +544,26 @@
 			</div>
 		{/if}
 
+		{#if expediente.documentos.length > 0}
+			<div class="mt-3 flex flex-wrap items-center gap-1.5" role="group" aria-label="Filtrar por revisión" data-testid="filtro-revision">
+				{#each FILTROS_DE_REVISION as f (f.valor)}
+					<button
+						type="button"
+						aria-pressed={filtroRevision === f.valor}
+						data-testid="filtro-revision-{f.valor}"
+						class="inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 {filtroRevision ===
+						f.valor
+							? 'border-primary/40 bg-primary/10 font-medium text-primary dark:border-blue-400/50 dark:bg-blue-400/15 dark:text-blue-200'
+							: 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'}"
+						onclick={() => (filtroRevision = f.valor)}
+					>
+						{f.etiqueta}
+						<span class="tabular-nums opacity-80">{cuantosPorFiltro[f.valor]}</span>
+					</button>
+				{/each}
+			</div>
+		{/if}
+
 		{#if error}
 			<p class="mt-2 rounded-lg bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert" data-testid="error-expediente">{error}</p>
 		{/if}
@@ -554,13 +598,12 @@
 				{/if}
 			</div>
 		{:else if visibles.length === 0}
-			<p class="py-16 text-center text-sm text-muted-foreground" data-testid="documentos-sin-resultados">
-				No encontramos documentos con «{busqueda.trim()}». Revisa el nombre e intenta de nuevo.
-			</p>
+			<p class="py-16 text-center text-sm text-muted-foreground" data-testid="documentos-sin-resultados">{sinVisibles}</p>
 		{:else if vistaDocumentos === 'lista'}
 			<TablaDocumentosExpediente
 				documentos={visibles}
 				{conCopia}
+				sinProcesar={idsSinProcesar}
 				alVerDetalle={verDetalle}
 				alQuitar={data.puedeOrganizar ? pedirQuitar : undefined}
 				{quitando}
@@ -573,6 +616,7 @@
 							{documento}
 							alVerDetalle={() => verDetalle(documento)}
 							archivoRepetido={conCopia.has(documento.id)}
+							sinProcesar={idsSinProcesar.has(documento.id)}
 							reservarTipoRepetido={conTipoRepetido}
 							reservarDuplicado={conDuplicado}
 							alQuitar={data.puedeOrganizar ? () => pedirQuitar(documento) : undefined}

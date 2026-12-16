@@ -12,6 +12,9 @@
  * La vista del listado (lista o mosaico) la recuerda una cookie que escribe el navegador al elegirla; se lee AQUÍ, en el servidor, para
  * que la página llegue ya pintada como la dejó quien mira y no se vea un destello de la otra antes de que cargue.
  *
+ * `con_revision`: además del conteo y el peso, cada expediente trae si está «Listo» o «Con dudas» y cuántos documentos lo piden (NEX-668). Solo lo pide
+ * esta pantalla: hay que mirar todos los documentos de la organización, y las demás que listan expedientes no lo enseñan.
+ *
  * El administrador de plataforma, que no pertenece a ninguna organización, opera en su espacio de plataforma (`tenantDe`), igual que
  * con las API Keys y los webhooks.
  */
@@ -24,7 +27,7 @@ import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ cookies, locals, url }) => {
 	const tenant = encodeURIComponent(tenantDe(locals));
-	const expedientes = await leerDeNexus(`/expedientes/?tenant=${tenant}`, { cookies, url }, 'No se pudieron cargar los expedientes.');
+	const expedientes = await leerDeNexus(`/expedientes/?tenant=${tenant}&con_revision=true`, { cookies, url }, 'No se pudieron cargar los expedientes.');
 	return {
 		expedientes: listaDe<Expediente>(expedientes, 'expedientes'),
 		vista: vistaDe(cookies.get(COOKIE_VISTA_EXPEDIENTES)),

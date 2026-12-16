@@ -30,6 +30,8 @@ export type ClasificacionDeSubida = {
 	tipo: { id: string; nombre: string } | null;
 	/** De 0 a 100, o `null` si no hay. */
 	confianza: number | null;
+	/** Solo en `no_clasificado`: por qué no se pudo leer (dañado, con contraseña, tardó demasiado…). `null` con un servidor anterior (NEX-664). */
+	motivo?: string | null;
 };
 
 const ESTADOS_DE_CLASIFICACION: readonly string[] = ['clasificado', 'sin_tipo', 'sin_clasificador', 'no_clasificado'];
@@ -46,7 +48,8 @@ export function leerClasificacion(valor: unknown): ClasificacionDeSubida | null 
 	return {
 		estado: v.estado as ClasificacionDeSubida['estado'],
 		tipo: tipo && typeof tipo.id === 'string' && typeof tipo.nombre === 'string' ? { id: tipo.id, nombre: tipo.nombre } : null,
-		confianza: typeof v.confianza === 'number' ? v.confianza : null
+		confianza: typeof v.confianza === 'number' ? v.confianza : null,
+		motivo: typeof v.motivo === 'string' && v.motivo.trim() ? v.motivo.trim() : null
 	};
 }
 
@@ -105,6 +108,8 @@ export function lineaDeClasificacion(c: ClasificacionDeSubida): LineaDeClasifica
 		case 'sin_clasificador':
 			return { tono: 'neutro', texto: 'No se clasificó: tu organización todavía no tiene tipos documentales activos.' };
 		default:
+			// NEX-664: se dice por qué, y que el documento quedó «No se pudo leer» en el expediente (ahí se vuelve a procesar o se reemplaza).
+			if (c.motivo) return { tono: 'aviso', texto: `No se pudo leer. ${c.motivo.replace(/[.\s]+$/, '')}. Quedó subido: en su Detalle puedes volver a procesarlo o reemplazar el archivo.` };
 			return { tono: 'aviso', texto: 'No se pudo clasificar; quedó subido sin tipo documental.' };
 	}
 }

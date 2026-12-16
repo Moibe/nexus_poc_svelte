@@ -468,8 +468,10 @@
 				</div>
 			{/if}
 
-			<div class="flex min-h-0 flex-col gap-3 lg:flex-row">
-			<div class="min-w-0 flex-1 px-1 pb-2">
+			<!-- La parte que cede cuando arriba hay más que decir (una duda por resolver) y abajo va la franja del ejemplo: se desplaza su contenido, en vez de
+			     salirse y encimarse con lo de abajo (2026-12-16). Con muy poco alto ya no se achica y se desplaza la ventana entera. -->
+			<div class="flex min-h-48 flex-col gap-3 lg:flex-row">
+			<div class="flex min-h-0 min-w-0 flex-1 flex-col px-1 pb-2">
 				{#if error}
 					<p class="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-900 dark:bg-red-950 dark:text-red-200" role="alert">{error}</p>
 				{:else if !datos}

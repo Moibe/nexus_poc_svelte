@@ -5,7 +5,7 @@
 	 *
 	 *  - **Tipo documental repetido** (criterio 7): el expediente trae más de un documento de un tipo que admite uno solo. Se elige cuál SE USA; los demás
 	 *    quedan descartados a favor de ese (con quién y cuándo) y se pueden devolver. Pide confirmar antes, aquí mismo.
-	 *  - **No se pudo leer / sin datos** (criterio 6): el motivo, y «Volver a procesar» (con el archivo guardado: si ya tiene tipo vuelve a extraer, si no
+	 *  - **No se pudo leer / sin datos** (criterio 6; también si no se pudo ni clasificar, NEX-664): el motivo, y «Volver a procesar» (con el archivo guardado: si ya tiene tipo vuelve a extraer, si no
 	 *    vuelve a clasificar; cuesta lo mismo que subirlo), «Reemplazar archivo» (sube otro y descarta este a favor del nuevo) y «Descartar».
 	 *  - **Clasificación dudosa** (criterios 4 y 5, entrega 2): el clasificador lo reconoció con menos de 75 %. Dice el tipo propuesto con su confianza y los
  *    tipos cercanos; «Es «X»» lo confirma (no cuesta nada) y elegir otro tipo vuelve a extraer el documento con ese tipo (cuesta lo que subirlo). En un
@@ -62,6 +62,10 @@
 
 	const base = $derived(`/api/expedientes/${encodeURIComponent(expediente.id)}`);
 	const sinLeer = $derived(!documento.verificacion || documento.verificacion.estado === 'no_se_pudo_leer');
+	/** NEX-664: no se pudo ni clasificar (dañado, con contraseña, el servicio no contestó). Lo que procede es volver a procesarlo o reemplazarlo, no elegirle un tipo. */
+	const ilegible = $derived(!documento.tipoDocumental && documento.verificacion?.estado === 'no_se_pudo_leer');
+	/** Sin tipo porque nunca se clasificó, que no es lo mismo que no ser de ninguno (NEX-665). */
+	const sinClasificar = $derived(!documento.tipoDocumental && documento.clasificacion === null && !documento.generico);
 	const motivo = $derived(
 		!documento.verificacion
 			? documento.tipoDocumental
@@ -319,7 +323,7 @@
 		</div>
 	{/if}
 
-	{#if !tipoActual && !repetido}
+	{#if !tipoActual && !repetido && !(ilegible && !generico)}
 		<!-- Criterios 1 y 2: no es de ningún tipo activo. Detectar sus campos y aceptarlos como genéricos, elegirle un tipo o configurar uno nuevo. -->
 		<div
 			class="rounded-lg border px-3 py-2.5 {generico?.aceptado
@@ -329,12 +333,14 @@
 		>
 			<p class="flex items-center gap-1.5 text-sm font-medium {generico?.aceptado ? 'text-emerald-900 dark:text-emerald-100' : 'text-amber-900 dark:text-amber-100'}">
 				<CircleAlert class="size-4 shrink-0 {generico?.aceptado ? 'text-emerald-600 dark:text-emerald-300' : 'text-amber-600 dark:text-amber-300'}" aria-hidden="true" />
-				{generico?.aceptado ? 'Aceptado como genérico' : 'Sin tipo documental'}
+				{generico?.aceptado ? 'Aceptado como genérico' : sinClasificar ? 'Sin procesar' : 'Sin tipo documental'}
 			</p>
 			<p class="mt-0.5 text-xs {generico?.aceptado ? 'text-emerald-800 dark:text-emerald-200' : 'text-amber-800 dark:text-amber-200'}" data-testid="sin-tipo-texto">
 				{#if generico?.aceptado}
 					Lo aceptó {[generico.aceptadoPorNombre, generico.aceptadoEn && `el ${fechaCorta(generico.aceptadoEn)}`].filter(Boolean).join(' ')}. Sus valores
 					quedan como se detectaron: no se editan y no entran a los procesos.
+				{:else if sinClasificar}
+					Todavía no se ha clasificado ni se han extraído sus datos.
 				{:else}
 					No corresponde a ninguno de los tipos documentales activos de tu organización.
 				{/if}
@@ -363,7 +369,7 @@
 					{/if}
 					<Button size="sm" variant="outline" class="h-7 gap-1.5 bg-card px-3" disabled={ocupado !== null} onclick={reprocesar} data-testid="volver-a-procesar">
 						{#if ocupado === 'reproceso'}<LoaderCircle class="size-3.5 animate-spin" />{:else}<RefreshCw class="size-3.5" />{/if}
-						Volver a clasificar
+						{sinClasificar ? 'Procesar' : 'Volver a clasificar'}
 					</Button>
 				</div>
 				{#if ocupado === 'deteccion' || ocupado === 'reproceso'}
@@ -376,14 +382,14 @@
 				<p class="mt-2 text-[11px] text-amber-800 dark:text-amber-200">
 					¿Es de un tipo nuevo? Configúralo en
 					<a href="/configuracion/tipos-documentales" class="font-medium underline underline-offset-2" data-testid="configurar-tipo">Configuración › Tipos documentales</a>
-					y después usa «Volver a clasificar».
+					y después usa «{sinClasificar ? 'Procesar' : 'Volver a clasificar'}».
 				</p>
 			{/if}
 		</div>
 	{/if}
 
-	{#if sinLeer && !repetido && tipoActual}
-		<!-- Criterio 6: no se pudo leer (o nunca se extrajo). -->
+	{#if sinLeer && !repetido && (tipoActual || ilegible)}
+		<!-- Criterio 6: no se pudo leer (con tipo o sin él), o tiene tipo y nunca se extrajo. -->
 		<div class="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 dark:border-red-900 dark:bg-red-950/40" data-testid="resolver-sin-leer">
 			<p class="flex items-center gap-1.5 text-sm font-medium text-red-900 dark:text-red-100">
 				<FileX class="size-4 shrink-0 text-red-600 dark:text-red-300" aria-hidden="true" />
@@ -482,7 +488,7 @@
 		</div>
 	{:else}
 		<div class="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
-			{#if esPdf && !separando}
+			{#if esPdf && !separando && !ilegible}
 				<button
 					type="button"
 					class="flex items-center gap-1 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-50"

@@ -4,7 +4,7 @@
  */
 import type { CasoDelResultado } from '$lib/reglas/reglas';
 import type { DetalleDeCorrida, Duplicado, FaltaDeCorrida, MotivoDeFalta, ValorFinalDeCorrida } from '$lib/reglas/ejecutar';
-import { requiereRevisionEnExpediente, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
+import { documentosPorRevisar, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 
 /** Un renglón del historial: lo de la tabla, sin la foto pesada. */
 export type EjecucionResumen = {
@@ -119,7 +119,7 @@ export const cuantosSinRevisar = (n: number) => `${n} ${n === 1 ? 'documento' : 
  * los dice, y el BFF los guarda con la ejecución.
  */
 export function documentosSinRevisar(documentos: DocumentoDeExpediente[] | null | undefined): { id: string; nombre: string }[] {
-	return (documentos ?? []).filter(requiereRevisionEnExpediente).map((d) => ({ id: d.id, nombre: d.nombreOriginal }));
+	return documentosPorRevisar(documentos ?? []).map((d) => ({ id: d.id, nombre: d.nombreOriginal }));
 }
 
 /** Lo que dice el aviso antes de ejecutar con dudas pendientes. */
