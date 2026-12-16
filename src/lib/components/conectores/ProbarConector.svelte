@@ -3,7 +3,8 @@
 	 * Probar una operación de un conector (2026-12-04): se elige la operación, se llenan sus parámetros (arrancan con el ejemplo o el valor por omisión
 	 * de la especificación, así que la primera prueba casi siempre es un clic) y «Llamar» le pide al servidor que la haga con la credencial guardada.
 	 * Se ve el código con que respondió la API, cuánto tardó, la dirección que se llamó (con la credencial tapada si viaja en ella) y la respuesta, con
-	 * sangría si es JSON. La credencial no pasa por aquí.
+	 * sangría si es JSON. La credencial no pasa por aquí. Con OAuth2 también se ve si el token es nuevo, reutilizado o renovado y cuánto le queda; si no
+	 * se consiguió, se dice por qué y no se llamó a la API (NEX-660, 2026-12-16).
 	 */
 	import { tick, untrack } from 'svelte';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
@@ -12,6 +13,7 @@
 	import CircleX from '@lucide/svelte/icons/circle-x';
 	import Copy from '@lucide/svelte/icons/copy';
 	import FlaskConical from '@lucide/svelte/icons/flask-conical';
+	import KeyRound from '@lucide/svelte/icons/key-round';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import Play from '@lucide/svelte/icons/play';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
@@ -23,6 +25,7 @@
 		detalleDeParametro,
 		faltantes,
 		parametrosParaProbar,
+		textoDeToken,
 		tituloDeOperacion,
 		valoresIniciales,
 		type Conector,
@@ -55,6 +58,8 @@
 	let cuerpo = $state<HTMLDivElement>();
 
 	const operacion = $derived(conector?.operaciones.find((o) => o.id === operacionId) ?? null);
+	/** OAuth2: no se consiguió el token, así que a la API ni se le llamó. */
+	const sinToken = $derived(resultado?.token?.estado === 'fallo');
 	const sinLlenar = $derived(operacion ? faltantes(operacion, valores) : []);
 	/** Lo que se mandó, para el renglón de los parámetros plegados: solo los que llevan valor. */
 	const enviados = $derived(operacion ? operacion.parametros.filter((p) => (valores[p.nombre] ?? '').trim()).map((p) => `${p.nombre}=${valores[p.nombre].trim()}`) : []);
@@ -266,11 +271,17 @@
 										{:else}
 											<span class="inline-flex items-center gap-1.5 font-medium text-red-700 dark:text-red-400">
 												<CircleX class="size-4" />
-												{resultado.estatus ?? 'Sin respuesta'}
+												{resultado.estatus ?? (sinToken ? 'Sin token' : 'Sin respuesta')}
 											</span>
 										{/if}
 										{#if resultado.estatus !== null}<span class="text-xs text-muted-foreground tabular-nums">{resultado.ms} ms</span>{/if}
-										{#if resultado.tipoContenido}<span class="text-xs text-muted-foreground">{resultado.tipoContenido}</span>{/if}
+										{#if resultado.tipoContenido}<span class="text-xs text-muted-foreground" title={resultado.tipoContenido}>{resultado.tipoContenido.split(';')[0]}</span>{/if}
+										{#if resultado.token && !sinToken}
+											<span class="inline-flex items-center gap-1 text-xs text-muted-foreground" data-testid="token-de-prueba" data-estado={resultado.token.estado}>
+												<KeyRound class="size-3 shrink-0" aria-hidden="true" />
+												{textoDeToken(resultado.token)}
+											</span>
+										{/if}
 										{#if resultado.cuerpo}
 											<button type="button" class="ml-auto inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onclick={copiar} data-testid="copiar-respuesta">
 												<Copy class="size-3.5" />
@@ -278,11 +289,11 @@
 											</button>
 										{/if}
 									</div>
-									{#if resultado.url}
+									{#if resultado.url && !sinToken}
 										<p class="border-b border-border px-3 py-2 font-mono text-[11px] break-all text-muted-foreground" data-testid="url-llamada">GET {resultado.url}</p>
 									{/if}
 									{#if resultado.error}
-										<p class="px-3 pt-2 text-sm text-red-700 dark:text-red-400" data-testid="error-api">{resultado.error}</p>
+										<p class="px-3 pt-2 text-sm text-red-700 last:pb-2 dark:text-red-400" data-testid="error-api">{resultado.error}</p>
 									{/if}
 									{#if resultado.cuerpo}
 										<pre class="max-h-96 overflow-auto px-3 py-2 font-mono text-xs leading-relaxed whitespace-pre-wrap text-foreground" data-testid="cuerpo-respuesta">{resultado.cuerpo}</pre>

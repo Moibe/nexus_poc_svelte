@@ -6,7 +6,9 @@
 	 *     devuelve sus operaciones de lectura. Con una dirección, el servidor la descarga (detrás de su guarda contra la red interna).
 	 *  2. **Datos**: nombre (sugerido del título de la especificación), descripción, URL base (la que declara la especificación, editable), qué
 	 *     operaciones exponer (todas marcadas al principio) y la autenticación. La credencial se escribe aquí y no vuelve: al editar, vacía conserva
-	 *     la que había (mientras no cambie el tipo).
+	 *     la que había (mientras no cambie el tipo). Con OAuth2 (NEX-660, 2026-12-16) se piden la dirección del token, el client id, el secret y los
+	 *     permisos; si la especificación lo declara, ya viene elegido, con su dirección y sus permisos para marcarlos. Al editar, el client id y el
+	 *     secret vacíos también se conservan, salvo que la dirección del token cambie de servidor: entonces hay que volver a escribirlos.
 	 *
 	 * Al editar se abre directo en el paso 2: se lee el conector con su especificación y se vuelve a analizar, para ofrecer TODAS sus operaciones
 	 * (las expuestas, marcadas). «Cambiar especificación» vuelve al paso 1.
@@ -32,6 +34,8 @@
 		OPCIONES_AUTH,
 		cuantasOperaciones,
 		nombreSugerido,
+		permisosDe,
+		servidorDe,
 		tituloDeOperacion,
 		type Analisis,
 		type Conector,
@@ -73,6 +77,8 @@
 	let authTipo = $state<TipoDeAuth>('none');
 	let authNombre = $state('');
 	let authSecreto = $state('');
+	let authUrlToken = $state('');
+	let authPermisos = $state('');
 
 	let guardando = $state(false);
 	let error = $state('');
@@ -80,14 +86,24 @@
 
 	const editando = $derived(conector !== null);
 	const opcionAuth = $derived(OPCIONES_AUTH.find((o) => o.valor === authTipo) ?? OPCIONES_AUTH[0]);
+	const esOauth2 = $derived(authTipo === 'oauth2');
+	const hayGuardada = $derived(editando && conector?.auth.configurada === true && conector?.auth.tipo === authTipo);
+	/** La credencial de OAuth2 es de UN servidor de autorización: en otro no se conserva (nexus_back tampoco lo deja). */
+	const cambioDeServidor = $derived(hayGuardada && esOauth2 && servidorDe(authUrlToken) !== null && servidorDe(authUrlToken) !== servidorDe(conector?.auth.urlToken));
 	/** Al editar, con el mismo tipo de antes y una credencial guardada, dejar el campo vacío la conserva. */
-	const conservaSecreto = $derived(editando && conector?.auth.configurada === true && conector?.auth.tipo === authTipo);
+	const conservaSecreto = $derived(hayGuardada && !cambioDeServidor);
+	/** En OAuth2 el client id se guarda con el secret: los dos vacíos se conservan, pero uno nuevo pide también el suyo. */
+	const pideNombre = $derived(!(esOauth2 && conservaSecreto));
+	const pideSecreto = $derived(!conservaSecreto || (esOauth2 && authNombre.trim().length > 0));
+	const permisosDeclarados = $derived(analisis?.oauth2?.permisos ?? []);
+	const permisosElegidos = $derived(new Set(permisosDe(authPermisos)));
 	const opcionesAuth = $derived(cifradoDisponible ? OPCIONES_AUTH : OPCIONES_AUTH.filter((o) => o.valor === 'none' || o.valor === conector?.auth.tipo));
 	const listo = $derived(
 		analisis !== null &&
 			nombre.trim().length > 0 &&
 			elegidas.size > 0 &&
-			(authTipo === 'none' || (authNombre.trim().length > 0 && (authSecreto.trim().length > 0 || conservaSecreto)))
+			(authTipo === 'none' ||
+				((!pideNombre || authNombre.trim().length > 0) && (!pideSecreto || authSecreto.trim().length > 0) && (!esOauth2 || authUrlToken.trim().length > 0)))
 	);
 
 	function limpiar() {
@@ -105,7 +121,25 @@
 		authTipo = 'none';
 		authNombre = '';
 		authSecreto = '';
+		authUrlToken = '';
+		authPermisos = '';
 		error = '';
+	}
+
+	/** Lo escrito para un tipo no sirve para otro (una cabecera no es un client id): se empieza de limpio, o de lo guardado si es el de antes. */
+	function elegirAuth(tipo: TipoDeAuth) {
+		if (tipo === authTipo) return;
+		const guardada = conector?.auth.tipo === tipo ? conector.auth : null;
+		authTipo = tipo;
+		authNombre = guardada?.nombre ?? '';
+		authSecreto = '';
+		authUrlToken = guardada?.urlToken ?? analisis?.oauth2?.urlToken ?? '';
+		authPermisos = guardada?.permisos ?? '';
+	}
+
+	function alternarPermiso(permiso: string) {
+		const lista = permisosDe(authPermisos);
+		authPermisos = (lista.includes(permiso) ? lista.filter((p) => p !== permiso) : [...lista, permiso]).join(' ');
 	}
 
 	// Cada vez que se abre: limpio para un alta; para editar, se lee el conector con su especificación y se vuelve a analizar.
@@ -139,6 +173,8 @@
 			elegidas = new Set(c.operaciones.map((o) => o.id).filter((id) => disponibles.has(id)));
 			authTipo = c.auth.tipo;
 			authNombre = c.auth.nombre;
+			authUrlToken = c.auth.urlToken ?? '';
+			authPermisos = c.auth.permisos ?? '';
 			paso = 'datos';
 		} catch {
 			error = 'No se pudo contactar al servidor. Revisa tu conexión e intenta de nuevo.';
@@ -183,6 +219,11 @@
 			if (!nombre.trim()) nombre = nombreSugerido(a);
 			if (!urlBase.trim() || !editando) urlBase = a.urlBaseSugerida;
 			analisis = a;
+			// La especificación ya dice que se autentica con OAuth2: se propone, sin pisar lo que la persona haya elegido.
+			if (!editando && cifradoDisponible && a.oauth2) {
+				if (authTipo === 'none') elegirAuth('oauth2');
+				else if (esOauth2 && !authUrlToken.trim()) authUrlToken = a.oauth2.urlToken;
+			}
 			paso = 'datos';
 		} catch {
 			error = 'No se pudo contactar al servidor. Revisa tu conexión e intenta de nuevo.';
@@ -215,7 +256,12 @@
 		if (!listo || guardando || !analisis) return;
 		guardando = true;
 		error = '';
-		const auth = { tipo: authTipo, nombre: authTipo === 'none' ? null : authNombre.trim(), secreto: authTipo === 'none' ? null : authSecreto.trim() || null };
+		const auth = {
+			tipo: authTipo,
+			nombre: authTipo === 'none' ? null : authNombre.trim(),
+			secreto: authTipo === 'none' ? null : authSecreto.trim() || null,
+			...(esOauth2 ? { urlToken: authUrlToken.trim(), permisos: authPermisos.trim() } : {})
+		};
 		// El orden de la especificación, no el de los clics.
 		const operaciones = analisis.operaciones.map((o) => o.id).filter((id) => elegidas.has(id));
 		const cuerpo: Record<string, unknown> = { nombre: nombre.trim(), descripcion: descripcion.trim(), urlBase: urlBase.trim(), operaciones, auth };
@@ -437,10 +483,7 @@
 										role="radio"
 										aria-checked={authTipo === o.valor}
 										data-testid="auth-{o.valor}"
-										onclick={() => {
-											authTipo = o.valor;
-											authSecreto = '';
-										}}
+										onclick={() => elegirAuth(o.valor)}
 										class="rounded-lg border px-3 py-1.5 text-sm transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 {authTipo === o.valor
 											? 'border-primary bg-primary/10 font-medium text-primary dark:border-blue-300 dark:text-blue-300'
 											: 'border-border text-muted-foreground hover:text-foreground'}">{o.etiqueta}</button
@@ -453,13 +496,39 @@
 								</p>
 							{/if}
 							{#if authTipo !== 'none'}
+								{#if esOauth2}
+									<div class="flex flex-col gap-2">
+										<label for="auth-url-token" class={etiquetaCampo}>Dirección del token *</label>
+										<input
+											id="auth-url-token"
+											type="url"
+											bind:value={authUrlToken}
+											data-testid="auth-url-token"
+											autocomplete="off"
+											class="{campoTexto} font-mono text-xs"
+											placeholder="https://auth.ejemplo.com/oauth/token"
+										/>
+										{#if cambioDeServidor}
+											<p class="text-xs text-amber-700 dark:text-amber-400" data-testid="cambio-de-servidor">
+												La dirección cambió a otro servidor: escribe otra vez el client id y el secret.
+											</p>
+										{/if}
+									</div>
+								{/if}
 								<div class="grid gap-4 sm:grid-cols-2">
 									<div class="flex flex-col gap-2">
-										<label for="auth-nombre" class={etiquetaCampo}>{opcionAuth.nombre} *</label>
-										<input id="auth-nombre" bind:value={authNombre} data-testid="auth-nombre" autocomplete="off" class="{campoTexto} font-mono text-xs" placeholder={opcionAuth.ejemploNombre} />
+										<label for="auth-nombre" class={etiquetaCampo}>{opcionAuth.nombre}{pideNombre ? ' *' : ''}</label>
+										<input
+											id="auth-nombre"
+											bind:value={authNombre}
+											data-testid="auth-nombre"
+											autocomplete="off"
+											class="{campoTexto} font-mono text-xs"
+											placeholder={pideNombre ? opcionAuth.ejemploNombre : 'Vacío: se conserva el guardado'}
+										/>
 									</div>
 									<div class="flex flex-col gap-2">
-										<label for="auth-secreto" class={etiquetaCampo}>{opcionAuth.secreto}{conservaSecreto ? '' : ' *'}</label>
+										<label for="auth-secreto" class={etiquetaCampo}>{opcionAuth.secreto}{pideSecreto ? ' *' : ''}</label>
 										<input
 											id="auth-secreto"
 											type="password"
@@ -467,13 +536,55 @@
 											data-testid="auth-secreto"
 											autocomplete="new-password"
 											class="{campoTexto} font-mono text-xs"
-											placeholder={conservaSecreto ? 'Vacío: se conserva la guardada' : ''}
+											placeholder={pideSecreto ? '' : esOauth2 ? 'Vacío: se conserva el guardado' : 'Vacío: se conserva la guardada'}
 										/>
 									</div>
 								</div>
-								<p class="text-xs text-muted-foreground">
-									Se guarda cifrada en el servidor y no se vuelve a mostrar{authTipo === 'header' ? '. Si la API pide «Bearer», escríbelo en el valor: Bearer …' : '.'}
-								</p>
+								{#if esOauth2}
+									<div class="flex flex-col gap-2">
+										<label for="auth-permisos" class={etiquetaCampo}>Permisos que se piden</label>
+										<input
+											id="auth-permisos"
+											bind:value={authPermisos}
+											data-testid="auth-permisos"
+											autocomplete="off"
+											spellcheck={false}
+											class="{campoTexto} font-mono text-xs"
+											placeholder="leer escribir"
+										/>
+										{#if permisosDeclarados.length > 0}
+											<ul class="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto p-0.5" aria-label="Permisos que declara la especificación" data-testid="permisos-declarados">
+												{#each permisosDeclarados as permiso (permiso.nombre)}
+													{@const elegido = permisosElegidos.has(permiso.nombre)}
+													<li class="max-w-full">
+														<button
+															type="button"
+															aria-pressed={elegido}
+															title={permiso.descripcion || undefined}
+															data-testid="permiso-declarado"
+															data-permiso={permiso.nombre}
+															onclick={() => alternarPermiso(permiso.nombre)}
+															class="max-w-full truncate rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50 {elegido
+																? 'border-primary bg-primary/10 font-medium text-primary dark:border-blue-300 dark:text-blue-300'
+																: 'border-border text-muted-foreground hover:text-foreground'}">{permiso.nombre}</button
+														>
+													</li>
+												{/each}
+											</ul>
+										{/if}
+										<p class="text-xs text-muted-foreground">
+											Separados por espacios. {permisosDeclarados.length > 0 ? 'Arriba están los que declara la especificación. ' : ''}Vacío: los que la API dé por omisión.
+										</p>
+									</div>
+									<p class="text-xs text-muted-foreground" data-testid="ayuda-oauth2">
+										Biblioratum pide el token cuando hace falta, lo reutiliza mientras sirve y lo renueva solo. El client id y el secret se guardan cifrados en
+										el servidor y no se vuelven a mostrar.
+									</p>
+								{:else}
+									<p class="text-xs text-muted-foreground">
+										Se guarda cifrada en el servidor y no se vuelve a mostrar{authTipo === 'header' ? '. Si la API pide «Bearer», escríbelo en el valor: Bearer …' : '.'}
+									</p>
+								{/if}
 							{/if}
 						</fieldset>
 					</div>

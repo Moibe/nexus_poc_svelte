@@ -7,7 +7,7 @@
 	 * cómo salió la última prueba. «Nuevo conector» y «Editar» abren `ConectorModal` (especificación → operaciones y credencial); «Probar» abre
 	 * `ProbarConector`; «Borrar» pregunta con la confirmación de la casa. Todo es de quien administra la organización.
 	 *
-	 * Usar lo que traen estas APIs dentro de Biblioratum (en un proceso del motor de reglas, en la búsqueda) es el paso que sigue.
+	 * Lo que traen estas APIs ya se usa en los procesos del motor de reglas («Consultar API»); en la búsqueda, todavía no.
 	 */
 	import { invalidateAll } from '$app/navigation';
 	import FlaskConical from '@lucide/svelte/icons/flask-conical';

@@ -9,7 +9,8 @@ import type { PedidoDeConsulta, RespuestaDeConsulta } from '$lib/reglas/reglas';
 import { mensajeDeError, urlNexus } from '$lib/server/nexus';
 import { cabecerasConSesion } from '$lib/server/sesion';
 
-const ESPERA_MS = 45_000;
+/** nexus_back espera 15 s por petición, y con OAuth2 una consulta puede costar hasta cinco (el token de dos formas, la API, otro token y la API). */
+export const ESPERA_MS = 80_000;
 
 /** `ok`: la API contestó (aunque sea con un error suyo: eso es un dato). Si no: no se le pudo preguntar (el conector ya no existe, el tope, la red). */
 export type Consultado = { ok: true; respuesta: RespuestaDeConsulta } | { ok: false; status: number; mensaje: string };
