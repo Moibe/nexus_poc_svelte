@@ -2954,6 +2954,12 @@
 													{/each}
 												</Select.Content>
 											</Select.Root>
+											{#if !altaEnCurso}
+												<!-- NEX-673: el umbral se aplica al leer, también a lo ya procesado; subirlo manda documentos a «En duda» sin volver a subirlos. -->
+												<p class="text-xs text-muted-foreground" data-testid="aviso-umbral">
+													Al guardar, los documentos ya procesados se reevalúan con este umbral: si lo subes, los que queden por debajo pasan a «En duda».
+												</p>
+											{/if}
 										</div>
 
 										<div class="space-y-2">

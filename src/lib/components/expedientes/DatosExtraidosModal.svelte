@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confianzaCorta } from '$lib/expedientes/clasificador';
 	/**
 	 * El DETALLE de un documento: los DATOS EXTRAÍDOS que se guardaron al procesarlo (2026-10-29, Moibe: «una cosa es el file y otra los datos que se
 	 * extrajeron»; migración 0007). Enseña su tipo documental, su última corrida (cuándo, con qué confianza, cuántas lleva) y, en dos pestañas:
@@ -151,6 +152,9 @@
 		datos.campos = datos.campos.map((c) => (c.ruta === nuevo.ruta ? { ...c, ...nuevo } : c));
 		if (nuevo.revision?.como !== 'esta_bien') corregidosEnLaSesion++;
 		void refrescar();
+		// NEX-670 y NEX-671: lo de atrás (la tarjeta del resultado, el historial, las cuentas) se pone al día en cuanto se guarda, sin esperar a recargar:
+		// una ejecución que usó este documento pasa a «Desactualizada» en ese momento.
+		void invalidateAll().catch(() => {});
 	}
 
 	/** Vuelve a pedir los datos del documento abierto, sin cambiar de pestaña. Si quedó «Revisado» por sus campos, lo avisa y la lista se pone al día. */
@@ -426,7 +430,7 @@
 					<DialogPrimitive.Description class="text-xs leading-relaxed text-muted-foreground">
 						{#if datos?.extraccion}
 							{datos.extraccion.tipoDocumental.nombre ?? 'Tipo documental eliminado'} · {fechaCorta(datos.extraccion.terminadaEn)}
-							{#if datos.extraccion.confianzaPromedio !== null}· confianza {datos.extraccion.confianzaPromedio.toFixed(0)}%{/if}
+							{#if datos.extraccion.confianzaPromedio !== null}· confianza {confianzaCorta(datos.extraccion.confianzaPromedio)}%{/if}
 							{#if datos.extraccion.totalCorridas > 1}· procesado {datos.extraccion.totalCorridas} veces{/if}
 						{:else if datos?.clasificacion?.tipoDocumental}
 							Clasificado como {datos.clasificacion.tipoDocumental.nombre}, sin datos extraídos todavía

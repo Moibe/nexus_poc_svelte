@@ -15,6 +15,14 @@ export function porcentaje(valor: number): string {
 	return `${Number(valor.toFixed(2))}%`;
 }
 
+/**
+ * La confianza de un dato, en corto y SIN redondear hacia arriba (NEX-672): con un decimal si lo trae, recortado. 99.99 se lee «99.9», no «100»: junto a
+ * «mínimo 100 %» y «Confianza insuficiente», un «100 %» se contradecía. Solo el número; quien la usa pone el «%».
+ */
+export function confianzaCorta(valor: number): string {
+	return String(Math.floor(valor * 10 + 1e-6) / 10);
+}
+
 /** La nota fija de la ventana de subir archivos a un expediente. */
 export function notaDeSubida(): string {
 	return 'Cada archivo se clasifica al subirlo: el clasificador reconoce de qué tipo documental es, y los procesos del motor de reglas usan ese tipo para encontrarlo dentro del expediente. Si reconoce un tipo activo, también se extraen sus datos, que es lo que leen los procesos.';

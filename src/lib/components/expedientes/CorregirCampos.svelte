@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confianzaCorta } from '$lib/expedientes/clasificador';
 	/**
 	 * Revisar y corregir los datos extraídos de un documento (HU073 del Figma, «corregir campos», 2026-11-26; Moibe: «va, haz la pantalla de corrección con el
 	 * HU073»). Vive como pestaña del detalle de datos extraídos (`DatosExtraidosModal`), que es donde nuestro modelo ya enseña lo extraído.
@@ -211,7 +212,7 @@
 					<div>
 						<p class="text-xs text-muted-foreground">Confianza obtenida</p>
 						<p class="mt-0.5 text-sm text-foreground tabular-nums">
-							{typeof c.confianza === 'number' ? `${c.confianza.toFixed(0)} %` : '—'}
+							{typeof c.confianza === 'number' ? `${confianzaCorta(c.confianza)} %` : '—'}
 							<span class="text-xs text-muted-foreground" data-testid="campo-corregir-umbral">· mínimo {umbralDe(c)} %</span>
 						</p>
 					</div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confianzaCorta } from '$lib/expedientes/clasificador';
 	/**
 	 * «Probar con documentos» — ver qué extrae un tipo documental ACTIVO con documentos de ejemplo, antes de confiar en él (2026-11-07, Moibe: «sí, me gusta esa
 	 * propuesta, hazla así»). Document AI le pone confianza a todo, también a lo que se equivoca (en las actas, con errores en 1.00 y aciertos en 0.41), así que
@@ -162,7 +163,7 @@
 		fase = 'resultado';
 	}
 
-	const confianzaTexto = (c: number | null) => (c === null ? '—' : `${c.toFixed(0)} %`);
+	const confianzaTexto = (c: number | null) => (c === null ? '—' : `${confianzaCorta(c)} %`);
 	const CLASE_DE_CALIDAD = { Buena: 'text-green-700 dark:text-green-400', Media: 'text-amber-700 dark:text-amber-400', Baja: 'text-destructive dark:text-red-300' } as const;
 </script>
 

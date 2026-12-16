@@ -8,6 +8,8 @@
  * (`node --experimental-strip-types`).
  */
 
+import { confianzaCorta } from './clasificador';
+
 /** Lo que dice la lista de cada expediente. */
 export type Expediente = {
 	id: string;
@@ -115,7 +117,7 @@ export type ClasificacionDeDocumento = {
 
 /** La ayuda del estado de un documento con clasificación dudosa: qué tan seguro estaba el clasificador y dónde se decide. */
 export function ayudaDeClasificacionDudosa(c: Pick<ClasificacionDeDocumento, 'tipoNombre' | 'confianza'>): string {
-	const conf = c.confianza !== null ? ` con ${Math.round(c.confianza)} % de confianza` : '';
+	const conf = c.confianza !== null ? ` con ${confianzaCorta(c.confianza)} % de confianza` : '';
 	return `Clasificación dudosa: se reconoció como «${c.tipoNombre ?? 'un tipo'}»${conf}. Confirma el tipo o elige otro en Detalle.`;
 }
 
