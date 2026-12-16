@@ -105,6 +105,7 @@
 			columnas,
 			visibles: columnas.map((_, i) => i).filter((i) => !ocultas.has(i)),
 			numericas: columnas.map((_, i) => esColumnaNumerica(filas, i)),
+			dinero: columnas.map((_, i) => r.columnasDinero?.includes(i) ?? false),
 			delConector: columnas.map((_, i) => r.conector?.columnas.includes(i) ?? false),
 			filas: renglonesParaLeer(r, orden),
 			conEnlace: tipos.length > 0,
@@ -238,7 +239,7 @@
 {#if r.filas.length > 0 && plan && enGrafica}
 	<!-- Una gráfica por respuesta: con otra respuesta se arma de nuevo (y vuelve a la primera columna de números). -->
 	{#key r}
-		<GraficaRespuesta columnas={r.columnas} filas={r.filas} {plan} {pregunta} bind:elegida={medida} />
+		<GraficaRespuesta columnas={r.columnas} filas={r.filas} columnasDinero={r.columnasDinero} {plan} {pregunta} bind:elegida={medida} />
 	{/key}
 {:else if r.filas.length > 0}
 	<!-- `relative`: sin él, los textos `sr-only` de los encabezados (que son `absolute`) no los recorta este contenedor y estiran la página. -->
@@ -295,7 +296,7 @@
 									? 'text-muted-foreground'
 									: ''}"
 							>
-								{formatearCelda(fila[i])}
+								{formatearCelda(fila[i], tabla.dinero[i])}
 							</td>
 						{/each}
 						{#if tabla.conEnlace}

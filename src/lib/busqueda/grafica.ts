@@ -328,9 +328,10 @@ export function escalaLinda(minimo: number, maximo: number, { enteros = false, c
 
 const COMPACTO = new Intl.NumberFormat('es-MX', { notation: 'compact', maximumFractionDigits: 1 });
 
-/** Un número del eje: completo por debajo de 10,000; compacto («12.5 k», «1.5 M») cuando el eje llega a 10,000. */
-export function formatoEje(valor: number, mayorDelEje: number): string {
-	return Math.abs(mayorDelEje) >= 10_000 ? COMPACTO.format(valor) : formatearNumero(valor);
+/** Un número del eje: completo por debajo de 10,000; compacto («12.5 k», «1.5 M») cuando el eje llega a 10,000. Un monto lleva su «$», sin centavos. */
+export function formatoEje(valor: number, mayorDelEje: number, dinero = false): string {
+	const cifra = (n: number) => (Math.abs(mayorDelEje) >= 10_000 ? COMPACTO.format(n) : formatearNumero(n));
+	return dinero ? `${valor < 0 ? '-' : ''}$${cifra(Math.abs(valor))}` : cifra(valor);
 }
 
 /** El texto que cabe en `ancho`, con «…» si hubo que cortarlo (el completo va en el aviso flotante y en la tabla). */
@@ -384,9 +385,9 @@ export function caminoDeBarra(xBase: number, xFin: number, arriba: number, groso
  * Dónde va cada barra en un ancho dado: las categorías a la izquierda (alineadas a la barra, cortadas con «…» si no caben en ~30 % del ancho, 40 % en
  * pantallas angostas), las barras desde el cero y el valor en la punta. Todas las barras llevan su valor, así que no hace falta eje de valores.
  */
-export function disponerBarras(barras: Barra[], ancho: number, medir: Medir): BarrasDispuestas {
+export function disponerBarras(barras: Barra[], ancho: number, medir: Medir, dinero = false): BarrasDispuestas {
 	const { fila, grosor, radio, separacionEtiqueta, separacionValor, margen } = BARRAS;
-	const textos = barras.map((b) => formatearNumero(b.valor));
+	const textos = barras.map((b) => formatearNumero(b.valor, dinero));
 	const anchoValor = Math.ceil(Math.max(0, ...textos.map((t) => medir(t, 500)))) + separacionValor;
 	const largoEtiquetas = Math.ceil(Math.max(0, ...barras.map((b) => medir(b.etiqueta))));
 	const xEtiquetas = Math.min(largoEtiquetas, Math.max(64, Math.floor(ancho * (ancho < 480 ? 0.4 : 0.3))));
@@ -443,14 +444,14 @@ export type LineaDispuesta = {
  * Dónde va cada cosa de la línea: el eje de valores a la izquierda (números redondos, rejilla fina), las fechas abajo (las que caben sin encimarse,
  * siempre la última, el año solo en la primera y cuando cambia), la línea por tramos seguidos con su área tenue y el valor del último punto.
  */
-export function disponerLinea(datos: DatosLinea, escala: Escala, conCero: boolean, ancho: number, medir: Medir): LineaDispuesta {
+export function disponerLinea(datos: DatosLinea, escala: Escala, conCero: boolean, ancho: number, medir: Medir, dinero = false): LineaDispuesta {
 	const { alto, arriba, abajo, derecha, separacionEje, margenInterno, maxPuntosVisibles } = LINEA;
 	const valores = datos.puntos.map((p) => p.valor);
 	const minimo = Math.min(...valores);
 	const maximo = Math.max(...valores);
 	const y = escalaLinda(minimo, maximo, { enteros: valores.every(Number.isInteger), conCero: conCero || minimo < 0 });
 	const mayor = Math.max(Math.abs(y.desde), Math.abs(y.hasta));
-	const textosY = y.marcas.map((v) => formatoEje(v, mayor));
+	const textosY = y.marcas.map((v) => formatoEje(v, mayor, dinero));
 	const x0 = Math.ceil(Math.max(0, ...textosY.map((t) => medir(t)))) + separacionEje;
 	const plot = { x0, x1: ancho - derecha, y0: arriba, y1: alto - abajo };
 	const tMin = datos.puntos[0]?.t ?? 0;
@@ -510,7 +511,7 @@ export function disponerLinea(datos: DatosLinea, escala: Escala, conCero: boolea
 		? {
 				x: fin.x,
 				y: fin.y - 10,
-				texto: formatearNumero(fin.valor),
+				texto: formatearNumero(fin.valor, dinero),
 				ancla: (fin.x > plot.x1 - 40 ? 'end' : fin.x < plot.x0 + 40 ? 'start' : 'middle') as 'start' | 'middle' | 'end'
 			}
 		: null;

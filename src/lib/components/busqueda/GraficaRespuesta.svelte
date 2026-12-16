@@ -40,13 +40,16 @@
 	let {
 		columnas,
 		filas,
+		columnasDinero = [],
 		plan,
 		pregunta,
 		elegida = $bindable(null)
-	}: { columnas: string[]; filas: unknown[][]; plan: Plan; pregunta: string; elegida?: number | null } = $props();
+	}: { columnas: string[]; filas: unknown[][]; columnasDinero?: number[]; plan: Plan; pregunta: string; elegida?: number | null } = $props();
 	const id = $props.id();
 
 	const medida = $derived(elegida !== null && plan.medidas.includes(elegida) ? elegida : plan.medidas[0]);
+	/** Lo graficado es un monto: sus números se leen «$9,048.00», como en la tabla (NEX-666). */
+	const dinero = $derived(columnasDinero.includes(medida));
 	let ancho = $state(0);
 	/** La barra o el punto bajo el puntero (o el que se recorre con las flechas). */
 	let activo = $state<number | null>(null);
@@ -74,9 +77,9 @@
 	const titulo = $derived(tituloDeGrafica(columnas, plan, medida));
 	const barras = $derived(plan.forma === 'barras' ? barrasDe(columnas, filas, plan, medida) : null);
 	const linea = $derived(plan.forma === 'linea' ? lineaDe(filas, plan, medida) : null);
-	const dibujoBarras = $derived(barras && ancho > 0 ? disponerBarras(barras.barras, ancho, medir) : null);
+	const dibujoBarras = $derived(barras && ancho > 0 ? disponerBarras(barras.barras, ancho, medir, dinero) : null);
 	const dibujoLinea = $derived(
-		linea && plan.escala && ancho > 0 && linea.puntos.length > 0 ? disponerLinea(linea, plan.escala, esSumable(columnas[medida] ?? ''), ancho, medir) : null
+		linea && plan.escala && ancho > 0 && linea.puntos.length > 0 ? disponerLinea(linea, plan.escala, esSumable(columnas[medida] ?? ''), ancho, medir, dinero) : null
 	);
 	const notas = $derived(barras ? notasDeBarras(barras) : linea && plan.escala ? notasDeLinea(linea, plan.escala) : []);
 	const descripcion = $derived(
@@ -98,7 +101,7 @@
 		if (dibujoLinea) {
 			const p = dibujoLinea.puntos[activo];
 			if (!p) return null;
-			return { valor: formatearNumero(p.valor), etiqueta: p.etiqueta, detalle: '', x: p.x, arriba: p.y - 6, abajo: p.y + 6 };
+			return { valor: formatearNumero(p.valor, dinero), etiqueta: p.etiqueta, detalle: '', x: p.x, arriba: p.y - 6, abajo: p.y + 6 };
 		}
 		return null;
 	});

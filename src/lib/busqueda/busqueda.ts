@@ -99,6 +99,8 @@ export type Respuesta = {
 	aviso?: string | null;
 	/** NEX-659: si además de los documentos se consultó un conector. */
 	conector?: ConectorUsado | null;
+	/** NEX-666: los índices de las columnas que son montos (sus números se leen «$9,048.00»). */
+	columnasDinero?: number[];
 };
 
 /** Lo que sale de preguntar: la tabla, o un caso que se dice con sus palabras. `tope`: se llegó al tope de uso (NEX-609) o se preguntó muy seguido. */
@@ -190,19 +192,22 @@ const FECHA_HORA = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:\.\d
 const MES = /^(\d{4})-(0[1-9]|1[0-2])$/;
 export const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 
-export function formatearNumero(n: number): string {
-	return new Intl.NumberFormat('es-MX', { maximumFractionDigits: 6 }).format(n);
+/** Un número con separador de miles y sin ceros de más; si es un monto (NEX-666), como se escribe el dinero: «$9,048.00», «-$1,200.50». */
+export function formatearNumero(n: number, dinero = false): string {
+	if (!dinero) return new Intl.NumberFormat('es-MX', { maximumFractionDigits: 6 }).format(n);
+	const cifra = new Intl.NumberFormat('es-MX', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(n));
+	return `${n < 0 ? '-' : ''}$${cifra}`;
 }
 
 /**
  * Una celda como la lee una persona: `null` es «—»; una fecha `AAAA-MM-DD` sale «15 mar 2024»; un mes `AAAA-MM` sale «mar 2024» (NEX-610: igual que
  * en la gráfica); una fecha con hora (UTC, como la guarda el servidor) sale en la hora local «15 mar 2024, 10:30»; un número con separador de miles y
- * sin ceros de más; un booleano «Sí»/«No»; lo demás, tal cual.
+ * sin ceros de más (o como dinero, si su columna es de montos); un booleano «Sí»/«No»; lo demás, tal cual.
  */
-export function formatearCelda(valor: unknown): string {
+export function formatearCelda(valor: unknown, dinero = false): string {
 	if (valor === null || valor === undefined) return '—';
 	if (typeof valor === 'boolean') return valor ? 'Sí' : 'No';
-	if (typeof valor === 'number') return Number.isFinite(valor) ? formatearNumero(valor) : String(valor);
+	if (typeof valor === 'number') return Number.isFinite(valor) ? formatearNumero(valor, dinero) : String(valor);
 	if (typeof valor === 'string') {
 		const m = MES.exec(valor);
 		if (m) return `${MESES[Number(m[2]) - 1]} ${m[1]}`;
@@ -720,13 +725,13 @@ export function sugerenciasDe(valor: unknown, pregunta: string): string[] {
 }
 
 /** El valor de una respuesta que es UN dato (un renglón con una sola columna a la vista), para enseñarlo en el resumen de una pregunta anterior. */
-export function valorUnico(respuesta: Pick<Respuesta, 'columnas' | 'filas'>): { columna: string; valor: string } | null {
+export function valorUnico(respuesta: Pick<Respuesta, 'columnas' | 'filas' | 'columnasDinero'>): { columna: string; valor: string } | null {
 	if (respuesta.filas.length !== 1) return null;
 	const ocultas = indicesOcultos(respuesta.columnas);
 	const visibles = respuesta.columnas.map((_, i) => i).filter((i) => !ocultas.has(i));
 	if (visibles.length !== 1) return null;
 	const i = visibles[0];
-	return { columna: respuesta.columnas[i] || 'Respuesta', valor: formatearCelda(respuesta.filas[0][i]) };
+	return { columna: respuesta.columnas[i] || 'Respuesta', valor: formatearCelda(respuesta.filas[0][i], respuesta.columnasDinero?.includes(i) ?? false) };
 }
 
 /**
