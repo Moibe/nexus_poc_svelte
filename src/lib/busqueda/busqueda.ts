@@ -47,6 +47,35 @@ export const MOSTRAR_INSTRUCCIONES = false;
 /** De dónde salió la consulta (NEX-609): el modelo, un ejemplo aprobado por la organización o una pregunta igual que ya había salido bien. */
 export type Origen = 'modelo' | 'ejemplo' | 'anterior';
 
+/** Una llamada a la API de un conector: con qué parámetros y cómo salió. */
+export type LlamadaAlConector = {
+	parametros: { nombre: string; valor: string }[];
+	ok: boolean;
+	estatus: number | null;
+	ms: number | null;
+	error: string | null;
+};
+
+/**
+ * Lo que se consultó en un conector para contestar (NEX-659, 2026-12-16): cuál, con qué parámetros y cómo salió cada llamada. `columnas` son las que trajo
+ * su API; `filtro`, lo que se pidió que cumplieran («Al corriente: No»); `llamadaDeFila`, de cada renglón, cuál llamada fue la suya (null: de ese no se
+ * consultó); y `avisos`, lo que hay que saber para no leer de más en la respuesta (a cuáles no se les preguntó y por qué, cuáles fallaron).
+ */
+export type ConectorUsado = {
+	conectorId: string;
+	nombre: string;
+	/** La operación: su id y cómo se llama. */
+	operacion: string;
+	titulo: string;
+	columnas: number[];
+	filtro: string | null;
+	llamadas: LlamadaAlConector[];
+	llamadaDeFila: (number | null)[];
+	/** A cuál tope se llegó: el de cada pregunta o el de la organización por minuto. */
+	tope: 'pregunta' | 'minuto' | null;
+	avisos: string[];
+};
+
 export type Respuesta = {
 	columnas: string[];
 	filas: unknown[][];
@@ -68,6 +97,8 @@ export type Respuesta = {
 	/** NEX-612: el expediente desde el que se preguntó (null: toda la organización) y, sin renglones, por qué (sin ejecuciones o sin documentos). */
 	expediente?: string | null;
 	aviso?: string | null;
+	/** NEX-659: si además de los documentos se consultó un conector. */
+	conector?: ConectorUsado | null;
 };
 
 /** Lo que sale de preguntar: la tabla, o un caso que se dice con sus palabras. `tope`: se llegó al tope de uso (NEX-609) o se preguntó muy seguido. */
@@ -143,10 +174,12 @@ export function notaDeOrigen(origen: Origen | undefined): string | null {
 	return null;
 }
 
-/** «1 renglón», «14 renglones», o el aviso de que hay más de los que se muestran. */
-export function textoDeRenglones(respuesta: Pick<Respuesta, 'filas' | 'hayMas' | 'tope'>): string {
+/** «1 renglón», «14 renglones», o el aviso de que hay más de los que se muestran. Sin ninguno porque el conector no contestó, no se dice que no hay. */
+export function textoDeRenglones(respuesta: Pick<Respuesta, 'filas' | 'hayMas' | 'tope' | 'conector'>): string {
 	const n = respuesta.filas.length;
 	if (respuesta.hayMas) return `Hay más de ${formatearNumero(respuesta.tope)} renglones: se muestran los primeros ${formatearNumero(respuesta.tope)}.`;
+	const c = respuesta.conector;
+	if (n === 0 && c && (c.tope || c.llamadas.some((l) => !l.ok))) return `No se pudo consultar «${c.nombre}».`;
 	if (n === 0) return 'No hay información que responda a eso.';
 	return n === 1 ? '1 renglón' : `${formatearNumero(n)} renglones`;
 }
@@ -254,6 +287,8 @@ export type PorRevisar = {
 	veces: number;
 	personasUtil: number;
 	autor: Persona;
+	/** NEX-659: el conector que usó, si usó uno, y cómo se llama la operación. */
+	conector?: { nombre: string; titulo: string } | null;
 };
 
 /** Un ejemplo aprobado de la organización (`GET /busqueda/ejemplos`). */
@@ -265,6 +300,7 @@ export type EjemploAprobado = {
 	aprobadoEn: string | null;
 	reusos: number;
 	aprobadoPor: Persona;
+	conector?: { nombre: string; titulo: string } | null;
 };
 
 /** Cómo se nombra a una persona en las listas: su nombre, si no su correo, si no «alguien de tu organización» (una cuenta retirada). */
@@ -345,6 +381,24 @@ export function ordenarFilas(filas: unknown[][], orden: Orden): unknown[][] {
 		if (vacioA) return 1;
 		if (vacioB) return -1;
 		return signo * comparar(a, b);
+	});
+}
+
+export const SIN_CONSULTAR = 'Sin consultar';
+export const NO_CONTESTO = 'No contestó';
+
+/**
+ * Los renglones como se leen, en la tabla y en el CSV: en su orden y, si una celda que trajo un conector viene vacía porque de ese renglón no se le preguntó
+ * o porque la llamada falló, con eso en vez de un «—», que querría decir que la API contestó sin ese dato (NEX-659).
+ */
+export function renglonesParaLeer({ filas, conector }: Pick<Respuesta, 'filas' | 'conector'>, orden: Orden): unknown[][] {
+	if (!conector) return ordenarFilas(filas, orden);
+	// Cada renglón con su lugar al final, para saber cuál llamada fue la suya después de ordenarlos.
+	const conLugar = filas.map((f, i) => [...f, i]);
+	return ordenarFilas(conLugar, orden).map((f) => {
+		const suya = conector.llamadaDeFila[f[f.length - 1] as number] ?? null;
+		const porque = suya === null ? SIN_CONSULTAR : conector.llamadas[suya]?.ok === false ? NO_CONTESTO : null;
+		return f.slice(0, -1).map((v, i) => v ?? (conector.columnas.includes(i) ? porque : null));
 	});
 }
 

@@ -7,7 +7,7 @@
 	 *
 	 * Dos secciones: «Por revisar» (una por pregunta, la más reciente: cuántas veces se hizo, a cuántas personas les sirvió, quién la hizo la última vez,
 	 * la frase de cómo se entendió y la consulta plegada, oculta por ahora: `MOSTRAR_CONSULTA_SQL`) y «Ejemplos aprobados» (quién lo aprobó, cuándo y
-	 * cuántas veces se reusó su consulta tal cual).
+	 * cuántas veces se reusó su consulta tal cual). Si la respuesta usó un conector, se dice cuál: el ejemplo volverá a consultarlo (NEX-659).
 	 *
 	 * Quien no administra ve que esto es de quien administra. Cada acción va a su BFF y después se vuelve a pedir todo (`invalidateAll`); el aviso verde o
 	 * rojo queda arriba, en una región que se anuncia.
@@ -16,6 +16,7 @@
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import Lock from '@lucide/svelte/icons/lock';
+	import Plug from '@lucide/svelte/icons/plug';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 
 	import AvisoRojo from '$lib/components/config/AvisoRojo.svelte';
@@ -79,6 +80,13 @@
 
 <svelte:head><title>Biblioratum — Ejemplos de la búsqueda</title></svelte:head>
 
+{#snippet usaConector(conector: { nombre: string; titulo: string })}
+	<p class="mt-2 flex items-start gap-1.5 text-xs text-muted-foreground" data-testid="ejemplo-conector">
+		<Plug class="mt-px size-3.5 shrink-0 text-primary dark:text-blue-300" aria-hidden="true" />
+		<span class="min-w-0 wrap-break-word">Consulta «{conector.nombre}» · {conector.titulo}</span>
+	</p>
+{/snippet}
+
 <p class="text-xs text-muted-foreground"><a href="/configuracion" class="hover:text-foreground hover:underline">Configuración</a> / Ejemplos de búsqueda</p>
 <div class="mt-2">
 	<h1 class="text-2xl font-semibold text-foreground">Ejemplos de tu organización</h1>
@@ -133,6 +141,7 @@
 						{#if p.explicacion}
 							<p class="mt-2 text-sm text-muted-foreground">{p.explicacion}</p>
 						{/if}
+						{#if p.conector}{@render usaConector(p.conector)}{/if}
 						{#if MOSTRAR_CONSULTA_SQL}
 							<details class="mt-2 text-sm" data-testid="por-revisar-consulta">
 								<summary class="cursor-pointer text-xs text-muted-foreground select-none hover:text-foreground">Ver la consulta</summary>
@@ -192,6 +201,7 @@
 						{#if e.explicacion}
 							<p class="mt-2 text-sm text-muted-foreground">{e.explicacion}</p>
 						{/if}
+						{#if e.conector}{@render usaConector(e.conector)}{/if}
 						{#if MOSTRAR_CONSULTA_SQL}
 							<details class="mt-2 text-sm" data-testid="ejemplo-consulta">
 								<summary class="cursor-pointer text-xs text-muted-foreground select-none hover:text-foreground">Ver la consulta</summary>

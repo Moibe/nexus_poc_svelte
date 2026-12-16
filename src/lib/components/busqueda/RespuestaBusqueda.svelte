@@ -5,6 +5,9 @@
 	 * consulta plegada (oculta por ahora: `MOSTRAR_CONSULTA_SQL`), la tabla ordenable con «Abrir» o la gráfica, «¿Te sirvió?» y, en la última pregunta
 	 * de la conversación, hasta tres preguntas para seguir, que al picarlas se preguntan dentro de la misma conversación.
 	 *
+	 * Si la respuesta usó un conector (NEX-659), dice cuál, con qué parámetros y cómo salió cada llamada, marca las columnas que trajo su API y, antes de la
+	 * tabla, avisa lo que no se pudo consultar (los topes, una llamada que falló): sin eso la respuesta parecería completa.
+	 *
 	 * Salió del +page.svelte de /busqueda con NEX-611: la página la usa para la última pregunta y para una anterior que se despliega. El orden de la
 	 * tabla y la columna que se grafica son de cada respuesta (`orden`, `medida`); la vista (tabla o gráfica), de toda la página (`vista`).
 	 */
@@ -14,10 +17,13 @@
 	import ChartBar from '@lucide/svelte/icons/chart-bar';
 	import ChartLine from '@lucide/svelte/icons/chart-line';
 	import ChevronsUpDown from '@lucide/svelte/icons/chevrons-up-down';
+	import CircleCheck from '@lucide/svelte/icons/circle-check';
+	import CircleX from '@lucide/svelte/icons/circle-x';
 	import CornerDownRight from '@lucide/svelte/icons/corner-down-right';
 	import Download from '@lucide/svelte/icons/download';
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import Info from '@lucide/svelte/icons/info';
+	import Plug from '@lucide/svelte/icons/plug';
 	import Repeat from '@lucide/svelte/icons/repeat';
 	import Table2 from '@lucide/svelte/icons/table-2';
 	import ThumbsDown from '@lucide/svelte/icons/thumbs-down';
@@ -36,10 +42,12 @@
 		MOSTRAR_CONSULTA_SQL,
 		MOTIVOS_NO,
 		MOSTRAR_SUGERENCIAS,
+		NO_CONTESTO,
 		nombreCsv,
 		notaDeOrigen,
 		ordenAlPicar,
-		ordenarFilas,
+		renglonesParaLeer,
+		SIN_CONSULTAR,
 		textoDeGracias,
 		textoDeRenglones,
 		type MotivoNo,
@@ -97,7 +105,8 @@
 			columnas,
 			visibles: columnas.map((_, i) => i).filter((i) => !ocultas.has(i)),
 			numericas: columnas.map((_, i) => esColumnaNumerica(filas, i)),
-			filas: ordenarFilas(filas, orden),
+			delConector: columnas.map((_, i) => r.conector?.columnas.includes(i) ?? false),
+			filas: renglonesParaLeer(r, orden),
 			conEnlace: tipos.length > 0,
 			encabezadoAbrir: encabezadoDeAbrir(tipos)
 		};
@@ -177,6 +186,45 @@
 		{nota}
 	</p>
 {/if}
+{#if r.conector}
+	{@const c = r.conector}
+	{#each c.avisos as aviso, i (i)}
+		<p class="mt-2 flex max-w-3xl items-start gap-1.5 text-sm text-foreground" data-testid="aviso-conector" data-tope={c.tope}>
+			<Info class="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+			{aviso}
+		</p>
+	{/each}
+	<!-- NEX-659: lo que se consultó fuera de los documentos, siempre a la vista. -->
+	<section
+		class="mt-2 w-fit max-w-full rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+		aria-label="Lo que se consultó en {c.nombre}"
+		data-testid="conector-usado"
+	>
+		<p class="flex items-start gap-1.5">
+			<Plug class="mt-px size-3.5 shrink-0 text-primary dark:text-blue-300" aria-hidden="true" />
+			<span class="min-w-0 wrap-break-word"><span class="font-medium text-foreground">{c.nombre}</span> · {c.titulo}{c.filtro ? ` · solo ${c.filtro}` : ''}</span>
+		</p>
+		{#if c.llamadas.length > 0}
+			<ul class="mt-1.5 space-y-1" data-testid="llamadas-conector">
+				{#each c.llamadas as llamada, i (i)}
+					<li class="flex items-start gap-1.5" data-testid="llamada-conector" data-ok={llamada.ok}>
+						{#if llamada.ok}
+							<CircleCheck class="mt-px size-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+							<span class="sr-only">Contestó:</span>
+						{:else}
+							<CircleX class="mt-px size-3.5 shrink-0 text-red-700 dark:text-red-400" aria-hidden="true" />
+							<span class="sr-only">No contestó bien:</span>
+						{/if}
+						<p class="min-w-0 wrap-break-word">
+							{#each llamada.parametros as p, j (p.nombre)}{j > 0 ? ', ' : ''}{p.nombre} <span class="font-mono text-foreground">{p.valor}</span>{:else}Sin parámetros{/each}
+							{#if llamada.error}<span class="text-red-700 dark:text-red-400">· {llamada.error}</span>{/if}
+						</p>
+					</li>
+				{/each}
+			</ul>
+		{/if}
+	</section>
+{/if}
 {#if MOSTRAR_CONSULTA_SQL && r.consulta}
 	<!-- Oculta por ahora (2026-11-26): ver `MOSTRAR_CONSULTA_SQL`. -->
 	<details class="mt-2 max-w-3xl text-sm" data-testid="consulta-usada">
@@ -193,7 +241,8 @@
 		<GraficaRespuesta columnas={r.columnas} filas={r.filas} {plan} {pregunta} bind:elegida={medida} />
 	{/key}
 {:else if r.filas.length > 0}
-	<div class="mt-3 overflow-x-auto rounded-2xl border-2 border-border bg-card">
+	<!-- `relative`: sin él, los textos `sr-only` de los encabezados (que son `absolute`) no los recorta este contenedor y estiran la página. -->
+	<div class="relative mt-3 overflow-x-auto rounded-2xl border-2 border-border bg-card">
 		<table class="w-full text-left text-sm" data-testid="tabla-respuesta">
 			<caption class="sr-only">Respuesta a «{pregunta}», ordenada por la columna marcada</caption>
 			<thead>
@@ -214,6 +263,10 @@
 									: ''} {esta ? 'font-medium text-foreground' : ''}"
 								onclick={() => (orden = ordenAlPicar(orden, i))}
 							>
+								{#if tabla.delConector[i]}
+									<Plug class="size-3 shrink-0 text-primary dark:text-blue-300" aria-hidden="true" />
+									<span class="sr-only">De «{r.conector?.nombre}»:</span>
+								{/if}
 								{tabla.columnas[i] || `Columna ${i + 1}`}
 								{#if !esta}
 									<ChevronsUpDown class="size-3.5 shrink-0 opacity-40" aria-hidden="true" />
@@ -237,7 +290,8 @@
 						{#each tabla.visibles as i (i)}
 							<td
 								class="max-w-md px-4 py-2 align-top wrap-break-word text-foreground {tabla.numericas[i] ? 'text-right tabular-nums' : ''} {fila[i] === null ||
-								fila[i] === undefined
+								fila[i] === undefined ||
+								(tabla.delConector[i] && (fila[i] === SIN_CONSULTAR || fila[i] === NO_CONTESTO))
 									? 'text-muted-foreground'
 									: ''}"
 							>

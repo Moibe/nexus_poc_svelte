@@ -10,6 +10,8 @@
  * OAuth2 con client credentials (NEX-660, 2026-12-16): se dan la dirección del token, el client id, el secret y los permisos, y el servidor pide el
  * token, lo reutiliza y lo renueva solo. El token tampoco pasa por aquí: al probar solo se dice si es nuevo y cuánto le queda.
  *
+ * La Búsqueda también puede contestar con lo que trae un conector, pero solo con las operaciones que quien administra le deje usar (NEX-659, 2026-12-16).
+ *
  * Aquí va lo que no depende de la pantalla: los tipos del cable, los textos y el formulario de prueba.
  */
 
@@ -58,6 +60,8 @@ export type Conector = {
 	urlBase: string;
 	titulo: string;
 	operaciones: Operacion[];
+	/** Los id de las operaciones que puede usar la Búsqueda. */
+	busqueda?: string[];
 	/** `urlToken` y `permisos`, solo en OAuth2; ahí `nombre` viene vacío: el client id se guarda cifrado con el secret y tampoco se enseña. */
 	auth: { tipo: TipoDeAuth; nombre: string; configurada: boolean; urlToken?: string; permisos?: string };
 	creadoEn: string | null;
@@ -83,6 +87,11 @@ export type ResultadoDePrueba = {
 	/** Solo en OAuth2. */
 	token?: TokenDePrueba;
 };
+
+/** Una operación del conector, para elegir si la Búsqueda la puede usar. Sin `datos` no se sabe qué trae: ni la especificación lo dice ni se ha probado. */
+export type OperacionEnBusqueda = { id: string; resumen: string; ruta: string; permitida: boolean; datos: { campo: string; tipo: string }[] };
+/** `topes`: cuántas llamadas puede hacer una pregunta, y cuántas por minuto toda la organización. */
+export type PanelDeBusqueda = { operaciones: OperacionEnBusqueda[]; topes: { porPregunta: number; porMinuto: number } };
 
 /**
  * Los conectores de la organización, como el lienzo del motor de reglas se los ofrece a sus nodos «Consultar API» por contexto (2026-12-04). Se
@@ -212,6 +221,12 @@ export function tituloDeOperacion(op: Operacion): string {
 /** Cuántas operaciones, en palabras. */
 export function cuantasOperaciones(n: number): string {
 	return n === 1 ? '1 operación' : `${n} operaciones`;
+}
+
+/** Si la Búsqueda lo puede usar, para su tarjeta: «Puede usar 1 de 2 operaciones» o «No lo usa». */
+export function textoDeBusqueda(c: Pick<Conector, 'operaciones' | 'busqueda'>): string {
+	const cuantas = c.busqueda?.length ?? 0;
+	return cuantas > 0 ? `Puede usar ${cuantas} de ${cuantasOperaciones(c.operaciones.length)}` : 'No lo usa';
 }
 
 /** Un nombre de conector sugerido a partir del título de la especificación (recortado al máximo). */

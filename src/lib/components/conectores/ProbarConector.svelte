@@ -35,10 +35,13 @@
 	let {
 		open = $bindable(false),
 		conector = null,
+		operacionInicial = null,
 		alProbar
 	}: {
 		open?: boolean;
 		conector?: Conector | null;
+		/** Con cuál operación se abre; sin ella, con la primera. */
+		operacionInicial?: string | null;
 		/** Después de cada llamada (para que la lista diga cómo salió la última prueba). */
 		alProbar?: () => void;
 	} = $props();
@@ -64,12 +67,12 @@
 	/** Lo que se mandó, para el renglón de los parámetros plegados: solo los que llevan valor. */
 	const enviados = $derived(operacion ? operacion.parametros.filter((p) => (valores[p.nombre] ?? '').trim()).map((p) => `${p.nombre}=${valores[p.nombre].trim()}`) : []);
 
-	// Al abrir (o al cambiar de conector): la primera operación, con sus valores de ejemplo. Solo depende de `open` y del conector.
+	// Al abrir (o al cambiar de conector): la operación pedida o la primera, con sus valores de ejemplo. Solo depende de `open` y del conector.
 	$effect(() => {
 		if (!open) return;
 		const c = conector;
 		untrack(() => {
-			const primera = c?.operaciones[0] ?? null;
+			const primera = c?.operaciones.find((o) => o.id === operacionInicial) ?? c?.operaciones[0] ?? null;
 			operacionId = primera?.id ?? '';
 			valores = primera ? valoresIniciales(primera) : {};
 			resultado = null;
