@@ -1,6 +1,6 @@
 /**
  * BFF: un conector — leerlo con su especificación (GET, para editarlo), editarlo (PUT: lo que no se manda se conserva; sin `auth.secreto`, la
- * credencial también) y borrarlo (DELETE).
+ * credencial también, mientras `urlBase` no cambie de servidor) y borrarlo (DELETE).
  */
 
 import { json, type RequestHandler } from '@sveltejs/kit';

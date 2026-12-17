@@ -64,6 +64,7 @@
 		type Node,
 		type OnBeforeDelete,
 		type OnBeforeReconnect,
+		type OnConnect,
 		type OnConnectEnd,
 		type OnReconnect,
 		type OnReconnectEnd,
@@ -103,6 +104,7 @@
 		NODO_VALOR_FINAL,
 		TEXTOS_DEL_RESULTADO,
 		abrirProceso,
+		columnasDeOtroGrupo,
 		entradasDeProcesoNuevo,
 		evaluar,
 		fechaDeHoy,
@@ -156,7 +158,7 @@
 	let { procesoDeEntrada = 'nuevo' }: { procesoDeEntrada?: string } = $props();
 	const esNuevo = $derived(procesoDeEntrada === 'nuevo');
 
-	const { screenToFlowPosition, fitView } = useSvelteFlow();
+	const { screenToFlowPosition, fitView, updateNodeData } = useSvelteFlow();
 
 	let nodes = $state.raw<Node[]>([]);
 	let edges = $state.raw<Edge[]>([]);
@@ -610,9 +612,30 @@
 	};
 
 	/** Cada entrada de un operador recibe UN campo: al conectar otro, el anterior se va. */
-	function alConectar() {
+	const alConectar: OnConnect = (conexion) => {
 		edges = edges.filter(
 			(e, i, todas) => todas.findLastIndex((o) => o.target === e.target && o.targetHandle === e.targetHandle) === i
+		);
+		quitarColumnasDeOtroGrupo(conexion);
+	};
+
+	/**
+	 * «Alguna fila coincide» (NEX-663): al conectar otro grupo a «Filas», las columnas elegidas que ese grupo no tiene se quitan y se dice, para elegirlas
+	 * de nuevo. Dejarlas puestas impediría guardar: el servidor no acepta una columna que el grupo no tiene.
+	 */
+	function quitarColumnasDeOtroGrupo(conexion: Conexion) {
+		const sobran = columnasDeOtroGrupo(conexion, nodes, tiposDocumentales);
+		if (sobran.length === 0) return;
+		updateNodeData(conexion.target, Object.fromEntries(sobran.map((s) => [s.llave, ''])));
+		// «Y también» solo enseña su columna si tiene algo conectado: sin cable no hay dónde elegirla y no se menciona.
+		const aLaVista = sobran.filter((s) => s.entrada === 'b' || edges.some((e) => e.target === conexion.target && e.targetHandle === 'c'));
+		if (aLaVista.length === 0) return;
+		const cuales = aLaVista.map((s) => `«${s.columna}»`).join(' y ');
+		const donde = aLaVista.map((s) => (s.entrada === 'b' ? '«Valor»' : '«Y también»')).join(' y ');
+		avisar(
+			aLaVista.length === 1
+				? `El grupo «${conexion.sourceHandle}» no tiene la columna ${cuales}: elige otra en ${donde}.`
+				: `El grupo «${conexion.sourceHandle}» no tiene las columnas ${cuales}: elige otras en ${donde}.`
 		);
 	}
 
@@ -629,6 +652,7 @@
 	/** Cada entrada recibe UN campo, también al mover un cable: el que estaba ahí se va y se queda el que se acaba de poner. */
 	const alMoverCable: OnReconnect = (_viejo, conexion) => {
 		edges = edges.filter((e) => !(e.target === conexion.target && e.targetHandle === conexion.targetHandle && !(e.source === conexion.source && e.sourceHandle === conexion.sourceHandle)));
+		quitarColumnasDeOtroGrupo(conexion);
 	};
 
 	/** Soltar el extremo en el VACÍO desconecta el cable. Soltarlo sobre un punto que no lo acepta lo deja donde estaba (y `alTerminarConexion` dice por qué). */

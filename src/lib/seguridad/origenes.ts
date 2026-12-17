@@ -11,6 +11,7 @@
 const DOMINIOS = [
 	'biblioratum.buzzword.com.mx',
 	'dev-biblioratum.buzzword.com.mx',
+	'test-biblioratum.buzzword.com.mx',
 	'staging-biblioratum.buzzword.com.mx',
 	// Alias anteriores que siguen atendiendo mientras el DNS de los nuevos no esté completo.
 	'nexus-doc.buzzword.com.mx',
