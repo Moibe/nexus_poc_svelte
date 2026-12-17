@@ -2244,6 +2244,25 @@ export function columnasDeFilas(cable: Conexion | undefined, nodos: readonly Nod
 	return salida?.forma === 'filas' ? (salida.columnas ?? []).filter((c) => c.familia !== null) : null;
 }
 
+/** Una columna elegida en «Alguna fila coincide» que el grupo recién conectado no tiene: dónde se guarda, a qué entrada pertenece y cómo se llamaba. */
+export type ColumnaSobrante = { llave: 'columnaB' | 'columnaC'; entrada: 'b' | 'c'; columna: string };
+
+/**
+ * Al conectar `cable` a «Filas» de «Alguna fila coincide», las columnas ya elegidas que ese grupo NO tiene (NEX-663): eran del grupo de antes y hay que
+ * elegirlas de nuevo. Las que también existen en el nuevo se quedan. El servidor no guarda una columna que el grupo no tiene, así que dejarlas impediría
+ * guardar el proceso. Vacío si el cable llega a otro lado.
+ */
+export function columnasDeOtroGrupo(cable: Conexion, nodos: readonly NodoMinimo[], tipos: readonly TipoDocumentalGuardado[]): ColumnaSobrante[] {
+	const regla = nodos.find((n) => n.id === cable.target);
+	if (cable.targetHandle !== 'a' || operadorDelNodo(regla)?.clave !== 'fila_coincide') return [];
+	const columnas = columnasDeFilas(cable, nodos, tipos);
+	if (!columnas) return [];
+	return (['b', 'c'] as const).flatMap((entrada): ColumnaSobrante[] => {
+		const columna = columnaDeFila(regla?.data, entrada);
+		return columna && !columnas.some((c) => c.nombre === columna) ? [{ llave: entrada === 'b' ? 'columnaB' : 'columnaC', entrada, columna }] : [];
+	});
+}
+
 /**
  * Lo que entrega un nodo «Valor final» con los valores de ejemplo: `listo` (ya tiene su valor), `sin_valores` (está conectado pero falta el
  * ejemplo de un campo, o la regla de la que viene no lo tiene) o `sin_conexion` (no tiene nada conectado, o lo conectado ya no sirve).
@@ -2599,7 +2618,10 @@ export function evaluar(
 				const columnas = columnasDeFilas(cables[0], nodos, tipos);
 				const usadas = (['b', 'c'] as const).filter((_, k) => !llegan[k + 1].ausente);
 				const elegidas = usadas.map((e) => columnas?.find((c) => c.nombre === columnaDeFila(datos, e)));
-				if (!columnas || elegidas.some((c) => !c)) estado = 'sin_conexion';
+				// NEX-663: un grupo, una lista o un documento entero en «Valor» no es un valor que buscar. El lienzo no deja conectarlo, pero el campo pudo
+				// cambiar después en la biblioteca: la regla queda incompleta, en vez de buscar ese texto y responder «No pasa».
+				const sueltos = usadas.every((_, k) => llegan[k + 1].fuente?.forma === 'valor');
+				if (!columnas || !sueltos || elegidas.some((c) => !c)) estado = 'sin_conexion';
 				else {
 					// Se compara como la columna; si la columna es texto, como lo que llega (una fecha escrita en un campo de texto sigue siendo esa fecha).
 					const comparadas = (elegidas as ColumnaDeFilas[]).map((c, k): ColumnaComparada => {

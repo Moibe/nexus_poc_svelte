@@ -205,6 +205,11 @@
 	const llevaTambien = $derived(esFilas && origenDe('c') !== null);
 	/** ¿La columna elegida para `entrada` es una del grupo conectado? Una que ya no está (se renombró en la biblioteca) es como no haber elegido. */
 	const columnaValida = (entrada: 'b' | 'c') => columnasDisponibles.some((c) => c.nombre === columnaDeFila(data, entrada));
+	/** ¿Lo conectado a «Valor» o «Y también» es UN valor? El lienzo no deja conectar otra cosa, pero el campo pudo cambiar en la biblioteca (NEX-663). */
+	const llegaUnValor = (entrada: 'b' | 'c') => {
+		const o = origenDe(entrada);
+		return o?.clase === 'campo' ? o.salida.forma === 'valor' : o?.clase === 'regla' ? o.entrega === 'valor' : o !== null;
+	};
 	/** Lo que sugiere la caja de las filas de ejemplo: las columnas en el orden en que se escriben («Nombre completo | Parentesco»). */
 	const ayudaDeFilas = $derived(
 		`Una fila por renglón: ${columnaDeFila(data, 'b') || 'Valor'}${llevaTambien ? ` ${SEPARADOR_DE_COLUMNAS} ${columnaDeFila(data, 'c') || 'Y también'}` : ''}`
@@ -277,7 +282,10 @@
 				if (esLogico) return def.entradas.length === 1 ? 'Conecta una regla' : 'Conecta una regla a cada entrada';
 				if (esFilas) {
 					if (!origenDe('a') || !origenDe('b')) return 'Conecta las filas de un grupo y un valor';
+					if (columnasDisponibles.length === 0) return '«Filas» recibe un grupo que se repite: conecta otro';
+					if (!llegaUnValor('b')) return '«Valor» recibe un solo valor: conecta otro dato';
 					if (!columnaValida('b')) return 'Elige la columna de «Valor»';
+					if (llevaTambien && !llegaUnValor('c')) return '«Y también» recibe un solo valor: conecta otro dato';
 					if (llevaTambien && !columnaValida('c')) return 'Elige la columna de «Y también»';
 					return 'Conecta las filas de un grupo y un valor';
 				}
