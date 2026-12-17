@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confianzaCorta } from '$lib/expedientes/clasificador';
 	/**
 	 * Resolver las dudas de un documento DENTRO de su expediente (HU 4 de HITL, NEX-621; Moibe, 2026-12-14: «si, adelante», entrega 1). Va arriba del detalle
 	 * del documento (`DatosExtraidosModal`, por su `acciones`) y solo para quien organiza. Dice qué le pasa al documento y ofrece qué hacer:
@@ -88,7 +89,7 @@
 	let otroTipo = $state('');
 	/** Los demás tipos activos (sin el que ya tiene), para «Otro tipo». */
 	const otrosTipos = $derived(tipos.filter((t) => t.id !== tipoActual?.id));
-	const pct = (n: number | null | undefined) => (typeof n === 'number' ? `${Math.round(n)} %` : '');
+	const pct = (n: number | null | undefined) => (typeof n === 'number' ? `${confianzaCorta(n)} %` : '');
 	let error = $state('');
 	/** Lo que dejó dicho un reproceso que no terminó como se esperaba. */
 	let nota = $state<{ titulo: string; cuerpo: string } | null>(null);
@@ -320,6 +321,25 @@
 				{/if}
 			</p>
 			{@render elegirTipoDocumental(true)}
+			{#if esPdf && !separando}
+				<!-- NEX-669: una clasificación dudosa suele ser un archivo con varios documentos juntos; se propone separarlo aquí mismo, no solo al pie. -->
+				<p class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-amber-200 pt-2 text-xs text-amber-800 dark:border-amber-800 dark:text-amber-200" data-testid="sugerir-separar">
+					<span>¿El archivo trae más de un documento? Por eso puede no reconocerse bien.</span>
+					<button
+						type="button"
+						class="inline-flex items-center gap-1 font-medium underline underline-offset-2 hover:text-amber-950 disabled:opacity-50 dark:hover:text-amber-50"
+						disabled={ocupado !== null}
+						onclick={() => {
+							paginas = '';
+							separando = true;
+						}}
+						data-testid="sugerir-separar-boton"
+					>
+						<Scissors class="size-3" aria-hidden="true" />
+						Separar por páginas
+					</button>
+				</p>
+			{/if}
 		</div>
 	{/if}
 

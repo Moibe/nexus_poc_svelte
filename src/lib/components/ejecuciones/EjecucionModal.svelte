@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { confianzaCorta } from '$lib/expedientes/clasificador';
 	/**
 	 * UNA EJECUCIÓN abierta (2026-11-03, Moibe: «el listado de valores finales de la corrida»): con qué palabra terminó el proceso, la lista de valores
 	 * finales, cómo salió cada regla y de qué documento y campo se tomó cada dato. Es la foto de cuando se corrió: aunque después se renombre o se
@@ -589,7 +590,7 @@
 											<tr class="border-t border-border first:border-0">
 												<td class="w-1/3 py-1 pr-3 align-top text-muted-foreground">{c.campo}</td>
 												<td class="py-1 pr-3 align-top break-words text-foreground">{c.valores.length > 0 ? (c.forma === 'filas' ? `${c.valores.length} fila${c.valores.length === 1 ? '' : 's'}` : c.valores.join(', ')) : '—'}</td>
-												<td class="w-24 py-1 text-right align-top text-muted-foreground">{[c.confianza !== null ? `${Math.round(c.confianza)}%` : '', c.pagina !== null ? `pág. ${c.pagina}` : ''].filter(Boolean).join(' · ')}</td>
+												<td class="w-24 py-1 text-right align-top text-muted-foreground">{[c.confianza !== null ? `${confianzaCorta(c.confianza)}%` : '', c.pagina !== null ? `pág. ${c.pagina}` : ''].filter(Boolean).join(' · ')}</td>
 											</tr>
 										{/each}
 									</tbody>
