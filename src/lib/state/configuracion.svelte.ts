@@ -2048,11 +2048,35 @@ export function crearNuevaVersion(id: string): boolean {
 export async function desactivarTipoDocumental(id: string): Promise<{ ok: boolean; mensaje: string }> {
 	const tipo = tiposDocumentales.find((t) => t.id === id);
 	if (!tipo || tipo.estado !== 'activo') return { ok: false, mensaje: 'Ese tipo documental no está activo.' };
+	umbralesAlDesactivar.set(id, umbralesPorCampo(tipo.campos));
 	tipo.estado = 'borrador';
 	tipo.version = Math.max(0, tipo.version - 1);
 	tipo.versionEnEdicion = null;
 	guardarBiblioteca();
 	return sincronizarClasificador();
+}
+
+/** Los umbrales con los que estaba publicado un tipo que se desactivó en esta pestaña: «Desactivar» no deja foto en `versionEnEdicion`. */
+const umbralesAlDesactivar = new Map<string, Map<string, string>>();
+
+/** El «Umbral de confianza» de cada campo, por su nombre (los ids cambian cada vez que el tipo se abre en el asistente). */
+function umbralesPorCampo(campos: CampoBorrador[]): Map<string, string> {
+	return new Map(campos.map((c) => [c.nombre, c.umbralConfianza]));
+}
+
+/**
+ * ¿Lo que se va a activar trae otro «Umbral de confianza» que lo publicado? (NEX-673 «OBS-H05», 2026-12-16)
+ *
+ * El umbral no se guarda en cada extracción: el servidor lo lee del tipo cada vez que mira un documento. Por eso cambiarlo mueve también los
+ * documentos ya procesados («En duda», o ya no), sin volver a subirlos, y la pantalla lo dice al activar. Se compara contra la foto de la
+ * versión publicada («Crear nueva versión») o contra lo que tenía al desactivarse. Un campo nuevo o con otro nombre no cuenta: lo ya
+ * procesado no lo trae. Un tipo que nunca se ha publicado no tiene con qué compararse, ni documentos que mover.
+ */
+export function cambiaElUmbral(id: string): boolean {
+	const tipo = tiposDocumentales.find((t) => t.id === id);
+	if (!tipo) return false;
+	const antes = tipo.versionEnEdicion ? umbralesPorCampo(tipo.versionEnEdicion.campos) : umbralesAlDesactivar.get(id);
+	return antes !== undefined && tipo.campos.some((c) => antes.has(c.nombre) && antes.get(c.nombre) !== c.umbralConfianza);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -98,6 +98,7 @@
 		campoIntacto,
 		campoVacio,
 		colaDeActivacion,
+		cambiaElUmbral,
 		pedirActivacion,
 		quitarDeLaColaDeActivacion,
 		crearNuevaVersion,
@@ -195,6 +196,9 @@
 	// las dos fue: da contexto sin tener que repetirlo en el cuerpo.
 	let tituloError = $state('');
 	let errorActivacion = $state('');
+	// NEX-673 (2026-12-16): los tipos que se están activando con otro umbral de confianza que el publicado. Los documentos ya procesados se miden con el
+	// nuevo sin volver a subirlos, y eso se dice al activar (`cambiaElUmbral`).
+	let conOtroUmbral = $state<string[]>([]);
 
 	// El campo que se está por quitar, mientras la confirmación está abierta.
 	// Se guarda el objeto y no solo el id porque el diálogo necesita el NOMBRE:
@@ -457,7 +461,9 @@
 			problemasDeActivacion = [];
 			tituloError = '';
 			errorActivacion = '';
+			conOtroUmbral = [];
 		}
+		if (cambiaElUmbral(id) && !conOtroUmbral.includes(nombre)) conOtroUmbral.push(nombre);
 		pedirActivacion(id, (r) => alTerminarDeActivar(id, nombre, r));
 	}
 
@@ -499,6 +505,8 @@
 	const borrador = borradorTipoDocumental;
 
 	const verticalLabel = $derived(etiquetaVertical(borrador.vertical));
+	/** El tipo que se edita ya estuvo activo (tiene extractor): puede haber documentos procesados con él. */
+	const yaSePublico = $derived(Boolean(tiposDocumentales.find((t) => t.id === borrador.idGuardado)?.procesadorId));
 
 	const etiquetaTipo = (valor: string) => TIPOS_DE_DATO.find((t) => t.value === valor)?.label;
 	const etiquetaRegla = (valor: string) =>
@@ -790,6 +798,7 @@
 			untrack(() => soltarNuevaVersionSiIntacta());
 			vista = 'biblioteca';
 			avisoExito = false;
+			conOtroUmbral = [];
 			tituloError = '';
 			errorActivacion = '';
 		}
@@ -859,6 +868,7 @@
 		documentosDelPaso1 = [];
 		documentosDeLaSugerencia = [];
 		avisoExito = false;
+		conOtroUmbral = [];
 		tituloError = '';
 		errorActivacion = '';
 		altaEnCurso = true;
@@ -906,6 +916,7 @@
 		quitarDeLaColaDeActivacion(id);
 		if (cargarTipoDocumental(id)) {
 			avisoExito = false;
+			conOtroUmbral = [];
 			tituloError = '';
 			errorActivacion = '';
 			altaEnCurso = false;
@@ -980,6 +991,7 @@
 	function iniciarNuevaVersion(id: string) {
 		if (crearNuevaVersion(id) && cargarTipoDocumental(id)) {
 			avisoExito = false;
+			conOtroUmbral = [];
 			tituloError = '';
 			errorActivacion = '';
 			altaEnCurso = false;
@@ -2954,10 +2966,11 @@
 													{/each}
 												</Select.Content>
 											</Select.Root>
-											{#if !altaEnCurso}
-												<!-- NEX-673: el umbral se aplica al leer, también a lo ya procesado; subirlo manda documentos a «En duda» sin volver a subirlos. -->
+											{#if yaSePublico}
+												<!-- NEX-673: el servidor lee el umbral del tipo, no de cada extracción, así que vale desde que se elige (el asistente guarda solo), aunque
+												     la versión no se haya activado: subirlo manda documentos a «En duda» sin volver a subirlos. -->
 												<p class="text-xs text-muted-foreground" data-testid="aviso-umbral">
-													Al guardar, los documentos ya procesados se reevalúan con este umbral: si lo subes, los que queden por debajo pasan a «En duda».
+													También se aplica a los documentos ya procesados, desde que lo cambias: si lo subes, los que queden por debajo pasan a «En duda».
 												</p>
 											{/if}
 										</div>
@@ -3176,6 +3189,24 @@
 					     frame que el 600, que sale demasiado vivo. -->
 					<p class="mt-1 max-w-2xl text-xs text-green-700 dark:text-green-300">
 						La configuración se completó con éxito. El modelo documental está listo para activarse.
+					</p>
+				</div>
+			</div>
+		{/if}
+		{#if conOtroUmbral.length > 0 && vista === 'biblioteca'}
+			<!-- NEX-673 «OBS-H05» (2026-12-16): al activar con otro umbral, los documentos ya procesados cambian de estado sin volver a subirlos. Sale desde el
+			     clic (activar tarda de 10 a 40 segundos) y se queda hasta la siguiente activación o hasta salir de la Biblioteca. -->
+			<div
+				data-testid="aviso-otro-umbral"
+				class="mx-8 mb-8 flex items-start gap-3 rounded-lg border border-amber-200 bg-linear-to-r from-amber-50 to-yellow-100/70 px-5 py-4 dark:border-amber-900 dark:from-amber-950 dark:to-amber-950/60"
+			>
+				<BadgeAlert class="size-5 shrink-0 fill-amber-500 text-white" />
+				<div class="min-w-0">
+					<p class="text-sm font-semibold text-amber-800 dark:text-amber-200">
+						Cambió el umbral de confianza de {new Intl.ListFormat('es').format(conOtroUmbral.map((n) => `«${n}»`))}.
+					</p>
+					<p class="mt-1 max-w-2xl text-xs text-amber-800 dark:text-amber-200">
+						Los documentos ya procesados se reevalúan con el nuevo umbral, sin volver a subirlos: los que tengan algún dato sin revisar por debajo quedan «En duda».
 					</p>
 				</div>
 			</div>
