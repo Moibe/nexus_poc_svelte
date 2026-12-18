@@ -218,7 +218,9 @@
 			const ids = new Set(a.operaciones.map((o) => o.id));
 			const siguen = [...elegidas].filter((id) => ids.has(id));
 			elegidas = new Set(siguen.length ? siguen : a.operaciones.map((o) => o.id));
-			if (!nombre.trim()) nombre = nombreSugerido(a);
+			// Al dar de alta, el nombre que se sugirió de la especificación anterior se cambia por el de la nueva (NEX-653); uno escrito a mano se respeta.
+			const sugeridoAntes = !editando && analisis ? nombreSugerido(analisis) : null;
+			if (!nombre.trim() || nombre === sugeridoAntes) nombre = nombreSugerido(a);
 			if (!urlBase.trim() || !editando) urlBase = a.urlBaseSugerida;
 			analisis = a;
 			// La especificación ya dice que se autentica con OAuth2: se propone, sin pisar lo que la persona haya elegido.
