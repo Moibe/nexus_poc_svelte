@@ -198,8 +198,9 @@
 		</div>
 		<div class="flex flex-wrap items-center gap-2">
 			<Select.Root type="single" value={procesoId} onValueChange={(v) => (procesoId = v)} disabled={procesos.length === 0 || ejecutando}>
-				<Select.Trigger class="h-9.5 w-64" data-testid="ejecutar-selector-proceso" aria-label="Proceso que se va a ejecutar">
-					{textoDelSelector}
+				<Select.Trigger class="h-9.5 w-64 max-w-full" data-testid="ejecutar-selector-proceso" aria-label="Proceso que se va a ejecutar" title={textoDelSelector}>
+					<!-- Un nombre largo se corta con «…» dentro del selector, en vez de salirse y encimarse con «Ejecutar» (el nombre completo, al pasar el ratón). -->
+					<span class="min-w-0 truncate">{textoDelSelector}</span>
 				</Select.Trigger>
 				<Select.Content>
 					{#each procesos as pr (pr.id)}
