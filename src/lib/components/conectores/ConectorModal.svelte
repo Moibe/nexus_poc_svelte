@@ -6,7 +6,7 @@
 	 *     devuelve sus operaciones de lectura. Con una dirección, el servidor la descarga (detrás de su guarda contra la red interna).
 	 *  2. **Datos**: nombre (sugerido del título de la especificación), descripción, URL base (la que declara la especificación, editable), qué
 	 *     operaciones exponer (todas marcadas al principio) y la autenticación. La credencial se escribe aquí y no vuelve: al editar, vacía conserva
-	 *     la que había (mientras no cambie el tipo). Con OAuth2 (NEX-660, 2026-12-16) se piden la dirección del token, el client id, el secret y los
+	 *     la que había, mientras no cambie el tipo ni el servidor de la URL base (NEX-654: se le estaría entregando a otro). Con OAuth2 (NEX-660, 2026-12-16) se piden la dirección del token, el client id, el secret y los
 	 *     permisos; si la especificación lo declara, ya viene elegido, con su dirección y sus permisos para marcarlos. Al editar, el client id y el
 	 *     secret vacíos también se conservan, salvo que la dirección del token cambie de servidor: entonces hay que volver a escribirlos.
 	 *
@@ -90,8 +90,10 @@
 	const hayGuardada = $derived(editando && conector?.auth.configurada === true && conector?.auth.tipo === authTipo);
 	/** La credencial de OAuth2 es de UN servidor de autorización: en otro no se conserva (nexus_back tampoco lo deja). */
 	const cambioDeServidor = $derived(hayGuardada && esOauth2 && servidorDe(authUrlToken) !== null && servidorDe(authUrlToken) !== servidorDe(conector?.auth.urlToken));
+	/** La credencial es del servidor de la URL base: si apunta a otro, tampoco se conserva (NEX-654; con OAuth2, porque allá viaja el token). */
+	const cambioDeApi = $derived(hayGuardada && servidorDe(urlBase) !== null && servidorDe(urlBase) !== servidorDe(conector?.urlBase));
 	/** Al editar, con el mismo tipo de antes y una credencial guardada, dejar el campo vacío la conserva. */
-	const conservaSecreto = $derived(hayGuardada && !cambioDeServidor);
+	const conservaSecreto = $derived(hayGuardada && !cambioDeServidor && !cambioDeApi);
 	/** En OAuth2 el client id se guarda con el secret: los dos vacíos se conservan, pero uno nuevo pide también el suyo. */
 	const pideNombre = $derived(!(esOauth2 && conservaSecreto));
 	const pideSecreto = $derived(!conservaSecreto || (esOauth2 && authNombre.trim().length > 0));
@@ -216,7 +218,9 @@
 			const ids = new Set(a.operaciones.map((o) => o.id));
 			const siguen = [...elegidas].filter((id) => ids.has(id));
 			elegidas = new Set(siguen.length ? siguen : a.operaciones.map((o) => o.id));
-			if (!nombre.trim()) nombre = nombreSugerido(a);
+			// Al dar de alta, el nombre que se sugirió de la especificación anterior se cambia por el de la nueva (NEX-653); uno escrito a mano se respeta.
+			const sugeridoAntes = !editando && analisis ? nombreSugerido(analisis) : null;
+			if (!nombre.trim() || nombre === sugeridoAntes) nombre = nombreSugerido(a);
 			if (!urlBase.trim() || !editando) urlBase = a.urlBaseSugerida;
 			analisis = a;
 			// La especificación ya dice que se autentica con OAuth2: se propone, sin pisar lo que la persona haya elegido.
@@ -233,7 +237,9 @@
 	}
 
 	async function cargarArchivo(e: Event) {
-		const f = (e.currentTarget as HTMLInputElement).files?.[0];
+		const campo = e.currentTarget as HTMLInputElement; // tras el `await` el evento ya no lo tiene
+		const f = campo.files?.[0];
+		campo.value = ''; // para que elegir otra vez el mismo archivo, ya corregido, lo vuelva a cargar
 		if (!f) return;
 		if (f.size > 3 * 1024 * 1024) {
 			error = 'El archivo pesa más de 3 MB.';
@@ -242,7 +248,6 @@
 		specTexto = await f.text();
 		fuente = 'pegar';
 		error = '';
-		(e.currentTarget as HTMLInputElement).value = '';
 	}
 
 	function alternar(id: string, marcada: boolean) {
@@ -496,6 +501,11 @@
 								</p>
 							{/if}
 							{#if authTipo !== 'none'}
+								{#if cambioDeApi}
+									<p class="text-xs text-amber-700 dark:text-amber-400" data-testid="cambio-de-api">
+										La URL base cambió a otro servidor: escribe otra vez {esOauth2 ? 'el client id y el secret' : authTipo === 'basic' ? 'la contraseña' : 'la credencial'}.
+									</p>
+								{/if}
 								{#if esOauth2}
 									<div class="flex flex-col gap-2">
 										<label for="auth-url-token" class={etiquetaCampo}>Dirección del token *</label>

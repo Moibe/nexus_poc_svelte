@@ -28,7 +28,6 @@
 	import Flag from '@lucide/svelte/icons/flag';
 	import GripVertical from '@lucide/svelte/icons/grip-vertical';
 	import { tick } from 'svelte';
-	import { page } from '$app/state';
 
 	import * as Accordion from '$lib/components/ui/accordion/index.js';
 	import SimboloDeOperador from '$lib/components/reglas/SimboloDeOperador.svelte';
@@ -271,8 +270,7 @@
 				</Accordion.Content>
 			</Accordion.Item>
 
-			<!-- «Consultar API» (2026-12-04): un dato que se le pide a una API de un conector de la organización. El ambiente que lo pida lo esconde (`OCULTAR_CONECTORES=1`, 2026-12-14). -->
-			{#if !page.data.conectoresOcultos}
+			<!-- «Consultar API» (2026-12-04): un dato que se le pide a una API de un conector de la organización. -->
 			<Accordion.Item value="conectores" class="border-border" data-testid="grupo-paleta" data-grupo="conectores">
 				{@render disparador('conectores', 'Conectores', '1', false, 2)}
 				<Accordion.Content class="px-0 pb-1 [&_p:not(:last-child)]:mb-0">
@@ -299,7 +297,6 @@
 					</ul>
 				</Accordion.Content>
 			</Accordion.Item>
-			{/if}
 
 			<!-- Lo que entrega el proceso al terminar: los valores finales y la palabra del resultado -->
 			<Accordion.Item value="salidas" class="border-border" data-testid="grupo-paleta" data-grupo="salidas">
