@@ -389,10 +389,14 @@
 
 					{#if documento.estado === 'no_configurado'}
 						<div class="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-3">
-							<p class="text-sm font-medium text-amber-800">Tipo documental no configurado</p>
+							<p class="text-sm font-medium text-amber-800">{documento.motivoSinTipo ? 'Sin tipo documental' : 'Tipo documental no configurado'}</p>
 							<p class="mt-1 text-xs text-amber-700">
-								El clasificador no encontró ningún tipo documental activo que corresponda a
-								este documento.
+								{#if documento.motivoSinTipo}
+									{documento.motivoSinTipo} No se le extrajo ningún dato.
+								{:else}
+									El clasificador no encontró ningún tipo documental activo que corresponda a
+									este documento.
+								{/if}
 							</p>
 						</div>
 					{/if}

@@ -50,6 +50,11 @@
 	// y 'procesando' nombran el tipo documental identificado, así que dependen
 	// del documento y no solo de su estado.
 	const etiqueta = $derived(etiquetaDe(documento));
+	/** Lo que dice el renglón en rojo: el error concreto si lo hay; sin tipo porque parece una hoja que solo transcribe los datos de un documento
+	 *  (2026-12-21), ese motivo; si no, la etiqueta del estado. */
+	const textoDeError = $derived(
+		documento.error ?? (documento.estado === 'no_configurado' && documento.motivoSinTipo ? documento.motivoSinTipo : etiqueta.texto)
+	);
 	const enProceso = $derived(
 		documento.estado === 'en_cola' ||
 			documento.estado === 'clasificando' ||
@@ -124,8 +129,8 @@
 			     redactada desde el back — ver `_POR_MOTIVO` en routers/ia.py. Se
 			     limita a 2 renglones para que una fila no crezca sin control; el
 			     mensaje completo se lee al pasar el cursor (title). -->
-			<p class="mt-0.5 line-clamp-2 text-xs text-red-500" title={documento.error ?? etiqueta.texto} data-testid="error-documento-pipeline">
-				{documento.error ?? etiqueta.texto}
+			<p class="mt-0.5 line-clamp-2 text-xs text-red-500" title={textoDeError} data-testid="error-documento-pipeline">
+				{textoDeError}
 			</p>
 		{:else}
 			<p class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
