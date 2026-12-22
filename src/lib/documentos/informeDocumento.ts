@@ -87,11 +87,16 @@ function avisosDe(documento: DocumentoEnPipeline): AvisoInforme[] {
 	const ausentes = avisoDeAusentes(documento.resultado?._metadata);
 	if (ausentes) lista.push(ausentes);
 	if (documento.estado === 'no_configurado') {
-		lista.push({
-			titulo: 'Tipo documental no configurado',
-			texto:
-				'El clasificador no encontró ningún tipo documental activo que corresponda a este documento.'
-		});
+		// 2026-12-21: sin tipo aunque el clasificador reconoció uno, porque parece una hoja que solo transcribe sus datos.
+		lista.push(
+			documento.motivoSinTipo
+				? { titulo: 'Sin tipo documental', texto: `${documento.motivoSinTipo} No se le extrajo ningún dato.` }
+				: {
+						titulo: 'Tipo documental no configurado',
+						texto:
+							'El clasificador no encontró ningún tipo documental activo que corresponda a este documento.'
+					}
+		);
 	}
 	if (documento.estado === 'pendiente_revision') {
 		lista.push({

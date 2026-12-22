@@ -72,6 +72,11 @@ export type DocumentoEnPipeline = {
 	 *  `etiquetaDe` para que el renglón diga "Clasificado: INE" y luego
 	 *  "Procesando INE" en vez de las etiquetas genéricas. */
 	tipoDetectado: string | null;
+	/** Por qué quedó sin tipo aunque el clasificador sí reconoció uno (2026-12-21): el
+	 *  archivo parece una hoja que solo transcribe sus datos (el PDF del «Registro de
+	 *  OT» de un pasaporte, por ejemplo). Lo manda el servidor como `motivo`; se dice
+	 *  en vez de «no configurado», que ahí no es lo que pasó. */
+	motivoSinTipo?: string | null;
 	/** Venía marcado como duplicado en la bandeja y aun así se mandó a procesar.
 	 *  Figma lo etiqueta "Duplicado procesado de forma explícita". */
 	eraDuplicado: boolean;
@@ -510,7 +515,7 @@ async function clasificar(id: string, archivo: File): Promise<string | null> {
 	try {
 		const respuesta = await fetch('/api/pipeline/clasificar', { method: 'POST', body: cuerpo });
 
-		let datos: { mensaje?: string; categoria?: string | null } | null = null;
+		let datos: { mensaje?: string; categoria?: string | null; motivo?: string | null } | null = null;
 		try {
 			datos = await respuesta.json();
 		} catch {
@@ -530,6 +535,7 @@ async function clasificar(id: string, archivo: File): Promise<string | null> {
 		// `categoria: null` es el mismo caso de negocio que "otro" (Document AI
 		// respondió sin ninguna entidad) — se contempla en vez de asumir que
 		// nunca pasa, pero para quien llama significa exactamente lo mismo.
+		vivo.motivoSinTipo = typeof datos.motivo === 'string' && datos.motivo.trim() ? datos.motivo.trim() : null;
 		return datos.categoria ?? 'otro';
 	} catch (err) {
 		const vivo = documentosEnPipeline.find((d) => d.id === id);
