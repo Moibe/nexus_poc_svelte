@@ -390,11 +390,15 @@
 					{/if}
 
 					{#if documento.estado === 'no_configurado'}
-						{@render aviso(
-							'ambar',
-							'Tipo documental no configurado',
-							'El clasificador no encontró ningún tipo documental activo que corresponda a este documento, así que no se le extrajo ningún dato.'
-						)}
+						{#if documento.motivoSinTipo}
+							{@render aviso('ambar', 'Sin tipo documental', `${documento.motivoSinTipo} No se le extrajo ningún dato.`)}
+						{:else}
+							{@render aviso(
+								'ambar',
+								'Tipo documental no configurado',
+								'El clasificador no encontró ningún tipo documental activo que corresponda a este documento, así que no se le extrajo ningún dato.'
+							)}
+						{/if}
 					{/if}
 
 					{#if documento.estado === 'pendiente_revision'}

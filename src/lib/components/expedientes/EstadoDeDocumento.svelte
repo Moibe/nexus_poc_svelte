@@ -11,7 +11,7 @@
 	import FileClock from '@lucide/svelte/icons/file-clock';
 	import FileX from '@lucide/svelte/icons/file-x';
 
-	import { AYUDA_SIN_PROCESAR, AYUDA_SIN_TIPO, ayudaDeClasificacionDudosa, ayudaDeTipoRepetido, textoDeVerificacion, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
+	import { AYUDA_SIN_PROCESAR, ayudaDeClasificacionDudosa, ayudaSinTipo, ayudaDeTipoRepetido, textoDeVerificacion, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 
 	/**
 	 * `recortar`: solo en la tarjeta del mosaico, donde el ancho es fijo, la etiqueta se corta con «…». En una tabla no: la columna se encogía al
@@ -24,6 +24,7 @@
 		tipoRepetido = null,
 		clasificacionDudosa = null,
 		sinTipo = false,
+		motivoSinTipo = null,
 		sinProcesar = false
 	}: {
 		verificacion: VerificacionDeDocumento | null | undefined;
@@ -38,6 +39,8 @@
 		clasificacionDudosa?: { tipoNombre: string | null; confianza: number | null } | null;
 		/** HU 4 de HITL (entrega 3): no tiene tipo documental y nadie lo ha resuelto (`sinTipoPorResolver`). También «En duda». */
 		sinTipo?: boolean;
+		/** Con `sinTipo`: por qué no se tomó el tipo que el clasificador sí reconoció (`clasificacion.motivo`, desde el 2026-12-21). Va en la ayuda. */
+		motivoSinTipo?: string | null;
 		/** NEX-665: nunca se intentó extraer y el expediente ya tiene otros procesados (`documentosSinProcesar`). Cuenta como pendiente. */
 		sinProcesar?: boolean;
 	} = $props();
@@ -50,7 +53,7 @@
 			: clasificacionDudosa
 				? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: ayudaDeClasificacionDudosa(clasificacionDudosa) }
 				: sinTipo
-					? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: AYUDA_SIN_TIPO }
+					? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: ayudaSinTipo(motivoSinTipo) }
 					: sinProcesar
 						? { etiqueta: 'Sin procesar', tono: 'duda' as const, ayuda: AYUDA_SIN_PROCESAR }
 						: textoDeVerificacion(verificacion)

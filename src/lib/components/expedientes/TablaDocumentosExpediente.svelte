@@ -97,7 +97,7 @@
 					<td class="py-2.5 pr-4 text-xs text-muted-foreground" data-testid="documento-fecha">{fechaCorta(documento.recibidoEn)}</td>
 					<!-- El estado del documento (HU 1 de HITL, NEX-618): Procesado, En duda, No se pudo leer o Revisado; una raya si nunca se intentó extraer. -->
 					<td class="py-2.5 pr-4" data-testid="documento-verificacion" data-estado={documento.verificacion?.estado ?? (sinProcesar.has(documento.id) ? 'sin_procesar' : 'sin_datos')}>
-						<EstadoDeDocumento verificacion={documento.verificacion} tipoRepetido={tipoRepetido ? (tipo?.nombre ?? '') : null} clasificacionDudosa={documento.clasificacion?.dudosa ? documento.clasificacion : null} sinTipo={sinTipoPorResolver(documento)} sinProcesar={sinProcesar.has(documento.id)} />
+						<EstadoDeDocumento verificacion={documento.verificacion} tipoRepetido={tipoRepetido ? (tipo?.nombre ?? '') : null} clasificacionDudosa={documento.clasificacion?.dudosa ? documento.clasificacion : null} sinTipo={sinTipoPorResolver(documento)} motivoSinTipo={documento.clasificacion?.motivo ?? null} sinProcesar={sinProcesar.has(documento.id)} />
 					</td>
 					<td class="py-2.5 pr-4">
 						{#if tipoRepetido || copia}

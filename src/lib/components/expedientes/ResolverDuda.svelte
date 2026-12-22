@@ -89,6 +89,13 @@
 	let otroTipo = $state('');
 	/** Los demás tipos activos (sin el que ya tiene), para «Otro tipo». */
 	const otrosTipos = $derived(tipos.filter((t) => t.id !== tipoActual?.id));
+	/**
+	 * Sin tipo aunque el clasificador SÍ reconoció uno (2026-12-21): se tomó por una hoja que solo transcribe sus datos (`clasificacion.motivo`) y ese
+	 * tipo va primero en `alternativas`. Si sigue activo, se ofrece de un clic por si era el documento de verdad.
+	 */
+	const reconocido = $derived(
+		!tipoActual && clasificacion?.motivo ? (tipos.find((t) => t.id === clasificacion.alternativas[0]?.id) ?? null) : null
+	);
 	const pct = (n: number | null | undefined) => (typeof n === 'number' ? `${confianzaCorta(n)} %` : '');
 	let error = $state('');
 	/** Lo que dejó dicho un reproceso que no terminó como se esperaba. */
@@ -361,10 +368,22 @@
 					quedan como se detectaron: no se editan y no entran a los procesos.
 				{:else if sinClasificar}
 					Todavía no se ha clasificado ni se han extraído sus datos.
+				{:else if clasificacion?.motivo}
+					{clasificacion.motivo}
 				{:else}
 					No corresponde a ninguno de los tipos documentales activos de tu organización.
 				{/if}
 			</p>
+			{#if !generico?.aceptado && reconocido}
+				<!-- 2026-12-21: el clasificador sí lo reconoció, pero se tomó por una hoja que solo transcribe sus datos. Si se equivocó, un clic lo corrige. -->
+				<div class="mt-2 flex flex-wrap items-center gap-2" data-testid="sin-tipo-reconocido">
+					<span class="text-xs text-amber-900 dark:text-amber-100">¿Sí es el documento?</span>
+					<Button size="sm" variant="outline" class="h-7 bg-card px-3" disabled={ocupado !== null} onclick={() => elegirTipo(reconocido)} data-testid="es-el-reconocido" data-tipo-id={reconocido.id}>
+						{#if ocupado === 'tipo'}<LoaderCircle class="size-3.5 animate-spin" />{/if}
+						Es «{reconocido.nombre}»
+					</Button>
+				</div>
+			{/if}
 			{#if generico && generico.campos.length}
 				<dl class="mt-2 grid max-h-48 grid-cols-[minmax(0,10rem)_1fr] gap-x-3 gap-y-1 overflow-y-auto rounded-md border border-border bg-card px-3 py-2 text-xs" data-testid="campos-detectados">
 					{#each generico.campos as c, i (i)}

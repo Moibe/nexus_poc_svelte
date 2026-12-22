@@ -98,12 +98,24 @@ export const AYUDA_SIN_PROCESAR = 'Todavía no se ha procesado: no tiene datos e
 export function ayudaSinClasificar(d: Pick<DocumentoDeExpediente, 'verificacion' | 'clasificacion'>): string {
 	if (d.verificacion?.estado === 'no_se_pudo_leer') return 'No se pudo leer, así que no se sabe de qué tipo documental es.';
 	if (d.clasificacion === null && !d.verificacion) return 'Todavía no se ha clasificado.';
+	if (d.clasificacion?.motivo) return d.clasificacion.motivo;
 	return 'Al subirlo no se reconoció como ninguno de los tipos documentales de tu organización.';
 }
 
 /** La ayuda del estado de un documento sin tipo. */
 export const AYUDA_SIN_TIPO =
 	'Sin tipo documental: no corresponde a ninguno de los tipos activos. En Detalle puedes detectar sus campos y aceptarlos como genéricos, elegirle un tipo o descartarlo.';
+
+/** Quita el punto final de un motivo y le pone minúscula al inicio, para seguir una frase con él. */
+function enMedioDeFrase(motivo: string): string {
+	return motivo.trim().replace(/[.\s]+$/, '').replace(/^./, (c) => c.toLowerCase());
+}
+
+/** La ayuda del estado de un documento sin tipo; con `motivo` (2026-12-21), por qué no se tomó el tipo que el clasificador sí reconoció. */
+export function ayudaSinTipo(motivo?: string | null): string {
+	if (!motivo?.trim()) return AYUDA_SIN_TIPO;
+	return `Sin tipo documental: ${enMedioDeFrase(motivo)}. En Detalle puedes elegirle el tipo si sí es el documento, detectar sus campos o descartarlo.`;
+}
 
 /** Lo que dijo el clasificador de un documento, o quien decidió su tipo a mano (`porPersona`). `alternativas`: los tipos cercanos, del más al menos. */
 export type ClasificacionDeDocumento = {
@@ -113,6 +125,12 @@ export type ClasificacionDeDocumento = {
 	porPersona: boolean;
 	alternativas: { id: string; nombre: string; confianza: number | null }[];
 	dudosa: boolean;
+	/**
+	 * Por qué quedó sin tipo aunque el clasificador reconoció uno (desde el 2026-12-21): el archivo parece una hoja que solo transcribe los datos de ese
+	 * tipo (el PDF del «Registro de OT» de un pasaporte, por ejemplo), no el documento mismo. El tipo reconocido va primero en `alternativas`. `null`, o
+	 * ausente con un servidor anterior, en todos los demás casos.
+	 */
+	motivo?: string | null;
 };
 
 /** La ayuda del estado de un documento con clasificación dudosa: qué tan seguro estaba el clasificador y dónde se decide. */
@@ -382,6 +400,9 @@ export function avisoDeReproceso(nombre: string, r: { clasificacion?: { estado?:
 		case 'no_reconocido':
 			return { titulo: 'Procesado, sin datos reconocidos', cuerpo: `«${nombre}» se volvió a procesar, pero no se reconocieron sus campos. Puedes reemplazar el archivo o descartarlo.`, bien: false };
 		case 'sin_tipo':
+			// 2026-12-21: el clasificador reconoció un tipo, pero el archivo parece una hoja que solo transcribe sus datos.
+			if (r.clasificacion?.motivo?.trim())
+				return { titulo: 'Sigue sin tipo documental', cuerpo: `«${nombre}» se volvió a clasificar y quedó sin tipo: ${enMedioDeFrase(r.clasificacion.motivo)}. Si sí es el documento, elígele el tipo.`, bien: false };
 			return { titulo: 'Sigue sin tipo documental', cuerpo: `«${nombre}» se volvió a clasificar y no corresponde a ninguno de los tipos documentales activos de tu organización.`, bien: false };
 		case 'tipo_no_activo':
 			return { titulo: 'El tipo no está activo', cuerpo: `«${nombre}» es${tipo ? ` «${tipo}»` : ' de un tipo'} que está desactivado o en edición. Actívalo en Configuración y vuelve a intentarlo.`, bien: false };
