@@ -22,6 +22,17 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
+	import {
+		AYUDA_DEL_TOTAL,
+		AYUDA_SIN_VALIDACION,
+		SIN_VALIDACION,
+		VALIDACIONES,
+		VALIDACION_AUTOMATICA,
+		ayudaDeValidacion,
+		campoDelTotal,
+		etiquetaDeValidacion,
+		validacionPorNombre
+	} from '$lib/documentos/validacionDeDatos';
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
@@ -79,7 +90,7 @@
 	import HistorialVersiones from './HistorialVersiones.svelte';
 	import { formatearTamano } from '$lib/state/bandeja.svelte';
 	import { cargarProcesos, estadoProcesos, procesosQueUsanElTipo } from '$lib/state/procesos.svelte';
-	import type { TipoDocumentalGuardado, Recorte, CampoPropuesto } from '$lib/state/configuracion.svelte';
+	import type { TipoDocumentalGuardado, Recorte, CampoBorrador, CampoPropuesto } from '$lib/state/configuracion.svelte';
 	import {
 		borradorTipoDocumental,
 		agregarCampoEnCaptura,
@@ -511,6 +522,38 @@
 	const etiquetaTipo = (valor: string) => TIPOS_DE_DATO.find((t) => t.value === valor)?.label;
 	const etiquetaRegla = (valor: string) =>
 		REGLAS_TRANSFORMACION.find((r) => r.value === valor)?.label;
+
+	// ── «Validación del dato» (NEX-675): qué se le revisa a lo leído para decir «esto no puede ser», aunque se haya leído al 100 % ──
+	/** El campo que el servidor toma por el total del documento y comprueba contra sus partes (o ninguno, si el tipo no permite la cuenta). */
+	const idDelTotal = $derived(campoDelTotal(borrador.campos)?.id ?? null);
+
+	/** Lo que el desplegable dice cerrado: la regla elegida o, en automático, la que le toca por su nombre. */
+	function validacionEnPalabras(campo: CampoBorrador): string {
+		const elegida = campo.validacion ?? VALIDACION_AUTOMATICA;
+		if (elegida === SIN_VALIDACION) return 'Sin validación';
+		if (elegida !== VALIDACION_AUTOMATICA) return etiquetaDeValidacion(elegida) ?? elegida;
+		const porNombre = validacionPorNombre(campo.nombre, campo.tipoDato);
+		return porNombre ? `Automática · ${etiquetaDeValidacion(porNombre)}` : campo.id === idDelTotal ? 'Automática · Total' : 'Automática';
+	}
+
+	/** Lo que se lee bajo el desplegable: qué se le va a revisar a este campo, con un ejemplo. */
+	function ayudaDeLaValidacion(campo: CampoBorrador): string {
+		const elegida = campo.validacion ?? VALIDACION_AUTOMATICA;
+		if (elegida === SIN_VALIDACION) return AYUDA_SIN_VALIDACION;
+		if (elegida !== VALIDACION_AUTOMATICA) return ayudaDeValidacion(elegida) ?? '';
+		const porNombre = validacionPorNombre(campo.nombre, campo.tipoDato);
+		if (porNombre) return `Por el nombre del campo, se revisa como «${etiquetaDeValidacion(porNombre)}». ${ayudaDeValidacion(porNombre) ?? ''}`;
+		// Al total no le toca una regla propia: su ayuda (la cuenta contra sus partes) va aparte.
+		return campo.id === idDelTotal
+			? ''
+			: 'Por su nombre, a este campo no se le revisa nada. Elige una regla si trae un RFC, una CURP, un folio fiscal, una clave de elector o una fecha.';
+	}
+
+	/** «Automática» no se guarda: es no traer `validacion`, y así un tipo que nunca la tocó se sigue guardando idéntico. */
+	function ponerValidacion(campo: CampoBorrador, valor: string) {
+		if (!valor || valor === VALIDACION_AUTOMATICA) delete campo.validacion;
+		else campo.validacion = valor;
+	}
 	const etiquetaCardinalidad = (valor: string) =>
 		CARDINALIDADES.find((c) => c.value === valor)?.label;
 
@@ -3011,6 +3054,44 @@
 												{/if}
 											{/if}
 										</div>
+
+										{#if campo.tipoDato !== 'grupo'}
+											<!-- NEX-675: un dato puede leerse al 100 % y no poder ser (un RFC con una fecha que no existe, un folio fiscal de puros ceros, un
+											     total que no cuadra). Sin elegir nada, el servidor decide por el NOMBRE del campo qué revisarle; aquí se dice cuál le tocó, y se
+											     puede cambiar o apagar. En un grupo no aplica: a sus campos se les revisa por su nombre. -->
+											{@const ayuda = ayudaDeLaValidacion(campo)}
+											<div class="space-y-2" data-testid="validacion-del-dato">
+												<Label for="validacion-{campo.id}">Validación del dato</Label>
+												<Select.Root
+													type="single"
+													value={campo.validacion ?? VALIDACION_AUTOMATICA}
+													onValueChange={(v) => ponerValidacion(campo, v)}
+												>
+													<Select.Trigger id="validacion-{campo.id}" class="w-full">
+														<span class="truncate">{validacionEnPalabras(campo)}</span>
+													</Select.Trigger>
+													<Select.Content>
+														<Select.Item value={VALIDACION_AUTOMATICA} label="Automática (por el nombre del campo)" />
+														<Select.Item value={SIN_VALIDACION} label="Sin validación" />
+														{#each VALIDACIONES as v (v.value)}
+															<Select.Item value={v.value} label={v.label} />
+														{/each}
+													</Select.Content>
+												</Select.Root>
+												{#if ayuda}
+													<p class="text-xs text-muted-foreground" data-testid="ayuda-validacion">{ayuda}</p>
+												{/if}
+												{#if campo.id === idDelTotal}
+													<p class="text-xs text-muted-foreground" data-testid="ayuda-validacion-total">{AYUDA_DEL_TOTAL}</p>
+												{/if}
+												{#if yaSePublico}
+													<p class="text-xs text-muted-foreground" data-testid="aviso-validacion">
+														Se aplica desde que la cambias, también a los documentos ya procesados. La excepción son los que se procesaron antes de que
+														Biblioratum tuviera esta función: esos se revisan al volver a procesarlos.
+													</p>
+												{/if}
+											</div>
+										{/if}
 									</div>
 
 									{#if campo.tipoDato === 'lista'}

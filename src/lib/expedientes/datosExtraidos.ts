@@ -37,15 +37,24 @@ export type Campo = {
 	/** De qué parte del documento salió el valor (HU 1 de HITL, NEX-618): la página y la caja de su línea, en fracciones 0-1 desde la esquina superior izquierda. */
 	zona?: ZonaDeCampo | null;
 	/**
-	 * HU 3 de HITL (NEX-620): por qué pide revisión según lo que LEYÓ la extracción (`sin_valor`, `confianza_baja`) o `null` si no la pide; y, si ya
-	 * se revisó desde la última reapertura del documento, cómo (corregido o «Está bien»), cuándo y quién. Pendiente = lo primero sin lo segundo. Los
-	 * servidores de antes no mandan ninguno de los dos (`undefined`): entonces se decide como antes, con el valor y la confianza.
+	 * HU 3 de HITL (NEX-620): por qué pide revisión según lo que LEYÓ la extracción (`sin_valor`, `dato_invalido`, `confianza_baja`) o `null` si no la
+	 * pide; y, si ya se revisó desde la última reapertura del documento, cómo (corregido o «Está bien»), cuándo y quién. Pendiente = lo primero sin lo
+	 * segundo. Los servidores de antes no mandan ninguno de los dos (`undefined`): entonces se decide como antes, con el valor y la confianza.
 	 */
 	pideRevision?: MotivoDeRevision | null;
 	revision?: RevisionDeCampo | null;
+	/**
+	 * NEX-675: lo que el dato tiene de imposible, con una frase que cita el valor («El RFC «XXX000000XX0» lleva dentro una fecha que no existe»). Es
+	 * aparte de la confianza: un dato puede leerse al 100 % y no ser posible. Sigue ahí mientras el valor de hoy sea imposible, aunque alguien le
+	 * haya dicho «Está bien»; corregirlo a un valor posible la quita. Los servidores de antes no la mandan.
+	 */
+	alerta?: AlertaDeCampo | null;
 };
 
-export type MotivoDeRevision = 'sin_valor' | 'confianza_baja';
+/** `dato_invalido` (NEX-675): trae un valor que no puede ser (un RFC, CURP, folio fiscal, clave de elector o fecha imposibles, o un total que no cuadra). */
+export type MotivoDeRevision = 'sin_valor' | 'confianza_baja' | 'dato_invalido';
+/** `regla`: `rfc`, `curp`, `curp_digito`, `folio_fiscal`, `clave_elector`, `fecha` o `total`. `detalle`: la frase para la persona. */
+export type AlertaDeCampo = { regla: string; detalle: string };
 export type RevisionDeCampo = { como: 'corregido' | 'esta_bien'; en: string | null; porNombre: string | null };
 
 export type ZonaDeCampo = { pagina: number; x: number; y: number; ancho: number; alto: number };
@@ -76,10 +85,31 @@ export const MAX_MOTIVO_CORRECCION = 500;
 
 export type CampoPorRevisar = { campo: Campo; motivo: string };
 
+/** Cómo se le dice a la persona que un campo pide revisión porque su dato no puede ser (NEX-675). */
+export const MOTIVO_DATO_INVALIDO = 'Dato no válido';
+
+/** Lo que el dato de un campo tiene de imposible, en una frase; `null` si nada (o si el servidor no lo dice). */
+export function alertaDe(c: Pick<Campo, 'alerta'> | null | undefined): string | null {
+	const detalle = c?.alerta?.detalle;
+	return typeof detalle === 'string' && detalle.trim() ? detalle.trim() : null;
+}
+
+/** Cuántos campos traen HOY un dato que no puede ser, estén revisados o no (el aviso del detalle y del informe). */
+export const datosInvalidos = (campos: Campo[] | null | undefined): number => (Array.isArray(campos) ? campos.filter((c) => alertaDe(c) !== null).length : 0);
+
+/** «Un dato no válido» / «4 datos no válidos». */
+export const cuantosDatosInvalidos = (n: number): string => (n === 1 ? 'Un dato no válido' : `${n} datos no válidos`);
+
+/** Por qué pide revisión un campo, en palabras, según lo que dijo el servidor. */
+function motivoEnPalabras(c: Campo): string {
+	if (c.pideRevision === 'sin_valor') return MOTIVOS_SIN_VALOR[c.motivoSinValor ?? ''] ?? 'Sin valor';
+	return c.pideRevision === 'dato_invalido' ? MOTIVO_DATO_INVALIDO : 'Confianza insuficiente';
+}
+
 /**
- * Qué campos pedirle a la persona que revise y cuáles no. Pendiente: el que no trae valor (con su motivo: «No apareció», «Ilegible»…) o el que lo trae con
- * confianza menor a su umbral ({@link umbralDe}: «Confianza insuficiente»). Uno ya corregido a mano ya lo revisó alguien: va con los demás. El orden es
- * el del documento.
+ * Qué campos pedirle a la persona que revise y cuáles no. Pendiente: el que no trae valor (con su motivo: «No apareció», «Ilegible»…), el que trae un dato
+ * que no puede ser («Dato no válido», NEX-675) o el que lo trae con confianza menor a su umbral ({@link umbralDe}: «Confianza insuficiente»). Uno ya
+ * corregido a mano ya lo revisó alguien: va con los demás. El orden es el del documento.
  *
  * Con un servidor de la HU 3 de HITL lo decide él (`pideRevision` y `revision`): así cuentan el «Está bien» y la reapertura del documento (tras
  * reabrir, un campo ya corregido vuelve a pedir revisión, con su valor corregido).
@@ -90,11 +120,7 @@ export function revisionDeCampos(campos: Campo[] | null | undefined): { pendient
 	for (const c of Array.isArray(campos) ? campos : []) {
 		if (!c || typeof c.ruta !== 'string') continue;
 		if (c.pideRevision !== undefined) {
-			if (c.pideRevision && !c.revision)
-				pendientes.push({
-					campo: c,
-					motivo: c.pideRevision === 'sin_valor' ? (MOTIVOS_SIN_VALOR[c.motivoSinValor ?? ''] ?? 'Sin valor') : 'Confianza insuficiente'
-				});
+			if (c.pideRevision && !c.revision) pendientes.push({ campo: c, motivo: motivoEnPalabras(c) });
 			else demas.push(c);
 			continue;
 		}
@@ -266,7 +292,7 @@ const primeraMayuscula = (t: string) => (t ? t[0].toUpperCase() + t.slice(1) : t
  * Un campo, en un renglón del informe: el valor (o por qué no lo hay), su confianza con la calidad de la lectura, lo que leyó el extractor si
  * el valor se normalizó o se corrigió, y la página. La confianza se omite cuando es nula en vez de imprimir «0 %»: «no lo sé» no es «cero».
  */
-function filaDeCampo(c: Campo): { etiqueta: string; valor: string } {
+function filaDeCampo(c: Campo): { etiqueta: string; valor: string; nota?: string } {
 	const partes: string[] = [c.valor === null || c.valor === '' ? (MOTIVOS_SIN_VALOR[c.motivoSinValor ?? ''] ?? 'Sin valor') : c.valor];
 	if (c.valor !== null && c.corregido) partes[0] += c.correccionTrasladadaDe ? ' (corregido; se conservó al volver a extraer)' : ' (corregido)';
 	if (c.corregido && c.valorExtraido && c.valorExtraido !== c.valor) partes.push(`la extracción dice: ${c.valorExtraido}`);
@@ -277,7 +303,9 @@ function filaDeCampo(c: Campo): { etiqueta: string; valor: string } {
 	}
 	if (c.valorCrudo && c.valorCrudo !== c.valor) partes.push(`leído como: ${c.valorCrudo}`);
 	if (c.pagina !== null && c.pagina !== undefined) partes.push(`pág. ${c.pagina}`);
-	return { etiqueta: primeraMayuscula(legible(c.ruta)), valor: partes.join('  —  ') };
+	// NEX-675: lo que el dato tiene de imposible va en su propio renglón, aparte de la confianza con que se leyó.
+	const alerta = alertaDe(c);
+	return { etiqueta: primeraMayuscula(legible(c.ruta)), valor: partes.join('  —  '), ...(alerta ? { nota: `${MOTIVO_DATO_INVALIDO}: ${alerta}` } : {}) };
 }
 
 /**
@@ -304,6 +332,22 @@ export function construirInformeDeDatos(documento: DocumentoDeExpediente, datos:
 	}
 	const sinTrasladar = avisoDeCorreccionesSinTrasladar(datos);
 	if (sinTrasladar) avisos.push(sinTrasladar);
+	// NEX-675: la confianza de la lectura y lo posible del dato son dos cosas; el informe lo dice cuando no coinciden.
+	const invalidos = datosInvalidos(campos);
+	if (invalidos > 0) {
+		// Los que nadie ha mirado todavía: ni «Está bien» ni una corrección (un valor imposible que escribió una persona ya pasó por alguien).
+		const sinRevisar = campos.filter((c) => alertaDe(c) !== null && c.pideRevision && !c.revision).length;
+		const cierre =
+			sinRevisar === 0
+				? `Una persona ya ${invalidos === 1 ? 'lo' : 'los'} revisó.`
+				: sinRevisar === invalidos
+					? `Hay que revisar${invalidos === 1 ? 'lo' : 'los'} contra el documento.`
+					: `${sinRevisar === 1 ? 'Falta revisar uno' : `Faltan por revisar ${sinRevisar}`} contra el documento.`;
+		avisos.push({
+			titulo: cuantosDatosInvalidos(invalidos),
+			texto: `La confianza dice qué tan bien se leyó el documento, no si lo leído puede ser cierto. ${invalidos === 1 ? 'Un dato se leyó, pero no es posible: está marcado' : `${invalidos} datos se leyeron, pero no son posibles: están marcados`} en «Campos extraídos» con su motivo. ${cierre}`
+		});
+	}
 
 	return {
 		titulo: 'Resultados de la extracción',

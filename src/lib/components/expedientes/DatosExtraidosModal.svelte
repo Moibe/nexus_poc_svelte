@@ -31,6 +31,9 @@
 	 *
 	 * NEX-614 (2026-11-20): una corrección a mano se conserva cuando el documento se vuelve a extraer. El campo lo dice («corregido; se conservó al volver a
 	 * extraer» y lo que leyó la extracción nueva), y lo que NO se pudo conservar sale como aviso al final, con su motivo (`avisoDeCorreccionesSinTrasladar`).
+	 *
+	 * Datos que no pueden ser (NEX-675, 2026-12-23): la cabecera dice la confianza de la lectura y, aparte, cuántos datos no son válidos; cada campo que trae
+	 * uno lo dice debajo de su valor, con el porqué, y el informe lleva un aviso al final. Se puede leer al 100 % un dato que no es posible.
 	 */
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import { invalidateAll } from '$app/navigation';
@@ -52,9 +55,11 @@
 	import ZonaEnDocumento from '$lib/components/expedientes/ZonaEnDocumento.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { avisarExito } from '$lib/state/avisos.svelte';
-	import { descargarBlob, descargarPdf, sinExtension } from '$lib/documentos/descargar';
+	import { descargarBlob, descargarPdf, sinExtension, type FilaInforme } from '$lib/documentos/descargar';
 	import {
 		construirInformeDeDatos,
+		cuantosDatosInvalidos,
+		datosInvalidos,
 		fechaHoraDe,
 		nombreDeCampo,
 		revisionDeCampos,
@@ -129,6 +134,8 @@
 	 */
 	const porRevisar = $derived.by(() => (datos && !estaRevisado(verificacion) ? revisionDeCampos(datos.campos).pendientes.length : 0));
 	const conRevisar = $derived(puedeCorregir && !!datos && Array.isArray(datos.campos) && datos.campos.length > 0);
+	/** NEX-675: cuántos campos traen hoy un dato que no puede ser (la cabecera lo dice aparte de la confianza de la lectura). */
+	const invalidos = $derived(datosInvalidos(datos?.campos));
 	const pestanas = $derived<[typeof vista, string][]>([['pdf', 'PDF'], ['json', 'JSON'], ...(conRevisar ? [['revisar', 'Revisar campos'] as [typeof vista, string]] : [])]);
 
 	/** El campo cuya zona se está viendo en el documento original (su ruta), o `null`. */
@@ -397,6 +404,17 @@
 	});
 </script>
 
+<!-- El valor de un renglón del informe y, debajo, su nota si la trae (NEX-675: «Dato no válido: …»). -->
+{#snippet valorDeFila(fila: FilaInforme)}
+	{fila.valor}
+	{#if fila.nota}
+		<span class="mt-1 flex items-start gap-1 text-xs font-medium text-amber-800 dark:text-amber-200" data-testid="fila-nota">
+			<TriangleAlert class="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+			<span>{fila.nota}</span>
+		</span>
+	{/if}
+{/snippet}
+
 <DialogPrimitive.Root bind:open={abierto} onOpenChange={(v) => !v && pedirCerrar()}>
 	<DialogPrimitive.Portal>
 		<DialogPrimitive.Overlay class="supports-backdrop-filter:backdrop-blur-xs fixed inset-0 z-60 bg-black/10" />
@@ -431,6 +449,13 @@
 						{#if datos?.extraccion}
 							{datos.extraccion.tipoDocumental.nombre ?? 'Tipo documental eliminado'} · {fechaCorta(datos.extraccion.terminadaEn)}
 							{#if datos.extraccion.confianzaPromedio !== null}· confianza {confianzaCorta(datos.extraccion.confianzaPromedio)}%{/if}
+							{#if invalidos > 0}
+								<!-- NEX-675: aparte de la confianza con que se leyó. -->
+								·
+								<span class="inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-300" data-testid="datos-invalidos">
+									<TriangleAlert class="size-3 shrink-0" aria-hidden="true" />{cuantosDatosInvalidos(invalidos).toLowerCase()}
+								</span>
+							{/if}
 							{#if datos.extraccion.totalCorridas > 1}· procesado {datos.extraccion.totalCorridas} veces{/if}
 						{:else if datos?.clasificacion?.tipoDocumental}
 							Clasificado como {datos.clasificacion.tipoDocumental.nombre}, sin datos extraídos todavía
@@ -538,13 +563,13 @@
 													onclick={() => (rutaVista = rutaVista === campo.ruta ? null : campo.ruta)}
 												>
 													<dt class="w-44 shrink-0 text-xs text-muted-foreground">{fila.etiqueta}</dt>
-													<dd class="min-w-0 flex-1 wrap-break-word text-foreground">{fila.valor}</dd>
+													<dd class="min-w-0 flex-1 wrap-break-word text-foreground">{@render valorDeFila(fila)}</dd>
 												</button>
 											</div>
 										{:else}
 											<div class="flex gap-4 border-b border-border px-1 py-2 text-sm" data-testid="informe-fila">
 												<dt class="w-44 shrink-0 text-xs text-muted-foreground">{fila.etiqueta}</dt>
-												<dd class="min-w-0 flex-1 wrap-break-word text-foreground">{fila.valor}</dd>
+												<dd class="min-w-0 flex-1 wrap-break-word text-foreground">{@render valorDeFila(fila)}</dd>
 											</div>
 										{/if}
 									{/each}

@@ -29,8 +29,10 @@
  */
 
 /** Un renglón "etiqueta: valor", los mismos que pinta el snippet `dato()` de
- *  cada panel. `valor` llega YA formateado: este módulo no formatea nada. */
-export type FilaInforme = { etiqueta: string; valor: string };
+ *  cada panel. `valor` llega YA formateado: este módulo no formatea nada.
+ *  `nota` (NEX-675): una advertencia sobre ese renglón («Dato no válido: …»);
+ *  va debajo del valor, en negrita. */
+export type FilaInforme = { etiqueta: string; valor: string; nota?: string };
 
 /** Un bloque con encabezado ("Información", "Procesamiento OCR"). */
 export type SeccionInforme = { titulo: string; filas: FilaInforme[] };
@@ -155,7 +157,11 @@ export async function descargarPdf(informe: Informe, nombre: string): Promise<vo
 			// El valor manda el alto del renglón: la etiqueta siempre es corta,
 			// pero un hash SHA-256 o un mensaje de error ocupan varias líneas.
 			const lineas: string[] = doc.splitTextToSize(fila.valor, anchoValor);
-			const alto = Math.max(SALTO_RENGLON, lineas.length * SALTO_RENGLON) + 8;
+			// La nota se mide con la fuente con que se va a escribir (en negrita ocupa más).
+			doc.setFont('helvetica', 'bold');
+			doc.setFontSize(9);
+			const lineasNota: string[] = fila.nota ? doc.splitTextToSize(fila.nota, anchoValor) : [];
+			const alto = Math.max(SALTO_RENGLON, (lineas.length + lineasNota.length) * SALTO_RENGLON) + 8;
 			asegurarEspacio(alto);
 
 			escribir(fila.etiqueta, MARGEN, 9.5, false, true);
@@ -163,6 +169,12 @@ export async function descargarPdf(informe: Informe, nombre: string): Promise<vo
 			doc.setFontSize(9.5);
 			doc.setTextColor(TINTA[0], TINTA[1], TINTA[2]);
 			doc.text(lineas, MARGEN + ANCHO_ETIQUETA, y);
+			if (lineasNota.length > 0) {
+				// En negrita y no en color: el informe se imprime, y en blanco y negro un ámbar no se distingue.
+				doc.setFont('helvetica', 'bold');
+				doc.setFontSize(9);
+				doc.text(lineasNota, MARGEN + ANCHO_ETIQUETA, y + lineas.length * SALTO_RENGLON);
+			}
 
 			y += alto - 4;
 			// La divisoria de cada renglón, igual que el `border-b` del panel.

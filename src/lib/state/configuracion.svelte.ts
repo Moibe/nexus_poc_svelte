@@ -12,6 +12,7 @@
 
 import { browser } from '$app/environment';
 import { borrarConversacionesGuardadas } from '$lib/busqueda/busqueda';
+import { VALORES_DE_VALIDACION } from '$lib/documentos/validacionDeDatos';
 
 /**
  * Los seis tipos que ofrece el desplegable en Figma (frame 972:53474) y, desde el 2026-10-16, un séptimo que NO está en el
@@ -164,6 +165,8 @@ export type SubcampoBorrador = {
 	tipoDato: string;
 	descripcion: string;
 	obligatorio: boolean;
+	/** La «Validación del dato» (NEX-675), si alguien se la puso por la API: el asistente no la edita en un subcampo, pero tampoco la tira al guardar. */
+	validacion?: string;
 };
 
 export type CampoBorrador = {
@@ -188,6 +191,12 @@ export type CampoBorrador = {
 	umbralConfianza: string;
 	/** Regla de normalización a aplicar. Vacío = ninguna. */
 	reglaTransformacion: string;
+	/**
+	 * «Validación del dato» (NEX-675): qué se le revisa a lo leído para decir «esto no puede ser» aunque se haya leído al 100 % (`rfc`, `curp`,
+	 * `curp_digito`, `folio_fiscal`, `clave_elector`, `fecha`), o `ninguna` para apagarla. AUSENTE = automática: el servidor decide por el nombre del
+	 * campo (`$lib/documentos/validacionDeDatos`). Es opcional a propósito: un tipo que nunca la tocó se sigue guardando idéntico.
+	 */
+	validacion?: string;
 	/** `unico` | `multiple`. Con `obligatorio` arma el occurrenceType. */
 	cardinalidad: string;
 	/**
@@ -425,8 +434,14 @@ function leerSubcampo(c: unknown): SubcampoBorrador | null {
 		nombre: typeof d.nombre === 'string' ? d.nombre : '',
 		tipoDato: typeof d.tipoDato === 'string' && VALORES_SUBTIPO.includes(d.tipoDato) ? d.tipoDato : '',
 		descripcion: typeof d.descripcion === 'string' ? d.descripcion : '',
-		obligatorio: d.obligatorio === true
+		obligatorio: d.obligatorio === true,
+		...leerValidacion(d)
 	};
+}
+
+/** La `validacion` de un campo guardado, solo si es una de las que existen (cualquier otra cosa es como no traerla: decide el nombre). */
+function leerValidacion(d: Record<string, unknown>): { validacion?: string } {
+	return typeof d.validacion === 'string' && VALORES_DE_VALIDACION.includes(d.validacion) ? { validacion: d.validacion } : {};
 }
 
 /** Normaliza un campo venido de localStorage. `null` si no es ni un objeto. */
@@ -460,6 +475,7 @@ function leerCampo(c: unknown): CampoBorrador | null {
 		subcampos: Array.isArray(d.subcampos)
 			? (d.subcampos.map(leerSubcampo).filter(Boolean) as SubcampoBorrador[])
 			: [],
+		...leerValidacion(d),
 		...(d.cardinalidadSugerida === true ? { cardinalidadSugerida: true } : {})
 	};
 }

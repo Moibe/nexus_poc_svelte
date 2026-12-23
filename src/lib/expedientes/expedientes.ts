@@ -167,6 +167,8 @@ export type VerificacionDeDocumento = {
 	/** De los campos que SIGUEN pidiendo revisión, cuántos vinieron sin valor y cuántos con confianza menor a su umbral (HU 2 de HITL). Falta en un servidor anterior. */
 	sinValor?: number;
 	confianzaBaja?: number;
+	/** …y cuántos traen un dato que no puede ser, aunque se haya leído con toda la confianza (NEX-675). Falta en un servidor anterior. */
+	datoInvalido?: number;
 	/** Si se reabrió en su extracción vigente (HU 3 de HITL), cuándo y quién. Falta en un servidor anterior. */
 	reabiertoEn?: string | null;
 	reabiertoPorNombre?: string | null;
@@ -189,7 +191,7 @@ export const estaRevisado = (v: VerificacionDeDocumento | null | undefined): boo
 
 /**
  * El MOTIVO de un estado, en corto (la columna «Motivo» de «Archivos procesados»; HU 2 de HITL, NEX-619):
- *  - «En duda»: «2 sin valor · 1 con confianza baja» (con un servidor anterior, «3 campos en duda»);
+ *  - «En duda»: «2 sin valor · 4 con dato no válido · 1 con confianza baja» (con un servidor anterior, «3 campos en duda»);
  *  - «No se pudo leer»: lo que dijo la extracción, o «La extracción no dejó datos»;
  *  - «Revisado»: lo que pedía cuando se revisó, «Pedía revisar 3 campos» o «Nada pedía revisión»;
  *  - «Procesado» o sin estado: `''`.
@@ -200,7 +202,11 @@ export function motivoDeEstado(v: VerificacionDeDocumento | null | undefined): s
 	switch (v.estado) {
 		case 'requiere_verificacion': {
 			if (typeof v.sinValor !== 'number' || typeof v.confianzaBaja !== 'number') return `${campos(v.pendientes)} en duda`;
-			return [v.sinValor ? `${v.sinValor} sin valor` : '', v.confianzaBaja ? `${v.confianzaBaja} con confianza baja` : ''].filter(Boolean).join(' · ') || `${campos(v.pendientes)} en duda`;
+			return (
+				[v.sinValor ? `${v.sinValor} sin valor` : '', v.datoInvalido ? `${v.datoInvalido} con dato no válido` : '', v.confianzaBaja ? `${v.confianzaBaja} con confianza baja` : '']
+					.filter(Boolean)
+					.join(' · ') || `${campos(v.pendientes)} en duda`
+			);
 		}
 		case 'no_se_pudo_leer':
 			return motivoDecible(v) || 'La extracción no dejó datos';
@@ -240,10 +246,18 @@ export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefine
 			const reabierto = v.reabiertoEn
 				? ` Lo reabrió ${[v.reabiertoPorNombre, `el ${fechaCorta(v.reabiertoEn)}`].filter(Boolean).join(' ')}.`
 				: '';
+			// NEX-675: si alguno es por un dato que no puede ser, se dice aparte: no es que se haya leído mal.
+			const invalidos = v.datoInvalido ?? 0;
+			const porQue =
+				invalidos === 0
+					? `${campos(v.pendientes)} sin valor o con confianza menor a su umbral.`
+					: invalidos === v.pendientes
+						? `${campos(v.pendientes)} con un dato que no puede ser, aunque se haya leído bien (un RFC o una fecha imposibles, un total que no cuadra…).`
+						: `${campos(v.pendientes)} por revisar: ${invalidos === 1 ? '1 con un dato' : `${invalidos} con datos`} que no puede${invalidos === 1 ? '' : 'n'} ser, aunque se haya${invalidos === 1 ? '' : 'n'} leído bien, y ${campos(v.pendientes - invalidos)} sin valor o con confianza menor a su umbral.`;
 			return {
 				etiqueta: 'En duda',
 				tono: 'duda',
-				ayuda: `${campos(v.pendientes)} sin valor o con confianza menor a su umbral. Revísalos en Detalle › Revisar campos.${reabierto}`
+				ayuda: `${porQue} Revísalos en Detalle › Revisar campos.${reabierto}`
 			};
 		}
 		case 'verificado':
