@@ -37,7 +37,7 @@
 	 */
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import { invalidateAll } from '$app/navigation';
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -365,9 +365,17 @@
 
 	let error = $state('');
 	let abierto = $state(false);
+	/** El documento que ya se está enseñando. */
+	let idAbierto: string | null = null;
 
 	$effect(() => {
 		const doc = documento;
+		// Se pidió revisar el que ya está abierto (desde su veredicto, que se abre encima; NEX-678): solo cambia de pestaña. Armarlo de nuevo tiraría lo escrito.
+		if (doc && doc.id === idAbierto && untrack(() => datos !== null)) {
+			if (doc.vista === 'revisar' && untrack(() => conRevisar)) vista = 'revisar';
+			return;
+		}
+		idAbierto = doc?.id ?? null;
 		abierto = doc !== null;
 		datos = null;
 		error = '';

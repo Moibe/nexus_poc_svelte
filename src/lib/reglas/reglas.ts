@@ -387,8 +387,12 @@ export function salidasPorDecidir(marcadas: unknown, usaAlerta = true): CasoDelR
 // ejecución (con los reales, en el servidor del front). Del conector y la operación el nodo guarda una FOTO (nombres y parámetros), así el lienzo se lee
 // aunque el conector cambie o se borre.
 
-/** Un parámetro de la operación, como lo guarda el nodo: su nombre (el del punto de entrada, `p:<nombre>`) y si es obligatorio. */
-export type ParametroDeConsulta = { nombre: string; requerido: boolean };
+/**
+ * Un parámetro de la operación, como lo guarda el nodo: su nombre (el del punto de entrada, `p:<nombre>`), si es obligatorio y, solo cuando lo es,
+ * si pide un ARCHIVO (NEX-680: el de una operación POST). A uno de archivo se le conecta el punto «Documento» de un tipo documental, y su valor es el id
+ * de ese documento: los bytes los manda nexus_back.
+ */
+export type ParametroDeConsulta = { nombre: string; requerido: boolean; archivo?: true };
 
 /** Lo que lleva un nodo «Consultar API». Los ejemplos de los parámetros que llegan de un campo van en `p:<nombre>` (como `a` y `b` de un operador). */
 export type DatosNodoConsulta = {
@@ -410,7 +414,21 @@ export const CAMPO_ESTATUS = '$estatus';
 export const TOPE_VALOR_DE_CONSULTA = 2000;
 
 /** Lo que respondió una API a una consulta (lo que devuelve `/conectores/<id>/consultar`, sin lo que no hace falta). */
-export type RespuestaDeConsulta = { ok: boolean; estatus: number | null; json?: unknown; error: string | null };
+export type RespuestaDeConsulta = {
+	ok: boolean;
+	/** El código con que respondió; `null` si no hubo respuesta (no se le pudo llamar, tardó de más, su credencial venció): `error` dice por qué. */
+	estatus: number | null;
+	json?: unknown;
+	error: string | null;
+	/** La llamada no se hizo, o no sirvió, por la credencial del conector: su fecha pasó, no se consiguió el token o la API respondió 401 (NEX-679). */
+	credencialVencida?: boolean;
+	/** No se llegó a llamar a la API por los valores que llevaba: uno falta, no es del tipo que pide o su archivo no se pudo leer (NEX-680). */
+	sinLlamar?: boolean;
+	/** Para el historial (NEX-678): con qué método y a qué ruta se llamó, y lo que respondió si no era JSON. */
+	metodo?: 'GET' | 'POST';
+	ruta?: string;
+	cuerpo?: string;
+};
 /** Las respuestas ya pedidas, por `llaveDeConsulta`. */
 export type Consultas = Readonly<Record<string, RespuestaDeConsulta>>;
 /** Una consulta que falta pedir. */
@@ -457,12 +475,20 @@ export function rutasDeRespuesta(json: unknown, tope = 40): string[] {
 	return rutas.slice(0, tope);
 }
 
+/**
+ * Por qué una consulta no entregó su dato: le faltó un parámetro o el que llevaba no servía, así que la API no se llamó (`parametro`, NEX-680); la credencial
+ * del conector no sirve (`credencial`, NEX-679); la API no contestó o no pudo (`sin_respuesta`: no respondió, tardó de más, 5xx, 408 o 429; NEX-678), o
+ * contestó y ese dato no venía (`sin_dato`).
+ */
+export type PorQueSinDato = 'parametro' | 'credencial' | 'sin_respuesta' | 'sin_dato';
+
 /** Cómo salió un nodo «Consultar API» al evaluar: `listo` (con su dato), `sin_valores` (falta un valor, la respuesta o el dato en ella; `motivo`) o `sin_conexion`. */
 export type EvaluacionDeConsulta = {
 	estado: 'listo' | 'sin_valores' | 'sin_conexion';
 	valor?: string;
-	/** Por qué no hay dato, en palabras (cuando se sabe). */
+	/** Por qué no hay dato, en palabras (cuando se sabe), y de qué clase es ese porqué. */
 	motivo?: string;
+	porQue?: PorQueSinDato;
 	/** La llave y los parámetros con que se pidió (o se pediría). */
 	llave?: string;
 	parametros?: Record<string, string>;
@@ -480,9 +506,41 @@ export function parametrosDeConsulta(datos: { parametros?: unknown } | null | un
 	const crudos = Array.isArray(datos?.parametros) ? datos.parametros : [];
 	return crudos.flatMap((p): ParametroDeConsulta[] =>
 		p && typeof p === 'object' && typeof (p as { nombre?: unknown }).nombre === 'string'
-			? [{ nombre: (p as { nombre: string }).nombre, requerido: (p as { requerido?: unknown }).requerido === true }]
+			? [
+					{
+						nombre: (p as { nombre: string }).nombre,
+						requerido: (p as { requerido?: unknown }).requerido === true,
+						// Solo si lo es: un proceso de antes de NEX-680 se guarda igual (y su huella no cambia).
+						...((p as { archivo?: unknown }).archivo === true ? { archivo: true as const } : {})
+					}
+				]
 			: []
 	);
+}
+
+/** Lo que vale un parámetro de archivo cuando el expediente no trae el documento (al ejecutar) o cuando el ejemplo dice que no lo trae (en el lienzo). */
+export const SIN_ARCHIVO = 'no';
+/** El valor de un parámetro de archivo al ejecutar es el id de un documento; en el lienzo es solo «el expediente lo trae» o nada: no hay qué mandar. */
+const esIdDeDocumento = (valor: string) => valor.startsWith('documento-');
+/** Lo que dice en el lienzo una consulta que manda un archivo: ahí no hay documento, así que se consulta al ejecutar. */
+export const SE_CONSULTA_AL_EJECUTAR = 'Se consulta al ejecutar el proceso, con el archivo del documento.';
+
+/** Una API que contestó esto no pudo atender la llamada (se cayó, tardó de más o pidió esperar): no es un dato sobre el documento (NEX-678). */
+const noPudoContestar = (estatus: number) => estatus >= 500 || estatus === 408 || estatus === 429;
+
+/**
+ * Por qué una respuesta no sirve para tomar NINGÚN dato de ella (ni su código): la API no se llamó o no contestó, la credencial del conector no sirve o la
+ * API no pudo atenderla. `null` si sirve: que la API conteste 404 a un RFC que no conoce sí es un dato. Lo dicen igual el lienzo y el historial.
+ */
+export function respuestaInservible(r: RespuestaDeConsulta): { porQue: PorQueSinDato; motivo: string } | null {
+	if (r.estatus === null) {
+		const error = r.error?.trim() || 'La API no respondió.';
+		if (r.credencialVencida) return { porQue: 'credencial', motivo: `Credencial vencida. ${error}` };
+		return { porQue: r.sinLlamar ? 'parametro' : 'sin_respuesta', motivo: error };
+	}
+	if (r.credencialVencida) return { porQue: 'credencial', motivo: `Credencial vencida o rechazada: la API respondió ${r.estatus} con la credencial del conector.` };
+	if (noPudoContestar(r.estatus)) return { porQue: 'sin_respuesta', motivo: `La API no pudo contestar: respondió ${r.estatus}.` };
+	return null;
 }
 
 /** Los tipos de nodo que registra el lienzo (`nodeTypes`). */
@@ -1501,7 +1559,7 @@ function motivoDeRechazoFinal(
 /**
  * Por qué un nodo «Consultar API» no acepta este cable; `null` si lo acepta. Cada parámetro recibe UN valor suelto (un campo, un valor fijo, lo que
  * calculó una regla o el dato de otra consulta): se manda como texto, así que la clase no importa. Una lista, las filas de un grupo, el documento
- * entero o el pasa / no pasa de una regla no son un valor.
+ * entero o el pasa / no pasa de una regla no son un valor. El que pide un archivo es al revés: solo recibe el documento entero (NEX-680).
  */
 function motivoDeRechazoConsulta(
 	c: Conexion,
@@ -1512,13 +1570,18 @@ function motivoDeRechazoConsulta(
 	tipos: readonly TipoDocumentalGuardado[]
 ): string | null {
 	const parametros = parametrosDeConsulta(destino.data);
-	if (!c.targetHandle?.startsWith('p:') || !parametros.some((p) => handleDeParametro(p.nombre) === c.targetHandle)) {
+	const parametro = parametros.find((p) => handleDeParametro(p.nombre) === c.targetHandle);
+	if (!parametro) {
 		return parametros.length
 			? 'Un campo o un valor se conecta a uno de los parámetros de la consulta.'
 			: 'Elige primero el conector y la operación de la consulta: sus parámetros son los puntos de entrada.';
 	}
 	const fuente = fuenteDeConexion(c, nodos, tipos);
 	if (typeof fuente === 'string') return fuente;
+	// NEX-680: el parámetro que pide un archivo lleva el documento entero, y nada más.
+	if (parametro.archivo) {
+		return fuente.forma === 'documento' ? null : `«${parametro.nombre}» lleva un archivo, no un valor: conecta el punto «Documento» de un tipo documental.`;
+	}
 	switch (fuente.forma) {
 		case 'documento':
 			return 'Un parámetro lleva un valor, no un documento entero: conecta uno de sus campos.';
@@ -2363,6 +2426,9 @@ export type EvaluadoDelLienzo = {
 	readonly consultando: ReadonlySet<string>;
 	readonly erroresDeConsulta: Readonly<Record<string, string>>;
 	reintentarConsulta(llave: string): void;
+	/** Las que ENVÍAN información a la API (una operación POST, NEX-680): con los ejemplos no se piden solas, las pide la persona. Al ejecutar el proceso, sí. */
+	readonly consultasAMano: ReadonlySet<string>;
+	consultarAhora(llave: string): void;
 };
 
 /** Lo que llega a una entrada de un nodo: un campo, un valor fijo o la regla de la que viene. */
@@ -2462,6 +2528,8 @@ export function evaluar(
 		if (!datos.conectorId || !datos.operacionId) return guardar({ estado: 'sin_conexion', motivo: 'Elige el conector y la operación.' });
 		const parametros: Record<string, string> = {};
 		let falta: string | null = null;
+		/** En el lienzo no hay documento que mandar: la consulta que lleva un archivo se hace al ejecutar (NEX-680). */
+		let alEjecutar = false;
 		for (const p of parametrosDeConsulta(datos)) {
 			const handle = handleDeParametro(p.nombre);
 			const cable = aristas.find((a) => a.target === id && a.targetHandle === handle);
@@ -2470,6 +2538,14 @@ export function evaluar(
 				continue;
 			}
 			const fuente = fuenteDeConexion(cable, nodos, tipos);
+			if (p.archivo) {
+				if (typeof fuente === 'string' || fuente.forma !== 'documento') return guardar({ estado: 'sin_conexion', motivo: `Lo conectado a «${p.nombre}» no es un documento.` });
+				const documento = String(datos[handle as `p:${string}`] ?? '').trim();
+				if (esIdDeDocumento(documento)) parametros[p.nombre] = documento;
+				else if (documento !== SIN_ARCHIVO) alEjecutar = true;
+				else if (p.requerido) falta ??= `el archivo de «${p.nombre}»`;
+				continue;
+			}
 			if (typeof fuente === 'string' || fuente.forma !== 'valor') return guardar({ estado: 'sin_conexion', motivo: `Lo conectado a «${p.nombre}» no es un valor.` });
 			const origen = nodos.find((n) => n.id === cable.source);
 			let valor = '';
@@ -2485,30 +2561,35 @@ export function evaluar(
 			} else valor = String(datos[handle as `p:${string}`] ?? '');
 			valor = valor.trim();
 			if (!valor) {
-				if (p.requerido) falta ??= p.nombre;
+				if (p.requerido) falta ??= `el valor de «${p.nombre}»`;
 				continue;
 			}
 			parametros[p.nombre] = valor;
 		}
-		if (falta !== null) return guardar({ estado: 'sin_valores', motivo: `Falta el valor de «${falta}».`, parametros });
+		// Sin un obligatorio la API no se llama (NEX-680): se dice cuál faltó.
+		if (falta !== null) return guardar({ estado: 'sin_valores', motivo: `Falta ${falta}.`, porQue: 'parametro', parametros });
+		if (alEjecutar) return guardar({ estado: 'sin_valores', motivo: SE_CONSULTA_AL_EJECUTAR, parametros });
 		const llave = llaveDeConsulta(datos.conectorId, datos.operacionId, parametros);
 		const respuesta = respuestas[llave];
 		if (!respuesta) {
 			consultasPendientes.set(llave, { llave, conectorId: datos.conectorId, operacionId: datos.operacionId, parametros });
 			return guardar({ estado: 'sin_valores', llave, parametros });
 		}
-		if (respuesta.estatus === null) return guardar({ estado: 'sin_valores', motivo: respuesta.error ?? 'La API no respondió.', llave, parametros, respuesta });
+		// La API no contestó, no pudo o no aceptó la credencial: no hay NINGÚN dato que tomar, tampoco su código. Decidir con un 503 o un 401 culparía al
+		// documento de algo que no es suyo (NEX-678 y 679).
+		const inservible = respuestaInservible(respuesta);
+		if (inservible) return guardar({ estado: 'sin_valores', ...inservible, llave, parametros, respuesta });
 		const campo = String(datos.campo ?? '').trim();
 		const valor = campo === CAMPO_ESTATUS ? String(respuesta.estatus) : valorEnRuta(respuesta.json, campo);
 		if (valor === null || !valor.trim()) {
 			const motivo = !respuesta.ok
-				? `La API respondió ${respuesta.estatus}${respuesta.error ? `: ${respuesta.error}` : ''}`
+				? (respuesta.error?.trim() || `La API respondió ${respuesta.estatus}.`)
 				: respuesta.json === undefined || respuesta.json === null
 					? 'La respuesta no es JSON: elige «Código de respuesta» o revisa la operación.'
 					: campo
 						? `La respuesta no trae «${campo}».`
 						: 'La respuesta vino vacía.';
-			return guardar({ estado: 'sin_valores', motivo, llave, parametros, respuesta });
+			return guardar({ estado: 'sin_valores', motivo, porQue: 'sin_dato', llave, parametros, respuesta });
 		}
 		return guardar({ estado: 'listo', valor, llave, parametros, respuesta });
 	};

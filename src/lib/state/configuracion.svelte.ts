@@ -1030,6 +1030,12 @@ export type TipoDocumentalGuardado = {
 	 * toma el agregado más recientemente al expediente y la ejecución dice cuál. No es parte de la definición, así que se cambia también con el tipo activo.
 	 */
 	admiteVarios: boolean;
+	/**
+	 * «Verificación al cargar» (NEX-678, 2026-12-24): el proceso que corre solo cuando un documento de este tipo termina de extraerse dentro de un expediente;
+	 * cómo termine es el veredicto del documento. `null` (lo de siempre): no se verifica al cargar. Como `admiteVarios`, no es parte de la definición: se cambia
+	 * también con el tipo activo.
+	 */
+	verificacionAlCargar: { procesoId: string } | null;
 	/** ISO-8601 de cuándo se publicó la versión VIGENTE (`version`, arriba).
 	 *  Es lo que pasa a `publicadoEn` en `historialVersiones` el día que esta
 	 *  versión se reemplace por una nueva. `null` mientras nunca se ha
@@ -1259,6 +1265,12 @@ function leerDocumentosEjemplo(d: unknown): DocumentoEjemploInstancia[] {
 	});
 }
 
+/** El proceso de «Verificación al cargar» de un tipo. Lo que no traiga un proceso escrito es que no se verifica. */
+function leerVerificacionAlCargar(v: unknown): { procesoId: string } | null {
+	const procesoId = (v as { procesoId?: unknown } | null | undefined)?.procesoId;
+	return typeof procesoId === 'string' && procesoId !== '' ? { procesoId } : null;
+}
+
 /**
  * Un tipo tal como lo guardó el servidor, normalizado. `null` si lo que llegó no es ni un objeto con nombre.
  *
@@ -1286,6 +1298,7 @@ function leerTipoGuardado(crudo: unknown): TipoDocumentalGuardado | null {
 		procesadorVersion: typeof d.procesadorVersion === 'string' ? d.procesadorVersion : '',
 		ejemploDocumental: d.ejemploDocumental === true,
 		admiteVarios: d.admiteVarios === true,
+		verificacionAlCargar: leerVerificacionAlCargar(d.verificacionAlCargar),
 		activadoEn: typeof d.activadoEn === 'string' ? d.activadoEn : null,
 		historialVersiones: Array.isArray(d.historialVersiones)
 			? (d.historialVersiones.map(leerVersionPublicada).filter(Boolean) as VersionPublicada[])
@@ -1815,6 +1828,7 @@ export function guardarTipoDocumental(): string | null {
 			procesadorVersion: '',
 			ejemploDocumental: false,
 			admiteVarios: false,
+			verificacionAlCargar: null,
 			activadoEn: null,
 			historialVersiones: [],
 			versionEnEdicion: null,
@@ -2216,6 +2230,14 @@ export function alternarAdmiteVarios(id: string, valor: boolean) {
 	const tipo = tiposDocumentales.find((t) => t.id === id);
 	if (!tipo) return;
 	tipo.admiteVarios = valor;
+	guardarBiblioteca();
+}
+
+/** Con qué proceso se verifican al cargarse los documentos de un tipo (`null`: no se verifican): ver `TipoDocumentalGuardado.verificacionAlCargar`. */
+export function ponerVerificacionAlCargar(id: string, procesoId: string | null) {
+	const tipo = tiposDocumentales.find((t) => t.id === id);
+	if (!tipo) return;
+	tipo.verificacionAlCargar = procesoId ? { procesoId } : null;
 	guardarBiblioteca();
 }
 

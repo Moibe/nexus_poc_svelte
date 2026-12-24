@@ -9,6 +9,7 @@
  */
 
 import { confianzaCorta } from './clasificador';
+import type { VerificacionAlCargar } from './veredicto';
 
 /** Lo que dice la lista de cada expediente. */
 export type Expediente = {
@@ -29,13 +30,13 @@ export type Expediente = {
 	revision?: { estado: 'listo' | 'con_dudas' | null; porRevisar: number };
 };
 
-/** HU 7 de HITL: una ejecución que deja el expediente «Por decidir». */
-export type PorDecidir = { ejecucionId: string; proceso: string; resultado: string };
+/** HU 7 de HITL: una ejecución que deja el expediente «Por decidir». `documento`: el que se verificaba, si es la verificación de uno (NEX-678). */
+export type PorDecidir = { ejecucionId: string; proceso: string; resultado: string; documento?: { id: string; nombre: string | null } | null };
 
 /** «Por decidir · 2», con quién lo pide en el título. `null` si no hay nada por decidir. */
 export function textoPorDecidir(lista: PorDecidir[] | null | undefined): { etiqueta: string; ayuda: string } | null {
 	if (!lista?.length) return null;
-	const cuales = lista.map((x) => `«${x.proceso}» terminó en «${x.resultado}»`).join('; ');
+	const cuales = lista.map((x) => `«${x.proceso}» terminó en «${x.resultado}»${x.documento?.nombre ? ` con «${x.documento.nombre}»` : ''}`).join('; ');
 	return { etiqueta: 'Por decidir', ayuda: `${cuales}: requiere decisión humana. Se decide en el detalle de la ejecución (pestaña «Procesos»).` };
 }
 
@@ -72,6 +73,8 @@ export type DocumentoDeExpediente = {
 	clasificacion?: ClasificacionDeDocumento | null;
 	/** Lo detectado en un documento SIN tipo (HU 4 de HITL, 0032), y si se aceptó como genérico. Solo en el detalle de un expediente. */
 	generico?: GenericoDeDocumento | null;
+	/** Su VEREDICTO en este expediente (NEX-678), si su tipo documental se verifica al cargar o alguna vez se verificó. Solo en el detalle de un expediente; falta en un servidor anterior o si no se pudo leer. */
+	verificacionAlCargar?: VerificacionAlCargar | null;
 };
 
 /** Los pares «campo: valor» que Gemini detectó en un documento sin tipo, y si alguien los aceptó como genéricos (quién y cuándo). */

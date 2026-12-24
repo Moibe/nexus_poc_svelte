@@ -17,6 +17,8 @@
  *
  * Moibe, 2026-11-07: «quita ejecuciones de la sección aparte». La pantalla de Ejecuciones desapareció y su historial se mudó aquí: el de ESTE expediente
  * (`historial`, y `historialFallo` si no se pudo leer). Lo ven todos los roles que ven el expediente, no solo quien organiza.
+ *
+ * NEX-678, 2026-12-24: cada documento trae su veredicto (`verificacionAlCargar`), y `verificando` dice cuáles se están verificando en este momento.
  */
 
 import { error, isRedirect } from '@sveltejs/kit';
@@ -26,6 +28,7 @@ import { COOKIE_VISTA_DOCUMENTOS, vistaDeDocumentos, type DocumentoDescartado, t
 import { leerHistorialDeExpediente, leerProcesosOfrecidos } from '$lib/server/ejecuciones';
 import { leerDeNexus, listaDe } from '$lib/server/expediente';
 import { tenantDe } from '$lib/server/nexus';
+import { verificandoEn } from '$lib/server/verificacion';
 import { puedeDecidir, puedeOrganizar } from '$lib/usuarios/permisos';
 import type { PageServerLoad } from './$types';
 
@@ -54,6 +57,9 @@ export const load: PageServerLoad = async ({ cookies, locals, params, url }) => 
 			return [];
 		}
 	}
+	// Qué se está verificando se pregunta ANTES de leer el expediente: si una termina entre las dos, la página la cree en curso, pregunta por ella y se pone al día;
+	// al revés, el documento saldría «Sin verificar» hasta la siguiente recarga.
+	const verificando = verificandoEn(tenantDe(locals), params.id);
 	const [cuerpo, ofrecidos, leido, tipos] = await Promise.all([
 		leerDeNexus(
 			`/expedientes/${encodeURIComponent(params.id)}?tenant=${tenant}`,
@@ -83,6 +89,7 @@ export const load: PageServerLoad = async ({ cookies, locals, params, url }) => 
 		historial: leido.historial,
 		historialFallo: leido.fallo,
 		// Lista o mosaico de los documentos (2026-12-08): se lee aquí, así la página llega pintada en la que se eligió, sin destello de la otra.
-		vistaDocumentos: vistaDeDocumentos(cookies.get(COOKIE_VISTA_DOCUMENTOS))
+		vistaDocumentos: vistaDeDocumentos(cookies.get(COOKIE_VISTA_DOCUMENTOS)),
+		verificando
 	};
 };

@@ -7,6 +7,9 @@
 	 * cómo salió la última prueba. «Nuevo conector» y «Editar» abren `ConectorModal` (especificación → operaciones y credencial); «Probar» abre
 	 * `ProbarConector`; «Borrar» pregunta con la confirmación de la casa. Todo es de quien administra la organización.
 	 *
+	 * Si la credencial tiene fecha de vencimiento (NEX-679, 2026-12-24) la tarjeta la dice, y desde tres días antes se marca y sale también el aviso de
+	 * debajo de la barra. Las operaciones POST autorizadas como consulta (NEX-680) se distinguen con su etiqueta.
+	 *
 	 * Lo que traen estas APIs se usa en los procesos del motor de reglas («Consultar API») y en la Búsqueda, con las operaciones que aquí se le dejen
 	 * usar (`ConectorEnBusqueda`, NEX-659).
 	 */
@@ -24,8 +27,9 @@
 	import AvisoVerde from '$lib/components/config/AvisoVerde.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { ConfirmarAccion } from '$lib/components/ui/confirmar/index.js';
-	import { cuantasOperaciones, textoDeAuth, textoDeBusqueda, type Conector } from '$lib/conectores/conectores';
+	import { cuandoVence, cuantasOperaciones, esPost, textoDeAuth, textoDeBusqueda, textoDeVencimiento, type Conector } from '$lib/conectores/conectores';
 	import { fechaYHora } from '$lib/ejecuciones/ejecuciones';
+	import { revisarCredenciales } from '$lib/state/credenciales.svelte';
 
 	let { data } = $props();
 
@@ -81,6 +85,7 @@
 				return;
 			}
 			aviso = { titulo: 'Conector borrado', cuerpo: `«${c.nombre}» ya no está en tu organización.` };
+			void revisarCredenciales();
 			await invalidateAll();
 		} catch {
 			error = 'No se pudo contactar al servidor. Revisa tu conexión e intenta de nuevo.';
@@ -195,6 +200,19 @@
 							<span class="truncate">{textoDeAuth(c.auth)}</span>
 						</dd>
 					</div>
+					{#if c.auth.vencimiento}
+						{@const v = c.auth.vencimiento}
+						<div class="flex min-w-0 gap-2">
+							<dt class="w-24 shrink-0 text-muted-foreground">Credencial</dt>
+							<dd
+								class="min-w-0 {v.estado === 'vencida' ? 'font-medium text-red-700 dark:text-red-300' : v.estado === 'por_vencer' ? 'font-medium text-amber-700 dark:text-amber-300' : 'text-foreground'}"
+								data-testid="tarjeta-vencimiento"
+								data-estado={v.estado}
+							>
+								{textoDeVencimiento(v)}{v.estado === 'vigente' ? '' : ` · ${cuandoVence(v)}`}
+							</dd>
+						</div>
+					{/if}
 					<div class="flex min-w-0 gap-2">
 						<dt class="w-24 shrink-0 text-muted-foreground">Búsqueda</dt>
 						<dd class="min-w-0 text-foreground" data-testid="tarjeta-busqueda">
@@ -213,7 +231,7 @@
 				<ul class="mt-3 flex flex-wrap gap-1.5" aria-label="Operaciones">
 					{#each c.operaciones.slice(0, 4) as op (op.id)}
 						<li class="max-w-full truncate rounded-md border border-border bg-background px-2 py-0.5 font-mono text-[11px] text-muted-foreground" title={op.resumen || op.id}>
-							{op.ruta}
+							{#if esPost(op)}<span class="mr-1 font-semibold text-amber-700 dark:text-amber-300">POST</span>{/if}{op.ruta}
 						</li>
 					{/each}
 					{#if c.operaciones.length > 4}
@@ -253,6 +271,7 @@
 		aviso = esNuevo
 			? { titulo: 'Conector creado', cuerpo: `«${guardado.nombre}» quedó listo con ${cuantasOperaciones(guardado.operaciones.length)}. Pruébalo para confirmar que responde.` }
 			: { titulo: 'Cambios guardados', cuerpo: `«${guardado.nombre}» quedó actualizado.` };
+		void revisarCredenciales();
 		await invalidateAll();
 	}}
 />

@@ -34,6 +34,9 @@
 	 * traía dos enlaces, «PDF de resultados» (que bajaba el informe de la extracción, como en las bandejas) y «Ver JSON»; antes, un «Ver PDF/JPG» que abría el archivo
 	 * mismo (Moibe: «no es que quiera ver el archivo, quiero ver los resultados de extracción»).
 	 *
+	 * **Veredicto (2026-12-24, NEX-678).** Si su tipo documental se verifica al cargar, debajo del estado dice «Veredicto: Cumple» (o «Cumple con alerta», «No cumple»,
+	 * «Faltan datos», «Verificando…», «Sin verificar»). Como las marcas, si alguna tarjeta a la vista lo lleva, las demás le dejan su renglón (`reservarVeredicto`).
+	 *
 	 * **«Quitar» (2026-11-04, Moibe: «que un archivo pueda ser borrado de un expediente»).** La tarjeta puede llevarlo (`alQuitar`): saca el
 	 * documento del expediente, sin borrar el archivo. Sin `alQuitar` (quien no organiza) no hay nada que hacer con ella. Los expedientes
 	 * virtuales, donde esta misma tarjeta sacaba el documento del «grupito» y no del expediente, se quitaron el 2026-11-05 (y con ellos la
@@ -44,9 +47,11 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 
 	import EstadoDeDocumento from '$lib/components/expedientes/EstadoDeDocumento.svelte';
+	import VeredictoDeDocumento from '$lib/components/expedientes/VeredictoDeDocumento.svelte';
 	import ArchivoIlustracion from '$lib/components/icons/ArchivoIlustracion.svelte';
 	import { ayudaSinClasificar, fechaCorta, formatearTamano, formatoDe, sinTipoPorResolver, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 	import { porcentaje } from '$lib/expedientes/clasificador';
+	import type { VeredictoParaVer } from '$lib/expedientes/veredicto';
 
 	let {
 		documento,
@@ -54,6 +59,8 @@
 		alVerDetalle,
 		archivoRepetido = false,
 		sinProcesar = false,
+		veredicto = null,
+		reservarVeredicto = false,
 		reservarTipoRepetido = false,
 		reservarDuplicado = false,
 		quitando = false,
@@ -70,6 +77,10 @@
 		archivoRepetido?: boolean;
 		/** Se quedó sin procesar y el expediente ya tiene otros procesados (`documentosSinProcesar`): dice «Sin procesar» (NEX-665). */
 		sinProcesar?: boolean;
+		/** Su veredicto, si su tipo documental se verifica al cargar (NEX-678); lo arma la página (`veredictoParaVer`). */
+		veredicto?: VeredictoParaVer | null;
+		/** Otra tarjeta a la vista lleva veredicto: si esta no, deja su renglón vacío. */
+		reservarVeredicto?: boolean;
 		/** Otra tarjeta a la vista lleva «Tipo documental repetido»: si esta no, deja su renglón vacío, para que todas queden alineadas. */
 		reservarTipoRepetido?: boolean;
 		/** Lo mismo con «Duplicado». */
@@ -146,6 +157,12 @@
 		<p class="flex h-5 min-w-0 items-center" data-testid="documento-verificacion" data-estado={documento.verificacion?.estado ?? (sinProcesar ? 'sin_procesar' : 'sin_datos')}>
 			<EstadoDeDocumento verificacion={documento.verificacion} tipoRepetido={tipoRepetido ? (tipo?.nombre ?? '') : null} clasificacionDudosa={documento.clasificacion?.dudosa ? documento.clasificacion : null} sinTipo={sinTipoPorResolver(documento)} motivoSinTipo={documento.clasificacion?.motivo ?? null} {sinProcesar} sinRaya recortar />
 		</p>
+		<!-- Su veredicto (NEX-678), solo si alguna tarjeta a la vista lo lleva; la que no, deja su renglón vacío. -->
+		{#if veredicto}
+			<p class="flex h-5 min-w-0 items-center"><VeredictoDeDocumento {veredicto} conRotulo recortar /></p>
+		{:else if reservarVeredicto}
+			<div class="h-5" aria-hidden="true" data-testid="hueco-veredicto"></div>
+		{/if}
 		<!-- Las dos marcas, juntas si hacen falta (2026-11-06): el tipo repetido frena procesos; el duplicado es solo una copia que sobra. -->
 		<!-- «Detalle» (2026-11-06, Moibe): un solo botón gris y discreto que abre los datos extraídos (PDF y JSON, con «Descargar»). Lo ve quien vea el expediente. -->
 		{#if alVerDetalle}

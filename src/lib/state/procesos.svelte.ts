@@ -15,7 +15,7 @@
  * Cada proceso trae una `revision`. Si otra persona lo guardó antes, el servidor responde 409 con la `revisionActual`: aquí se
  * devuelve como `conflicto: true` y NO se pisa nada; la pantalla decide qué hacer.
  */
-import { NODO_RESULTADO, NODO_TIPO, resultadoConectado } from '$lib/reglas/reglas';
+import { NODO_CONSULTA, NODO_RESULTADO, NODO_TIPO, resultadoConectado } from '$lib/reglas/reglas';
 import { hexAleatorio } from '$lib/state/configuracion.svelte';
 
 export type DatosProceso = {
@@ -95,14 +95,31 @@ export function tiposDelProceso(p: ProcesoGuardado): number {
  * a qué procesos afecta). Se lee de la lista que ya se tiene: quien lo llama la refresca antes con `cargarProcesos`.
  */
 export function procesosQueUsanElTipo(tipoId: string): { nombre: string; nodos: number }[] {
-	return estadoProcesos.lista.flatMap((p) => {
-		const nodos = p.datos.nodos.filter((n) => {
-			const nodo = n as { type?: unknown; data?: { tipoId?: unknown } } | null;
-			return nodo?.type === NODO_TIPO && nodo.data?.tipoId === tipoId;
-		}).length;
-		return nodos > 0 ? [{ nombre: p.datos.nombre, nodos }] : [];
-	});
+	return procesosConElTipo(tipoId).map((p) => ({ nombre: p.datos.nombre, nodos: tiposDe(p).filter((id) => id === tipoId).length }));
 }
+
+/** El tipo documental de cada nodo de entrada del proceso, en el orden del dibujo (repetido si lo trae dos veces). */
+const tiposDe = (p: ProcesoGuardado): string[] =>
+	p.datos.nodos.flatMap((n) => {
+		const nodo = n as { type?: unknown; data?: { tipoId?: unknown } } | null;
+		return nodo?.type === NODO_TIPO && typeof nodo.data?.tipoId === 'string' ? [nodo.data.tipoId] : [];
+	});
+
+/** Los procesos de la lista que usan un tipo documental: con los que se pueden verificar sus documentos al cargarlos (NEX-678). */
+export const procesosConElTipo = (tipoId: string): ProcesoGuardado[] => estadoProcesos.lista.filter((p) => tiposDe(p).includes(tipoId));
+
+/** Los otros tipos documentales que usa el proceso además de `tipoId`, sin repetir. */
+export const otrosTiposDelProceso = (p: ProcesoGuardado, tipoId: string): string[] => [...new Set(tiposDe(p))].filter((id) => id !== tipoId);
+
+/** Los conectores que consulta el proceso («Consultar API»), por nombre y sin repetir. */
+export const conectoresDelProceso = (p: ProcesoGuardado): string[] => [
+	...new Set(
+		p.datos.nodos.flatMap((n) => {
+			const nodo = n as { type?: unknown; data?: { conector?: unknown } } | null;
+			return nodo?.type === NODO_CONSULTA && typeof nodo.data?.conector === 'string' && nodo.data.conector !== '' ? [nodo.data.conector] : [];
+		})
+	)
+];
 
 /** El id de un proceso: `proceso-` y 32 hexadecimales al azar. Único en TODAS las organizaciones (nexus_back lo exige). */
 export function idDeProceso(): string {

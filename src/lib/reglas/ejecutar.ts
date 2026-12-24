@@ -26,20 +26,28 @@
  * «Consultar API» (2026-12-04): antes de correr, quien ejecuta pide a nexus_back las consultas que el proceso hace con los valores REALES
  * (`consultasPorPedir`, en vueltas: una consulta puede usar el dato de otra) y se las pasa a `correr`; el historial guarda qué se consultó, con qué
  * parámetros, con qué código respondió la API y qué dato se tomó (`detalle.consultas`). La credencial del conector nunca pasa por aquí.
+ *
+ * Desde el 2026-12-24 (NEX-678, 679 y 680): una consulta que pide un ARCHIVO lleva el id del documento del expediente (los bytes los manda nexus_back); si la
+ * API no contestó, no pudo o no aceptó la credencial, la ejecución se guarda igual, con «faltan datos» y su causa; el historial guarda además la operación
+ * (método y ruta) y lo que respondió la API; y una ejecución puede ser la VERIFICACIÓN de un documento, la que corre sola al cargarlo (`verificacion`).
  */
 import {
 	CAMPO_ESTATUS,
 	HANDLE_DOCUMENTO,
 	SEPARADOR_DE_COLUMNAS,
+	SIN_ARCHIVO,
 	columnaDeFila,
 	filasDeEjemplo,
 	textoDeFilas,
 	NODO_CONSTANTE,
 	NODO_CONSULTA,
 	nombreDeConsulta,
+	parametrosDeConsulta,
 	type Consultas,
 	type DatosNodoConsulta,
 	type PedidoDeConsulta,
+	type PorQueSinDato,
+	type RespuestaDeConsulta,
 	NODO_OPERADOR,
 	NODO_RESULTADO,
 	NODO_TIPO,
@@ -121,6 +129,8 @@ export type Preparacion = {
 	tipos: { id: string; nombre: string; campos: unknown[] }[];
 	documentos: DocumentoDeTipo[];
 	duplicados: Duplicado[];
+	/** Solo al VERIFICAR un documento (NEX-678): cuál. De su tipo documental se usa ese, aunque el expediente traiga otros. */
+	documento?: { id: string; nombre: string | null; tipoId: string };
 };
 
 // ── Lo que sale ──────────────────────────────────────────────────────────────
@@ -213,9 +223,10 @@ export type FaltaDeCorrida = {
 	documentoNombre: string | null;
 	/** Los datos que faltaron, por su nombre en el lienzo; vacío si faltó el documento entero. */
 	campos: string[];
-	/** Solo de una consulta: cómo se llama («Consulta a «Padrón SAT» #1») y por qué no hubo dato. */
+	/** Solo de una consulta: cómo se llama («Consulta a «Padrón SAT» #1»), por qué no hubo dato y de qué clase es ese porqué (las de antes no lo traen). */
 	etiqueta?: string;
 	detalle?: string;
+	porQue?: PorQueSinDato;
 };
 
 /** Una consulta a una API que hizo la corrida («Consultar API», 2026-12-04): qué se pidió, qué respondió y qué dato se tomó. */
@@ -225,14 +236,22 @@ export type ConsultaDeCorrida = {
 	etiqueta: string;
 	conector: string;
 	operacion: string;
+	/** La operación tal como se llamó: «POST /validaciones» (NEX-678; las corridas de antes no lo traen, ni una que no llegó a llamarse). */
+	metodo?: 'GET' | 'POST';
+	ruta?: string;
 	/** El dato que se tomó de la respuesta (la ruta, o «Código de respuesta»). */
 	campo: string;
+	/** Con qué se llamó. De uno que pide un archivo, el nombre del documento que se mandó. */
 	parametros: Record<string, string>;
 	/** El código con que respondió la API; `null` si no se le preguntó (faltó un valor) o no respondió. */
 	estatus: number | null;
 	valor: string | null;
 	/** Por qué no hay dato, si no lo hay. */
 	motivo: string | null;
+	porQue?: PorQueSinDato;
+	/** Lo que respondió la API (NEX-678), con la credencial ya tapada por nexus_back; `recortada` si era más larga de lo que se guarda. */
+	respuesta?: string;
+	recortada?: true;
 };
 
 export type DetalleDeCorrida = {
@@ -258,6 +277,11 @@ export type DetalleDeCorrida = {
 	 * `correr`; sin él (las corridas de antes, o si no se pudo leer el expediente) no se sabe.
 	 */
 	sinRevisar?: { id: string; nombre: string }[];
+	/**
+	 * NEX-678: esta corrida es la verificación de UN documento (la que corre sola al cargarlo, o su reintento). `causa`: por qué no se pudo dar un veredicto,
+	 * en una frase, si faltaron datos. Lo pone quien ejecuta (`$lib/server/ejecutarProceso`), no `correr`.
+	 */
+	verificacion?: { documentoId: string; causa?: string };
 };
 
 export type Corrida = {
@@ -329,6 +353,10 @@ export function muestraDeFilas(v: ValoresDeCampo | undefined, columnas: readonly
 		.join('\n');
 }
 
+/** ¿Ese punto de una consulta pide un ARCHIVO (NEX-680)? */
+const pideArchivo = (n: NodoDeLienzo, punto: string): boolean =>
+	n.type === NODO_CONSULTA && parametrosDeConsulta(n.data).some((p) => p.archivo && `p:${p.nombre}` === punto);
+
 /** El dibujo del proceso con los valores reales puestos donde el lienzo pone los de ejemplo. Devuelve copias: el proceso guardado no se toca. */
 export function conValoresReales(nodos: readonly NodoDeLienzo[], cables: readonly CableDeLienzo[], documentos: readonly DocumentoDeTipo[]): NodoDeLienzo[] {
 	const copia = nodos.map((n) => ({ ...n, data: { ...n.data } }));
@@ -341,7 +369,9 @@ export function conValoresReales(nodos: readonly NodoDeLienzo[], cables: readonl
 		const sonFilas = destino.type === NODO_OPERADOR && destino.data.operador === 'fila_coincide' && cable.targetHandle === 'a';
 		destino.data[cable.targetHandle] = sonFilas
 			? muestraDeFilas(doc?.valores?.[cable.sourceHandle], columnasEnUso(destino, cables))
-			: muestraDeCampo(cable.sourceHandle, doc);
+			: pideArchivo(destino, cable.targetHandle)
+				? (doc?.encontrados[0]?.id ?? SIN_ARCHIVO)
+				: muestraDeCampo(cable.sourceHandle, doc);
 	}
 	return copia;
 }
@@ -369,6 +399,50 @@ function origenDe(cable: CableDeLienzo | undefined, nodos: readonly NodoDeLienzo
 export function campoEnPalabras(datos: Pick<DatosNodoConsulta, 'campo'>): string {
 	const campo = String(datos.campo ?? '').trim();
 	return campo === CAMPO_ESTATUS ? 'Código de respuesta' : campo || 'Respuesta completa';
+}
+
+/** Lo que se guarda de lo que respondió una API: hasta cuánto de cada respuesta, y de todas las de una corrida juntas (el historial tiene su tope). */
+export const TOPE_RESPUESTA = 4_000;
+const TOPE_DE_TODAS_LAS_RESPUESTAS = 60_000;
+
+/** Lo que respondió la API, para el historial: su JSON con sangría o su texto, recortado. Nada si no respondió o vino vacía. */
+function respuestaGuardada(r: RespuestaDeConsulta | undefined, tope: number): Pick<ConsultaDeCorrida, 'respuesta' | 'recortada'> {
+	if (!r || r.estatus === null) return {};
+	const texto = (r.json !== undefined && r.json !== null ? JSON.stringify(r.json, null, 2) : (r.cuerpo ?? '')).trim();
+	if (!texto) return {};
+	return texto.length > tope ? { respuesta: texto.slice(0, tope), recortada: true } : { respuesta: texto };
+}
+
+/** Los parámetros con que se consultó, para el historial: el de un archivo se dice con el nombre del documento, no con su id. */
+function parametrosParaVer(parametros: Record<string, string>, datos: DatosNodoConsulta, documentos: readonly DocumentoDeTipo[]): Record<string, string> {
+	const archivos = new Set(parametrosDeConsulta(datos).flatMap((p) => (p.archivo ? [p.nombre] : [])));
+	return Object.fromEntries(
+		Object.entries(parametros).map(([nombre, valor]) => {
+			const documento = archivos.has(nombre) ? documentos.flatMap((d) => d.encontrados).find((d) => d.id === valor) : undefined;
+			return [nombre, documento ? (documento.nombre ?? 'El archivo del documento') : valor];
+		})
+	);
+}
+
+/** Hasta cuánto se guarda de la causa de una verificación sin veredicto (nexus_back la lee del detalle para la lista de documentos). */
+const TOPE_CAUSA = 500;
+/** Primero lo que impidió preguntar o que contestaran; al final, lo que la API no trajo. */
+const ORDEN_DE_CAUSA: Record<PorQueSinDato, number> = { credencial: 0, sin_respuesta: 1, parametro: 2, sin_dato: 3 };
+
+/**
+ * Por qué una corrida terminó sin datos, en UNA frase, para el veredicto de un documento (NEX-678: «se indica la causa»). Manda lo de las consultas («Consulta a
+ * «Macro Art»: Credencial vencida…»), que es lo que se puede reintentar; si no hubo, lo que faltó de los documentos; y si tampoco, las reglas que se
+ * quedaron sin decidir. `null` si no faltó nada.
+ *
+ * Una llamada se dibuja varias veces cuando se toma más de un dato de su respuesta (el resultado y el puntaje): si falla, es UNA causa, no dos. Por eso va sin el
+ * número del nodo, que solo dice algo en el lienzo; el detalle de la corrida sí las enumera.
+ */
+export function causaDe(detalle: Pick<DetalleDeCorrida, 'faltas' | 'faltantes' | 'motivos'>): string | null {
+	const consultas = (detalle.faltas ?? []).filter((f) => f.motivo === 'consulta').sort((a, b) => ORDEN_DE_CAUSA[a.porQue ?? 'sin_dato'] - ORDEN_DE_CAUSA[b.porQue ?? 'sin_dato']);
+	const causas = consultas.length ? [...new Set(consultas.map((f) => `${(f.etiqueta ?? 'Consulta a una API').replace(/ #\d+$/, '')}: ${f.detalle}`))] : detalle.faltantes;
+	if (!causas.length) return detalle.motivos?.length ? `Faltaron valores para decidir: ${detalle.motivos.map((m) => `«${m}»`).join(', ')}`.slice(0, TOPE_CAUSA) : null;
+	const resto = causas.length > 1 ? ` (y ${causas.length - 1} más)` : '';
+	return `${causas[0].slice(0, TOPE_CAUSA)}${resto}`;
 }
 
 const TEXTO_SIN_VALORES = 'Faltan valores para decidirla';
@@ -648,28 +722,33 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 	}
 
 	// Las consultas a APIs: qué se pidió, qué respondió y qué dato se tomó (o por qué no hubo).
-	const consultasDeCorrida: ConsultaDeCorrida[] = nodos
-		.filter((n) => n.type === NODO_CONSULTA)
-		.map((n): ConsultaDeCorrida => {
-			const d = n.data as DatosNodoConsulta;
-			const c = ev.consultas[n.id] ?? { estado: 'sin_conexion' as const };
-			const etiqueta = nombreDeConsulta(n.id, d);
-			if (c.estado !== 'listo') {
-				faltantes.push(`${etiqueta}: ${c.motivo ?? 'no se pudo consultar'}`);
-				faltas.push({ motivo: 'consulta', tipoId: null, tipoNombre: null, documentoId: null, documentoNombre: null, campos: [], etiqueta, detalle: c.motivo ?? 'no se pudo consultar' });
-			}
-			return {
-				id: n.id,
-				etiqueta,
-				conector: String(d.conector ?? ''),
-				operacion: String(d.operacion ?? ''),
-				campo: campoEnPalabras(d),
-				parametros: c.parametros ?? {},
-				estatus: c.respuesta?.estatus ?? null,
-				valor: c.estado === 'listo' ? recortar(c.valor ?? '') : null,
-				motivo: c.estado === 'listo' ? null : (c.motivo ?? null)
-			};
-		});
+	const deConsulta = nodos.filter((n) => n.type === NODO_CONSULTA);
+	const topeDeRespuesta = Math.min(TOPE_RESPUESTA, Math.floor(TOPE_DE_TODAS_LAS_RESPUESTAS / Math.max(1, deConsulta.length)));
+	const consultasDeCorrida: ConsultaDeCorrida[] = deConsulta.map((n): ConsultaDeCorrida => {
+		const d = n.data as DatosNodoConsulta;
+		const c = ev.consultas[n.id] ?? { estado: 'sin_conexion' as const };
+		const etiqueta = nombreDeConsulta(n.id, d);
+		if (c.estado !== 'listo') {
+			const detalle = c.motivo ?? 'no se pudo consultar';
+			faltantes.push(`${etiqueta}: ${detalle}`);
+			faltas.push({ motivo: 'consulta', tipoId: null, tipoNombre: null, documentoId: null, documentoNombre: null, campos: [], etiqueta, detalle, ...(c.porQue ? { porQue: c.porQue } : {}) });
+		}
+		return {
+			id: n.id,
+			etiqueta,
+			conector: String(d.conector ?? ''),
+			operacion: String(d.operacion ?? ''),
+			...(c.respuesta?.metodo ? { metodo: c.respuesta.metodo } : {}),
+			...(c.respuesta?.ruta ? { ruta: c.respuesta.ruta } : {}),
+			campo: campoEnPalabras(d),
+			parametros: parametrosParaVer(c.parametros ?? {}, d, prep.documentos),
+			estatus: c.respuesta?.estatus ?? null,
+			valor: c.estado === 'listo' ? recortar(c.valor ?? '') : null,
+			motivo: c.estado === 'listo' ? null : (c.motivo ?? null),
+			...(c.estado !== 'listo' && c.porQue ? { porQue: c.porQue } : {}),
+			...respuestaGuardada(c.respuesta, topeDeRespuesta)
+		};
+	});
 
 	return {
 		corre: true,

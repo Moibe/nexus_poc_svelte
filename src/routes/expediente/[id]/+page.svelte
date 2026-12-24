@@ -79,8 +79,13 @@
 	 * **Sin insignias en el encabezado (2026-12-04, Moibe: «estos indicadores ya no los pongas porque ya están abajo y quiero que solo pertenezcan a la
 	 * pestaña Documentos, no a todo»).** «Tipo documental repetido» y «Duplicados» ya no se dicen arriba, junto al nombre: quedan solo en la tarjeta de
 	 * cada documento, dentro de «Documentos». De los «tres lugares» de los párrafos de arriba hoy queda uno, la marca de la tarjeta.
+	 *
+	 * **Veredicto (2026-12-24, NEX-678).** Un documento cuyo tipo documental se verifica al cargar lleva su veredicto en la lista, en la tarjeta y en su detalle. La
+	 * verificación corre sola en el servidor en cuanto termina la extracción; esta página espera las que estén en curso y, al terminar cada una, se pone al día sin
+	 * que nadie recargue. «Ver el detalle» abre la verificación (una ejecución del historial) ENCIMA del detalle del documento: al cerrarla se sigue donde se estaba.
 	 */
 	import { tick, untrack } from 'svelte';
+	import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 	import { goto, invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
@@ -96,6 +101,7 @@
 
 	import ConversacionBusqueda from '$lib/components/busqueda/ConversacionBusqueda.svelte';
 	import AvisoVerde from '$lib/components/config/AvisoVerde.svelte';
+	import EjecucionModal from '$lib/components/ejecuciones/EjecucionModal.svelte';
 	import DatosExtraidosModal from '$lib/components/expedientes/DatosExtraidosModal.svelte';
 	import EjecutarProceso from '$lib/components/expedientes/EjecutarProceso.svelte';
 	import HistorialDeEjecuciones from '$lib/components/expedientes/HistorialDeEjecuciones.svelte';
@@ -105,6 +111,7 @@
 	import AlternarVista from '$lib/components/expedientes/AlternarVista.svelte';
 	import TablaDocumentosExpediente from '$lib/components/expedientes/TablaDocumentosExpediente.svelte';
 	import TarjetaDocumento from '$lib/components/expedientes/TarjetaDocumento.svelte';
+	import VeredictoEnDetalle from '$lib/components/expedientes/VeredictoEnDetalle.svelte';
 	import SearchIcon from '$lib/components/icons/SearchIcon.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { ConfirmarAccion } from '$lib/components/ui/confirmar/index.js';
@@ -139,7 +146,8 @@
 		type PestanaDeExpediente
 	} from '$lib/expedientes/pestanas';
 	import { avisoDeSubida } from '$lib/expedientes/subida';
-	import { ejecutarProceso, type AccionesDeEjecucion } from '$lib/ejecuciones/ejecuciones';
+	import { NADA_QUE_ESPERAR, pedirVerificacion, veredictoParaVer } from '$lib/expedientes/veredicto';
+	import { ejecutarProceso, leerEjecucion, type AccionesDeEjecucion, type EjecucionCompleta } from '$lib/ejecuciones/ejecuciones';
 
 	let { data } = $props();
 
@@ -303,8 +311,8 @@
 						revisarPendientes();
 					},
 					puedeEjecutar: (procesoId) => data.procesos.some((p) => p.id === procesoId && p.ejecutable),
-					ejecutar: async (procesoId) => {
-						const salida = await ejecutarProceso(expediente.id, procesoId);
+					ejecutar: async (procesoId, documentoId) => {
+						const salida = await ejecutarProceso(expediente.id, procesoId, documentoId);
 						if (salida.ok) await invalidateAll().catch(() => {});
 						return salida;
 					},
@@ -314,6 +322,74 @@
 				}
 			: undefined
 	);
+
+	// ── El veredicto de cada documento (NEX-678) ──
+	/** Cuántas verificaciones se esperan a la vez: cada una ocupa una conexión con el servidor hasta que termina, y el navegador solo abre seis. */
+	const ESPERAS_A_LA_VEZ = 2;
+	/** Lo que se espera antes de volver a preguntar por la misma: si preguntar fallara, esto evita insistir sin parar. */
+	const ENTRE_PREGUNTAS_MS = 15_000;
+	/** Las que esta página está esperando (o acaba de pedir) y las que no se pudieron hacer, con su porqué. */
+	const esperando = new SvelteSet<string>();
+	const fallas = new SvelteMap<string, string>();
+	const preguntadas = new Map<string, number>();
+	/** Los documentos que se están verificando ahora: los que dice el servidor y los que se pidieron aquí. */
+	const verificando = $derived(new Set([...data.verificando, ...esperando]));
+	const veredictoDe = (d: DocumentoDeExpediente) => veredictoParaVer(d.verificacionAlCargar, { verificando: verificando.has(d.id), falla: fallas.get(d.id) ?? null });
+
+	/** Verifica un documento ahora o, con `esperar`, espera la que empezó sola al cargarlo; al terminar, la página se pone al día. */
+	async function verificar(id: string, esperar = false) {
+		if (esperando.has(id)) return;
+		const deEste = expediente.id;
+		esperando.add(id);
+		preguntadas.set(id, Date.now());
+		fallas.delete(id);
+		const salida = await pedirVerificacion(deEste, id, esperar);
+		// Primero se recarga y luego se suelta: al revés, el veredicto anterior (o «Sin verificar») se asomaría un instante.
+		await invalidateAll().catch(() => {});
+		esperando.delete(id);
+		if (!salida.ok && salida.error.codigo !== NADA_QUE_ESPERAR && expediente.id === deEste) fallas.set(id, salida.error.mensaje);
+	}
+
+	// Las que empezaron solas. Con la ventana de subir abierta no: ella espera las de lo que acaba de subir.
+	$effect(() => {
+		const enCurso = data.puedeOrganizar && !subida ? data.verificando : [];
+		// Al soltarse una le toca a la que sigue.
+		void esperando.size;
+		untrack(() => {
+			for (const id of enCurso) {
+				if (esperando.size >= ESPERAS_A_LA_VEZ) break;
+				if (!esperando.has(id) && Date.now() - (preguntadas.get(id) ?? 0) > ENTRE_PREGUNTAS_MS) void verificar(id, true);
+			}
+		});
+	});
+	// Lo que no se pudo hacer es de este expediente: al abrir otro, se olvida.
+	const idDelExpediente = $derived(expediente.id);
+	$effect(() => {
+		void idDelExpediente;
+		untrack(() => fallas.clear());
+	});
+
+	/** ¿El documento abierto tiene veredicto? Quien solo mira no tiene nada más que ver arriba de sus datos. */
+	const veredictoDelAbierto = $derived.by(() => {
+		const abierto = expediente.documentos.find((d) => d.id === datosDe?.id);
+		return abierto ? veredictoDe(abierto) !== null : false;
+	});
+
+	/** La verificación que se está viendo, encima del detalle del documento. */
+	let verificacionAbierta = $state(false);
+	let verificacionVista = $state<EjecucionCompleta | null>(null);
+	let verificacionError = $state('');
+	let verificacionPedida = '';
+	async function verVerificacion(ejecucionId: string) {
+		verificacionPedida = ejecucionId;
+		verificacionVista = null;
+		verificacionError = '';
+		verificacionAbierta = true;
+		const salida = await leerEjecucion(ejecucionId);
+		if (verificacionPedida !== ejecucionId) return;
+		if (salida.ok) verificacionVista = salida.ejecucion;
+		else verificacionError = salida.mensaje;
+	}
 
 	const rutaDelDocumento = (id: string) => `/api/expedientes/${encodeURIComponent(expediente.id)}/documentos/${encodeURIComponent(id)}`;
 
@@ -409,6 +485,7 @@
 	 */
 	const conTipoRepetido = $derived(visibles.some((d) => d.duplicado));
 	const conDuplicado = $derived(visibles.some((d) => conCopia.has(d.id)));
+	const conVeredicto = $derived(visibles.some((d) => veredictoDe(d) !== null));
 </script>
 
 <svelte:head><title>Biblioratum — {expediente.nombre}</title></svelte:head>
@@ -604,6 +681,7 @@
 				documentos={visibles}
 				{conCopia}
 				sinProcesar={idsSinProcesar}
+				{veredictoDe}
 				alVerDetalle={verDetalle}
 				alQuitar={data.puedeOrganizar ? pedirQuitar : undefined}
 				{quitando}
@@ -617,6 +695,8 @@
 							alVerDetalle={() => verDetalle(documento)}
 							archivoRepetido={conCopia.has(documento.id)}
 							sinProcesar={idsSinProcesar.has(documento.id)}
+							veredicto={veredictoDe(documento)}
+							reservarVeredicto={conVeredicto}
 							reservarTipoRepetido={conTipoRepetido}
 							reservarDuplicado={conDuplicado}
 							alQuitar={data.puedeOrganizar ? () => pedirQuitar(documento) : undefined}
@@ -739,25 +819,50 @@
 	</div>
 </div>
 
-<!-- En el detalle, quien organiza resuelve las dudas del documento ahí mismo (HU 4 de HITL, NEX-621). -->
-{#snippet resolver(abierto: { id: string })}
+<!-- En el detalle: su veredicto, si lo tiene (NEX-678, para todos los roles), y quien organiza resuelve ahí mismo las dudas del documento (HU 4 de HITL, NEX-621). -->
+{#snippet accionesDelDocumento(abierto: { id: string })}
 	{@const documento = expediente.documentos.find((d) => d.id === abierto.id)}
 	{#if documento}
-		<ResolverDuda
-			{documento}
-			expediente={{ id: expediente.id, nombre: expediente.nombre }}
-			repetido={repetidoDe(documento.id)}
-			tipos={data.tiposActivos}
-			alTerminar={async (dicho) => {
-				aviso = dicho;
-				error = '';
-				datosDe = null;
-				await invalidateAll();
-			}}
-		/>
+		<div class="flex flex-col gap-2">
+			<VeredictoEnDetalle
+				verificacion={documento.verificacionAlCargar}
+				verificando={verificando.has(documento.id)}
+				falla={fallas.get(documento.id) ?? null}
+				puedeVerificar={data.puedeOrganizar}
+				alVerificar={() => void verificar(documento.id)}
+				alVerDetalle={(id) => void verVerificacion(id)}
+			/>
+			{#if data.puedeOrganizar}
+				<ResolverDuda
+					{documento}
+					expediente={{ id: expediente.id, nombre: expediente.nombre }}
+					repetido={repetidoDe(documento.id)}
+					tipos={data.tiposActivos}
+					alTerminar={async (dicho) => {
+						aviso = dicho;
+						error = '';
+						datosDe = null;
+						await invalidateAll();
+					}}
+				/>
+			{/if}
+		</div>
 	{/if}
 {/snippet}
-<DatosExtraidosModal bind:documento={datosDe} puedeCorregir={data.puedeOrganizar} cola={colaDePendientes} acciones={data.puedeOrganizar ? resolver : undefined} />
+<DatosExtraidosModal bind:documento={datosDe} puedeCorregir={data.puedeOrganizar} cola={colaDePendientes} acciones={data.puedeOrganizar || veredictoDelAbierto ? accionesDelDocumento : undefined} />
+
+<!-- La verificación completa de un documento: qué operación se consultó, qué respondió y qué regla se aplicó (NEX-678). Es una ejecución del historial. -->
+<EjecucionModal
+	bind:abierto={verificacionAbierta}
+	ejecucion={verificacionVista}
+	error={verificacionError}
+	documentos={expediente.documentos}
+	acciones={accionesDeEjecucion}
+	alEjecutarDeNuevo={(nueva) => {
+		verificacionPedida = nueva.id;
+		verificacionVista = nueva;
+	}}
+/>
 
 <!-- Antes de descartar un documento: dice que el archivo NO se borra y que se puede devolver; el motivo es opcional. -->
 <ConfirmarAccion

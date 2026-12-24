@@ -138,7 +138,7 @@
 		type DatosNodoValorFinal,
 		type FotoDeProceso
 	} from '$lib/reglas/reglas';
-	import { CLAVE_CATALOGO_CONECTORES, type CatalogoDeConectores, type Conector } from '$lib/conectores/conectores';
+	import { CLAVE_CATALOGO_CONECTORES, esPost, type CatalogoDeConectores, type Conector } from '$lib/conectores/conectores';
 	import { avisarExito } from '$lib/state/avisos.svelte';
 	import { estadoBiblioteca, tiposDocumentales } from '$lib/state/configuracion.svelte';
 	import {
@@ -245,14 +245,27 @@
 	// aquí se le preguntan a la API de verdad (por `/api/conectores/<id>/consultar`, que llama nexus_back con la credencial guardada), con una pausa tras
 	// la última tecla. Lo respondido se recuerda mientras la pantalla esté abierta; una que no se pudo preguntar (el tope, la red, el conector ya no
 	// existe) no se reintenta sola: se avisa en el nodo, con «Reintentar». Que la API conteste con un error suyo (404, 401) SÍ es una respuesta.
+	//
+	// Una operación que ENVÍA información (POST, NEX-680) no se consulta sola: probar un ejemplo no debe registrar nada en el sistema de un tercero sin que
+	// alguien lo decida. El nodo ofrece «Consultar con los ejemplos»; al ejecutar el proceso sí se consulta. Cuál es POST lo dice el catálogo de conectores,
+	// así que hasta que no está leído no se pregunta nada.
 	let consultando = $state<Set<string>>(new Set());
 	let erroresDeConsulta = $state<Record<string, string>>({});
 	const PAUSA_CONSULTA_MS = 900;
 	let esperaConsulta: ReturnType<typeof setTimeout> | undefined;
+	const consultasAMano = $derived(
+		new Set(
+			evaluacion.consultasPendientes
+				.filter((p) => esPost(catalogoConectores.find((c) => c.id === p.conectorId)?.operaciones.find((o) => o.id === p.operacionId)))
+				.map((p) => p.llave)
+		)
+	);
 	$effect(() => {
-		const faltan = evaluacion.consultasPendientes.filter((p) => !untrack(() => consultando.has(p.llave)) && !untrack(() => p.llave in erroresDeConsulta));
+		const faltan = evaluacion.consultasPendientes.filter(
+			(p) => !consultasAMano.has(p.llave) && !untrack(() => consultando.has(p.llave)) && !untrack(() => p.llave in erroresDeConsulta)
+		);
 		clearTimeout(esperaConsulta);
-		if (faltan.length === 0) return;
+		if (catalogoEstado !== 'listo' || faltan.length === 0) return;
 		esperaConsulta = setTimeout(() => void consultarPendientes(faltan), PAUSA_CONSULTA_MS);
 		return () => clearTimeout(esperaConsulta);
 	});
@@ -269,7 +282,10 @@
 					});
 					const cuerpo = await r.json().catch(() => null);
 					if (r.ok && cuerpo && typeof cuerpo.estatus === 'number') {
-						respuestas = { ...respuestas, [p.llave]: { ok: cuerpo.ok === true, estatus: cuerpo.estatus, json: cuerpo.json ?? null, error: cuerpo.error ?? null } };
+						respuestas = {
+							...respuestas,
+							[p.llave]: { ok: cuerpo.ok === true, estatus: cuerpo.estatus, json: cuerpo.json ?? null, error: cuerpo.error ?? null, credencialVencida: cuerpo.credencialVencida === true }
+						};
 					} else {
 						mensaje = typeof cuerpo?.mensaje === 'string' ? cuerpo.mensaje : 'No se pudo consultar la API.';
 					}
@@ -283,6 +299,11 @@
 			})
 		);
 	}
+	/** «Consultar con los ejemplos» del nodo (o su «Reintentar»): la persona pide una de las que no se piden solas. */
+	function consultarAhora(llave: string) {
+		const pedido = evaluacion.consultasPendientes.find((p) => p.llave === llave);
+		if (pedido && !consultando.has(llave)) void consultarPendientes([pedido]);
+	}
 	/** «Reintentar» del nodo: olvida el fallo (y la respuesta, si la hubo) de su consulta y la vuelve a pedir. */
 	function reintentarConsulta(llave: string) {
 		const errores = { ...erroresDeConsulta };
@@ -291,6 +312,7 @@
 		const r = { ...respuestas };
 		delete r[llave];
 		respuestas = r;
+		if (consultasAMano.has(llave)) consultarAhora(llave);
 	}
 
 	// Los conectores de la organización, para el desplegable de cada consulta: se piden la primera vez que el lienzo tiene una.
@@ -391,7 +413,11 @@
 		get erroresDeConsulta() {
 			return erroresDeConsulta;
 		},
-		reintentarConsulta
+		reintentarConsulta,
+		get consultasAMano() {
+			return consultasAMano;
+		},
+		consultarAhora
 	});
 
 	/** Los tipos que ya tienen su nodo. */
@@ -752,6 +778,12 @@
 	const repetidas = $derived(reglasRepetidas(nodes));
 	const puedeGuardar = $derived(sucio && faltaParaGuardar({ nombre }) === null && repetidas.size === 0);
 	const biblioteca = $derived(estadoBiblioteca.cargada ? tiposDocumentales : null);
+	/** NEX-678: qué tipos documentales se verifican al cargar con este proceso; se dice antes de eliminarlo, porque sus documentos dejarían de verificarse. */
+	const avisoDeVerificacion = $derived.by(() => {
+		const nombres = tiposDocumentales.filter((t) => t.verificacionAlCargar?.procesoId === procesoId).map((t) => `«${t.nombre}»`);
+		if (!nombres.length) return '';
+		return ` Con él se verifican al cargar los documentos de ${new Intl.ListFormat('es').format(nombres)}: sin él quedarán «Sin verificar» hasta que elijas otro proceso.`;
+	});
 	const motivos = $derived(motivosDeInactividad({ nodos: nodes, aristas: edges }, biblioteca));
 	/** El dibujo tal como está GUARDADO (al abrir y tras cada guardado): de él sale el estado efectivo de lo guardado. */
 	let dibujoGuardado = $state<{ nodos: unknown[]; aristas: unknown[] }>({ nodos: [], aristas: [] });
@@ -1187,7 +1219,7 @@
 <ConfirmarAccion
 	abierto={dialogo?.tipo === 'borrar'}
 	titulo="Eliminar el proceso"
-	mensaje="«{nombre.trim()}» se eliminará de la organización y no se puede deshacer."
+	mensaje="«{nombre.trim()}» se eliminará de la organización y no se puede deshacer.{avisoDeVerificacion}"
 	etiquetaConfirmar="Eliminar"
 	onConfirmar={() => {
 		dialogo = null;

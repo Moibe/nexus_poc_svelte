@@ -57,6 +57,7 @@
 	import FlaskConical from '@lucide/svelte/icons/flask-conical';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Layers from '@lucide/svelte/icons/layers';
+	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import Share2 from '@lucide/svelte/icons/share-2';
 	import Calendar from '@lucide/svelte/icons/calendar';
 	import Clock from '@lucide/svelte/icons/clock';
@@ -87,6 +88,7 @@
 	import SubcamposGrupo from './SubcamposGrupo.svelte';
 	import GenerarCamposDesdeDocumento from './GenerarCamposDesdeDocumento.svelte';
 	import ProbarExtraccion from './ProbarExtraccion.svelte';
+	import VerificacionAlCargarModal from './VerificacionAlCargarModal.svelte';
 	import HistorialVersiones from './HistorialVersiones.svelte';
 	import { formatearTamano } from '$lib/state/bandeja.svelte';
 	import { cargarProcesos, estadoProcesos, procesosQueUsanElTipo } from '$lib/state/procesos.svelte';
@@ -1092,6 +1094,20 @@
 			return;
 		}
 		tiposExpandidos.add(idTipo);
+		// El detalle dice con qué proceso se verifica al cargar (NEX-678): del tipo solo se tiene el id, y el nombre está en la lista de procesos.
+		if (tiposDocumentales.find((t) => t.id === idTipo)?.verificacionAlCargar && !estadoProcesos.cargada) void cargarProcesos();
+	}
+
+	/** El tipo al que se le está eligiendo su «Verificación al cargar» (NEX-678); `null` con la ventana cerrada. */
+	let verificacionDeId = $state<string | null>(null);
+	const tipoPorVerificar = $derived(verificacionDeId ? (tiposDocumentales.find((t) => t.id === verificacionDeId) ?? null) : null);
+
+	/** Con qué proceso se verifican los documentos de un tipo, como lo dice el detalle de su tarjeta. */
+	function textoDeVerificacion(procesoId: string): string {
+		const proceso = estadoProcesos.lista.find((p) => p.id === procesoId);
+		if (proceso) return `Con el proceso «${proceso.datos.nombre}».`;
+		if (estadoProcesos.cargada) return 'El proceso con que se verificaba ya no existe: elige otro en el menú de la tarjeta.';
+		return estadoProcesos.error ? 'No se pudo leer con qué proceso.' : 'Cargando…';
 	}
 
 	// Arrastrar-y-soltar para reordenar los tipos documentales (pedido explícito
@@ -1821,7 +1837,8 @@
 										     Los rótulos no están en el volcado —son instancias de
 										     componente— así que salen de la captura que compartió el
 										     usuario. -->
-										<DropdownMenu.Content align="end" class="w-64.75 p-3">
+										<!-- 20 rem: con menos, el interruptor de «Admite varios por expediente» salía cortado. -->
+										<DropdownMenu.Content align="end" class="w-80 p-3">
 											<!-- No está en el frame de Figma (1077:65931 solo trae los cuatro
 											     renglones de abajo): se agregó a petición explícita, para editar un
 											     tipo documental SOLO mientras nunca se ha activado (no existe el
@@ -2021,6 +2038,14 @@
 												</span>
 											</DropdownMenu.Item>
 
+											<!-- «Verificación al cargar» (NEX-678, 2026-12-24): con qué proceso se verifica solo un documento de este tipo al terminar de
+											     extraerse. Como «Admite varios», no es parte de la definición: se cambia con el tipo activo. -->
+											<DropdownMenu.Item class="h-11.5 gap-3 px-2 whitespace-nowrap" data-testid="verificacion-al-cargar" onSelect={() => (verificacionDeId = tipo.id)}>
+												<ShieldCheck class="size-4 text-muted-foreground" />
+												<span>Verificación al cargar</span>
+												{#if tipo.verificacionAlCargar}<Check class="ml-auto size-4 text-primary" aria-label="activada" />{/if}
+											</DropdownMenu.Item>
+
 											<!-- Habilitado SOLO con historial real (mismo criterio que
 											     "Crear nueva versión"): un tipo que nunca se ha re-publicado
 											     no tiene ninguna versión anterior que mostrar. Despliega
@@ -2129,6 +2154,13 @@
 												{tipo.descripcion || 'Sin descripción.'}
 											</p>
 										</div>
+
+										{#if tipo.verificacionAlCargar}
+											<div data-testid="detalle-verificacion">
+												<p class="text-xs font-medium text-muted-foreground">Verificación al cargar</p>
+												<p class="mt-1 text-sm break-words text-foreground">{textoDeVerificacion(tipo.verificacionAlCargar.procesoId)}</p>
+											</div>
+										{/if}
 
 										<div>
 											<p class="text-xs font-medium text-muted-foreground">Campos</p>
@@ -3486,6 +3518,8 @@
 	archivosIniciales={pruebaDeId ? ejemplosDeTipo(pruebaDeId) : []}
 	onCerrar={() => (pruebaDeId = null)}
 />
+
+<VerificacionAlCargarModal tipo={tipoPorVerificar} onCerrar={() => (verificacionDeId = null)} />
 
 <GenerarCamposDesdeDocumento
 	abierto={generarCamposAbierto}
