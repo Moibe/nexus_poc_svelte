@@ -18,9 +18,9 @@ export const firmaDeAvisos = (lista: AvisoDeCredencial[]): string => lista.map((
 export async function revisarCredenciales(): Promise<void> {
 	try {
 		const r = await fetch('/api/conectores/avisos');
-		if (!r.ok) return;
+		// Se lee también cuando viene con error: una respuesta sin leer deja ocupada la conexión del navegador.
 		const datos = await r.json().catch(() => null);
-		if (Array.isArray(datos?.porVencer)) credenciales.porVencer = datos.porVencer;
+		if (r.ok && Array.isArray(datos?.porVencer)) credenciales.porVencer = datos.porVencer;
 	} catch {
 		// sin red: se reintenta en la siguiente revisión
 	}
