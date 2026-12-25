@@ -54,6 +54,7 @@ import {
 	cabecerasParaBorrarSesion,
 	estadoDeSesion,
 	guardarSesion,
+	renovacionEntregada,
 	renovarSesion,
 	verificarToken
 } from '$lib/server/sesion';
@@ -264,7 +265,15 @@ function demasiadasPeticiones(reintentarEnSeg: number): Response {
  * el 2026-10-12 (HU05) con `probar-boton-atras.mjs`.
  */
 export const handle: Handle = async (entrada) => {
-	const respuesta = await puerta(entrada);
+	const { cookies } = entrada.event;
+	const refresh = cookies.get(COOKIE_REFRESH);
+	let respuesta: Response;
+	try {
+		respuesta = await puerta(entrada);
+	} finally {
+		// Esta respuesta (o el `redirect` que se lanzó) lleva las cookies de una sesión renovada: desde aquí el navegador ya las tiene.
+		if (refresh && cookies.get(COOKIE_REFRESH) !== refresh) renovacionEntregada(refresh);
+	}
 	try {
 		if (!respuesta.headers.has('cache-control')) respuesta.headers.set('cache-control', 'no-store');
 		for (const [nombre, valor] of Object.entries(CABECERAS_DE_SEGURIDAD)) {

@@ -23,7 +23,7 @@
 
 import { redirect, type Cookies } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
-import { jwtVerify } from 'jose';
+import { decodeJwt, jwtVerify } from 'jose';
 
 import { TIMEOUT_MS, cabecerasNexus, urlNexus } from '$lib/server/nexus';
 import { esMismoCliente, type Cliente } from '$lib/server/seguridad';
@@ -112,6 +112,18 @@ export async function verificarToken(token: string | undefined): Promise<TokenVe
 /** El usuario que dice un JWT de acceso válido y vigente, o `null`. */
 export async function usuarioDeToken(token: string | undefined): Promise<Usuario | null> {
 	return (await verificarToken(token))?.usuario ?? null;
+}
+
+/**
+ * De quién es la sesión de estas cookies: el guid de la persona, o `null`. Solo LEE el token: que valga ya lo comprobó `hooks.server.ts` en esta petición. Es para
+ * lo que sigue corriendo después de contestar (`$lib/server/verificacion`) y tiene que saber a nombre de quién.
+ */
+export function personaDe(cookies: Cookies): string | null {
+	try {
+		return decodeJwt(cookies.get(COOKIE_ACCESO) ?? '').sub ?? null;
+	} catch {
+		return null;
+	}
 }
 
 /**
@@ -298,8 +310,10 @@ export type ResultadoRenovacion =
  *  registro de medio millón de renglones), y si se corta DESPUÉS de que canjeó el refresh, la
  *  persona se queda con un refresh que ya no sirve. Si no contesta en esto, es `sin_respuesta`. */
 const TIMEOUT_RENOVACION_MS = 30_000;
-/** Cuánto se recuerda el resultado de una renovación, contado desde que el back CONTESTA (ver `renovarSesion`). */
+/** Cuánto se recuerda el resultado de una renovación, contado desde que SALE la primera respuesta con las cookies nuevas (ver `renovarSesion`). */
 const RETENCION_RENOVACION_MS = 5_000;
+/** Mientras no ha salido ninguna, a lo más esto: lo que puede durar la petición más larga, con holgura. */
+const RETENCION_SIN_ENTREGAR_MS = TIMEOUT_MS + 30_000;
 /** `hasta` vale `Infinity` mientras la llamada sigue en curso: una entrada pendiente no vence ni se reemplaza. */
 const renovaciones = new Map<string, { hasta: number; resuelta: boolean; resultado: Promise<ResultadoRenovacion>; cliente: Cliente }>();
 
@@ -347,10 +361,13 @@ async function pedirRenovacion(refresh: string, ip: string, userAgent: string | 
  * demás —y esos rechazos tiraban las cookies recién emitidas—. Sin compartirla, con
  * ocho peticiones a la vez siete recibían 401 (`probar-renovacion.mjs`).
  *
- * El resultado se recuerda unos segundos, CONTADOS DESDE QUE EL BACK CONTESTA (no desde que
- * se le preguntó: con un back lento la gracia se habría gastado esperando): el navegador
- * manda con el refresh VIEJO las peticiones que salieron antes de recibir las cookies
- * nuevas. Es la gracia que casi todo esquema de rotación concede. Lo que se entrega
+ * El resultado se recuerda unos segundos, CONTADOS DESDE QUE SALE LA PRIMERA RESPUESTA CON LAS
+ * COOKIES NUEVAS (`renovacionEntregada`): el navegador manda con el refresh VIEJO las peticiones
+ * que salieron antes de recibirlas. Es la gracia que casi todo esquema de rotación concede.
+ * Hasta el 2026-12-24 se contaban desde que el back contestaba, y no alcanzaba si la petición
+ * que renovó es LARGA (subir un archivo, esperar un veredicto): sus cookies no llegan hasta que
+ * termina, y la siguiente petición de la página, segundos después, traía un refresh ya olvidado
+ * y mandaba a la persona al inicio de sesión (`probar-sesion.mjs`). Lo que se entrega
  * después de resuelta va marcado (`reutilizada`): esa sesión pudo cerrarse desde que se
  * emitió, y el guard se lo pregunta al back en vez de darla por buena.
  *
@@ -385,10 +402,16 @@ export function renovarSesion(refresh: string, ip: string, userAgent: string | n
 		if (r.tipo === 'sin_respuesta') {
 			if (renovaciones.get(refresh) === entrada) renovaciones.delete(refresh);
 		} else {
-			entrada.hasta = Date.now() + RETENCION_RENOVACION_MS;
+			entrada.hasta = Date.now() + (r.tipo === 'renovada' ? RETENCION_SIN_ENTREGAR_MS : RETENCION_RENOVACION_MS);
 		}
 	});
 	return entrada.resultado;
+}
+
+/** Está por salir una respuesta que cambia el refresh `anterior` del navegador por el nuevo: con la primera empieza a contar la gracia de `renovarSesion`. */
+export function renovacionEntregada(anterior: string): void {
+	const entrada = renovaciones.get(anterior);
+	if (entrada?.resuelta) entrada.hasta = Math.min(entrada.hasta, Date.now() + RETENCION_RENOVACION_MS);
 }
 
 /**
