@@ -59,7 +59,7 @@ export const load: PageServerLoad = async ({ cookies, locals, params, url }) => 
 	}
 	// Qué se está verificando se pregunta ANTES de leer el expediente: si una termina entre las dos, la página la cree en curso, pregunta por ella y se pone al día;
 	// al revés, el documento saldría «Sin verificar» hasta la siguiente recarga.
-	const verificando = verificandoEn(tenantDe(locals), params.id);
+	const verificando = verificandoEn(tenantDe(locals), params.id, organiza ? (locals.usuario?.guid ?? null) : null);
 	const [cuerpo, ofrecidos, leido, tipos] = await Promise.all([
 		leerDeNexus(
 			`/expedientes/${encodeURIComponent(params.id)}?tenant=${tenant}`,

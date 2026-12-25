@@ -121,12 +121,19 @@ export const NADA_QUE_ESPERAR = 'sin_verificacion_en_curso';
  */
 export async function pedirVerificacion(expedienteId: string, documentoId: string, esperar = false): Promise<SalidaDeEjecutar> {
 	const nadaQueEsperar: SalidaDeEjecutar = { ok: false, error: { mensaje: 'Ese documento no se está verificando.', codigo: NADA_QUE_ESPERAR } };
-	try {
-		const respuesta = await fetch(`/api/expedientes/${encodeURIComponent(expedienteId)}/documentos/${encodeURIComponent(documentoId)}/verificacion`, {
+	const pedir = () =>
+		fetch(`/api/expedientes/${encodeURIComponent(expedienteId)}/documentos/${encodeURIComponent(documentoId)}/verificacion`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify(esperar ? { esperar: true } : {})
 		});
+	try {
+		let respuesta = await pedir();
+		if (respuesta.status === 401) {
+			// La sesión venció mientras se verificaba: esta otra petición la renueva y la verificación se retoma con ella.
+			await respuesta.text();
+			respuesta = await pedir();
+		}
 		const cuerpo = await respuesta.json().catch(() => null);
 		if (respuesta.ok && cuerpo) return { ok: true, ejecucion: cuerpo as EjecucionCompleta };
 		if (esperar && !cuerpo) return nadaQueEsperar;

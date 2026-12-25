@@ -3,9 +3,9 @@
 	 * Alta y edición de un conector (2026-12-04; ver `$lib/conectores/conectores`). Dos pasos, como en buzzword-agentes-ui:
 	 *
 	 *  1. **Especificación**: se pega (o se carga de un archivo .json/.yaml) o se da su dirección, y «Analizar» la manda al servidor, que la lee y
-	 *     devuelve sus operaciones de lectura. Con una dirección, el servidor la descarga (detrás de su guarda contra la red interna).
+	 *     devuelve sus operaciones. Con una dirección, el servidor la descarga (detrás de su guarda contra la red interna).
 	 *  2. **Datos**: nombre (sugerido del título de la especificación), descripción, URL base (la que declara la especificación, editable), qué
-	 *     operaciones exponer (todas marcadas al principio) y la autenticación. La credencial se escribe aquí y no vuelve: al editar, vacía conserva
+	 *     operaciones exponer (las de lectura, marcadas al principio) y la autenticación. La credencial se escribe aquí y no vuelve: al editar, vacía conserva
 	 *     la que había, mientras no cambie el tipo ni el servidor de la URL base (NEX-654: se le estaría entregando a otro). Con OAuth2 (NEX-660, 2026-12-16) se piden la dirección del token, el client id, el secret y los
 	 *     permisos; si la especificación lo declara, ya viene elegido, con su dirección y sus permisos para marcarlos. Al editar, el client id y el
 	 *     secret vacíos también se conservan, salvo que la dirección del token cambie de servidor: entonces hay que volver a escribirlos.

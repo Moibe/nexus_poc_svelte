@@ -104,10 +104,11 @@
 			else elegidos.delete(d.id);
 		}
 	}
-	async function alAgregar({ expediente, agregados, yaEstaban }: ResultadoAgregar) {
+	async function alAgregar({ expediente, agregados, yaEstaban, porVerificar }: ResultadoAgregar) {
 		const partes = [];
 		if (agregados) partes.push(`${agregados === 1 ? 'Se agregó 1 documento' : `Se agregaron ${agregados} documentos`} a «${expediente.nombre}».`);
 		if (yaEstaban) partes.push(yaEstaban === 1 ? '1 ya estaba en ese expediente.' : `${yaEstaban} ya estaban en ese expediente.`);
+		if (porVerificar) partes.push(porVerificar === 1 ? '1 se está verificando: su veredicto sale en el expediente.' : `${porVerificar} se están verificando: su veredicto sale en el expediente.`);
 		aviso = partes.join(' ');
 		panelAbierto = false;
 		elegidos.clear();

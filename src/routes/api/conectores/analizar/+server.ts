@@ -1,6 +1,7 @@
 /**
  * BFF: analizar una especificación OpenAPI sin guardar nada (pegada en `spec` o desde una `url`, que el servidor descarga detrás de su guarda
- * contra SSRF). Devuelve las operaciones de lectura con sus parámetros y la URL base que declara.
+ * contra SSRF). Devuelve la URL base que declara y sus operaciones con sus parámetros: las de lectura (GET) y, desde NEX-680, también las POST con la forma
+ * de su cuerpo, que solo se exponen si quien administra las autoriza.
  */
 
 import { json, type RequestHandler } from '@sveltejs/kit';
