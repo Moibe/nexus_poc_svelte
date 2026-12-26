@@ -12,6 +12,7 @@
  */
 
 import type { FormatoLeido } from '$lib/documentos/formatoDelDocumento';
+import type { MetadatosDeArchivo } from '$lib/documentos/metadatosDeArchivo';
 
 /** Caja normalizada 0-1 sobre el ancho/alto de la página: se puede pasar a CSS
  *  multiplicando por 100 y poniendo `%`. */
@@ -94,6 +95,11 @@ export type MetadataExtraccion = {
 	 * extracción que no se guarda con ningún documento).
 	 */
 	formato?: FormatoLeido;
+	/**
+	 * NEX-681 (2026-12-26): lo que el archivo dice de sí mismo (cuándo se creó, cuándo se modificó y con qué programa). `null` = no se pudieron leer. AUSENTE = un
+	 * servidor anterior.
+	 */
+	archivo?: MetadatosDeArchivo | null;
 };
 
 export type PaginaPocoLegible = {

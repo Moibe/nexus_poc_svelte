@@ -21,6 +21,7 @@
 	 * cuerpo, donde dice cómo devolverla.
 	 */
 	import { avisoDeFormatoLeido, leerFormato, renglonDeFormato } from '$lib/documentos/formatoDelDocumento';
+	import { seccionDeMetadatos } from '$lib/documentos/metadatosDeArchivo';
 	import * as Sheet from '$lib/components/ui/sheet/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import CancelSquareIcon from '$lib/components/icons/CancelSquareIcon.svelte';
@@ -98,7 +99,8 @@
 						tamanioBytes: documento.tamanioBytes,
 						hashSha256: documento.hashSha256,
 						origen: documento.origen,
-						ingestadoEn: documento.agregadoEn
+						ingestadoEn: documento.agregadoEn,
+						metadatos: documento.metadatosArchivo ?? null
 					},
 					documentoDetectado: documento.tipoDetectado,
 					estado: { clave: documento.estado, texto: etiqueta?.texto ?? null },
@@ -366,6 +368,17 @@
 						</span>
 					{/snippet}
 					{@render dato('Versión del modelo', valorMotor)}
+
+					<!-- NEX-681: lo que el archivo dice de sí mismo. Es informativo: no cambia el estado del documento. -->
+					{#each seccionDeMetadatos(documento.metadatosArchivo) as seccion (seccion.titulo)}
+						<section data-testid="metadatos-del-archivo">
+							<h3 class="mt-6 mb-1 text-base font-medium text-foreground">{seccion.titulo}</h3>
+							{#each seccion.filas as fila (fila.etiqueta)}
+								{#snippet valorMetadato()}<span class="wrap-break-word">{fila.valor}</span>{/snippet}
+								{@render dato(fila.etiqueta, valorMetadato)}
+							{/each}
+						</section>
+					{/each}
 
 					{#if documento.error}
 						<div class="mt-6 rounded-lg border border-red-200 bg-red-50 p-3">

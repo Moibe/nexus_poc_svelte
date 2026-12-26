@@ -4,7 +4,7 @@
  *
  * Moibe, 2026-11-06: «"Ver JPG" no va, o sea no es que quiera ver el archivo, quiero ver los resultados de extracción pero en pdf, como lo
  * hacíamos en las bandejas». Las bandejas bajan un PDF del resultado del procesamiento (`informeDocumento.ts` → `descargar.ts`); aquí se arma el
- * MISMO informe —las secciones «Información», «Procesamiento OCR» y «Campos extraídos» y los recuadros de aviso al final— pero a partir de los
+ * MISMO informe —las secciones «Información», «Procesamiento OCR», «Campos extraídos» y «Metadatos del archivo» y los recuadros de aviso al final— pero a partir de los
  * datos que el servidor guardó, que es lo único que un documento de un expediente tiene (no es un `DocumentoEnPipeline`). Lo que se descarga
  * sigue siendo `descargarPdf`, que recibe un `Informe` ya formateado y no sabe qué es un documento.
  *
@@ -12,6 +12,7 @@
  */
 import type { Informe } from '$lib/documentos/descargar';
 import { renglonDeFormato, textoDeFormato } from '$lib/documentos/formatoDelDocumento';
+import { seccionDeMetadatos, type MetadatosDeArchivo } from '$lib/documentos/metadatosDeArchivo';
 import {
 	fechaCorta,
 	formatearTamano,
@@ -238,6 +239,8 @@ export type Datos = {
 	campos: Campo[];
 	/** NEX-614: lo corregido a mano que no pasó a la extracción vigente. Los servidores de antes no lo mandan. */
 	correccionesSinTrasladar?: CorreccionSinTrasladar[];
+	/** NEX-681: lo que el archivo dice de sí mismo; `null` si no se pudieron leer. Los servidores de antes no lo mandan. */
+	metadatosArchivo?: MetadatosDeArchivo | null;
 	/** HU 3 de HITL: el estado del documento (el mismo de las listas) y lo que ha pasado con su revisión. Los servidores de antes no los mandan. */
 	verificacion?: VerificacionDeDocumento | null;
 	historialRevision?: EventoDeRevision[];
@@ -436,7 +439,9 @@ export function construirInformeDeDatos(documento: DocumentoDeExpediente, datos:
 			{
 				titulo: campos.length > 0 ? `Campos extraídos (${campos.length})` : 'Campos extraídos',
 				filas: campos.length > 0 ? campos.map(filaDeCampo) : [{ etiqueta: 'Campos', valor: 'No se extrajo ningún campo de este documento.' }]
-			}
+			},
+			// Siempre DESPUÉS de los campos: el detalle sabe cuáles son los campos porque son la tercera sección.
+			...seccionDeMetadatos(datos.metadatosArchivo)
 		],
 		avisos
 	};

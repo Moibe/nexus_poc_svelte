@@ -4,8 +4,8 @@
 	 * El DETALLE de un documento: los DATOS EXTRAÍDOS que se guardaron al procesarlo (2026-10-29, Moibe: «una cosa es el file y otra los datos que se
 	 * extrajeron»; migración 0007). Enseña su tipo documental, su última corrida (cuándo, con qué confianza, cuántas lleva) y, en dos pestañas:
 	 *
-	 *   · «PDF»: lo que diría el informe en PDF de las bandejas —«Información», «Procesamiento OCR» y «Campos extraídos» (valor, confianza y página de cada campo; lo que
-	 *     el esquema pedía y no apareció sale como «No apareció») y los avisos—, armado con `construirInformeDeDatos`: lo que se ve aquí es lo que se descarga.
+	 *   · «PDF»: lo que diría el informe en PDF de las bandejas —«Información», «Procesamiento OCR», «Campos extraídos» (valor, confianza y página de cada campo; lo que
+	 *     el esquema pedía y no apareció sale como «No apareció»), «Metadatos del archivo» (NEX-681) y los avisos—, armado con `construirInformeDeDatos`: lo que se ve aquí es lo que se descarga.
 	 *   · «JSON»: lo mismo que dice nexus_back, tal cual.
 	 *
 	 * Moibe, 2026-11-06: «Detalle nos llevará aquí. En lugar de decir Campos y JSON debe decir PDF y JSON, y mostrará la info acorde, ambos tendrán abajo un botón de

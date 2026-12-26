@@ -17,6 +17,7 @@
  */
 import { formatearTamano } from '$lib/state/bandeja.svelte';
 import { avisoDeFormatoLeido, leerFormato, renglonDeFormato } from './formatoDelDocumento';
+import { seccionDeMetadatos } from './metadatosDeArchivo';
 import { etiquetaDe, type DocumentoEnPipeline } from '$lib/state/pipeline.svelte';
 import { avisoDeAusentes, calidadDe, camposDe, type CampoExtraido } from '$lib/types/ine';
 import type { AvisoInforme, Informe, SeccionInforme } from './descargar';
@@ -178,7 +179,8 @@ export function construirInforme(documento: DocumentoEnPipeline, titulo: string)
 					}
 				]
 			},
-			...seccionCampos(documento)
+			...seccionCampos(documento),
+			...seccionDeMetadatos(documento.metadatosArchivo)
 		],
 		avisos: avisosDe(documento)
 	};

@@ -36,6 +36,7 @@
 	 * mano: se pinta lo que venga.
 	 */
 	import { avisoDeFormatoLeido, leerFormato, renglonDeFormato } from '$lib/documentos/formatoDelDocumento';
+	import { seccionDeMetadatos } from '$lib/documentos/metadatosDeArchivo';
 	import * as Sheet from '$lib/components/ui/sheet/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import CancelSquareIcon from '$lib/components/icons/CancelSquareIcon.svelte';
@@ -113,7 +114,8 @@
 						nombre: documento.nombre,
 						formato: documento.extension,
 						tamanioBytes: documento.tamanioBytes,
-						hashSha256: documento.hashSha256
+						hashSha256: documento.hashSha256,
+						metadatos: documento.metadatosArchivo ?? null
 					},
 					documentoDetectado: documento.tipoDetectado,
 					estado: documento.estado,
@@ -482,6 +484,17 @@
 							El extractor no reconoció ningún campo en este documento.
 						</p>
 					{/if}
+
+					<!-- NEX-681: lo que el archivo dice de sí mismo, junto a sus campos. Aparte, porque no los leyó el extractor: no tienen confianza ni página. -->
+					{#each seccionDeMetadatos(documento.metadatosArchivo) as seccion (seccion.titulo)}
+						<section data-testid="metadatos-del-archivo">
+							<h3 class="mt-6 mb-1 text-base font-medium text-foreground">{seccion.titulo}</h3>
+							{#each seccion.filas as fila (fila.etiqueta)}
+								{#snippet valorMetadato()}<span class="wrap-break-word">{fila.valor}</span>{/snippet}
+								{@render dato(fila.etiqueta, valorMetadato)}
+							{/each}
+						</section>
+					{/each}
 				{/if}
 			</div>
 
