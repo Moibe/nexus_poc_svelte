@@ -680,6 +680,29 @@ export function posicionLibre(deseada: { x: number; y: number }, tamano: { ancho
 	return { x, y: deseada.y };
 }
 
+/** Una tarjeta del lienzo, y si la dejó ahí una persona (la soltó o la movió) o la puso el lienzo (un clic en la paleta, el alta del proceso). */
+export type Tarjeta = Caja & { id: string; aMano: boolean };
+
+/**
+ * Qué tarjetas se corren, y a dónde, cuando `id` creció (se eligió la operación de «Consultar API», se agregaron campos) y tapó a otra (2026-12-26).
+ * Se corre la que creció; si la puso ahí una persona, se corren las tapadas que puso el lienzo. Lo que alguien colocó a mano no se mueve nunca. Las que
+ * ya se tocaban antes de crecer (`antes` es lo que medía) se quedan como están: así las dejó la persona.
+ */
+export function acomodarAlCrecer(id: string, antes: { ancho: number; alto: number }, tarjetas: readonly Tarjeta[]): Map<string, { x: number; y: number }> {
+	const movidas = new Map<string, { x: number; y: number }>();
+	const yo = tarjetas.find((t) => t.id === id);
+	if (!yo) return movidas;
+	const tapadas = tarjetas.filter((t) => t.id !== id && seTocan(yo, t, 0) && !seTocan({ ...yo, ...antes }, t, 0));
+	if (tapadas.length === 0) return movidas;
+	let cajas = [...tarjetas];
+	for (const t of yo.aMano ? tapadas.filter((x) => !x.aMano) : [yo]) {
+		const lugar = posicionLibre(t, { ancho: t.ancho, alto: t.alto }, cajas.filter((o) => o.id !== t.id));
+		movidas.set(t.id, lugar);
+		cajas = cajas.map((o) => (o.id === t.id ? { ...o, ...lugar } : o));
+	}
+	return movidas;
+}
+
 /** A qué se conecta un nodo: cada cable que sale de él, con el nombre del nodo de destino y de su entrada («Igual a #1», «Entrada A»). */
 export type UsoDeNodo = { destino: string; entrada: string | null };
 
