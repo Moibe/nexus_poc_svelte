@@ -37,6 +37,7 @@
 	 */
 	import { avisoDeFormatoLeido, leerFormato, renglonDeFormato } from '$lib/documentos/formatoDelDocumento';
 	import { seccionDeMetadatos } from '$lib/documentos/metadatosDeArchivo';
+	import SeccionDeMetadatos from '$lib/components/expedientes/SeccionDeMetadatos.svelte';
 	import * as Sheet from '$lib/components/ui/sheet/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import CancelSquareIcon from '$lib/components/icons/CancelSquareIcon.svelte';
@@ -487,13 +488,12 @@
 
 					<!-- NEX-681: lo que el archivo dice de sí mismo, junto a sus campos. Aparte, porque no los leyó el extractor: no tienen confianza ni página. -->
 					{#each seccionDeMetadatos(documento.metadatosArchivo) as seccion (seccion.titulo)}
-						<section data-testid="metadatos-del-archivo">
-							<h3 class="mt-6 mb-1 text-base font-medium text-foreground">{seccion.titulo}</h3>
+						<SeccionDeMetadatos {seccion} clase="mt-6" claseTitulo="mb-1 text-base font-medium text-foreground">
 							{#each seccion.filas as fila (fila.etiqueta)}
 								{#snippet valorMetadato()}<span class="wrap-break-word">{fila.valor}</span>{/snippet}
 								{@render dato(fila.etiqueta, valorMetadato)}
 							{/each}
-						</section>
+						</SeccionDeMetadatos>
 					{/each}
 				{/if}
 			</div>

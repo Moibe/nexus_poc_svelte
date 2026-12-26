@@ -76,6 +76,8 @@
 		type Datos
 	} from '$lib/expedientes/datosExtraidos';
 	import FormatoDeDocumento from '$lib/components/expedientes/FormatoDeDocumento.svelte';
+	import SeccionDeMetadatos from '$lib/components/expedientes/SeccionDeMetadatos.svelte';
+	import { TITULO_METADATOS } from '$lib/documentos/metadatosDeArchivo';
 	import { estaRevisado, faltaConfirmarTipo, fechaCorta, formatoPorConfirmar, textoDeVerificacion, tipoPorConfirmar, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 
 	/**
@@ -457,6 +459,14 @@
 	{/if}
 {/snippet}
 
+<!-- Un renglón del informe que no lleva a ningún lado: «etiqueta · valor». -->
+{#snippet renglonDeInforme(fila: FilaInforme)}
+	<div class="flex gap-4 border-b border-border px-1 py-2 text-sm" data-testid="informe-fila">
+		<dt class="w-44 shrink-0 text-xs text-muted-foreground">{fila.etiqueta}</dt>
+		<dd class="min-w-0 flex-1 wrap-break-word text-foreground">{@render valorDeFila(fila)}</dd>
+	</div>
+{/snippet}
+
 <DialogPrimitive.Root bind:open={abierto} onOpenChange={(v) => !v && pedirCerrar()}>
 	<DialogPrimitive.Portal>
 		<DialogPrimitive.Overlay class="supports-backdrop-filter:backdrop-blur-xs fixed inset-0 z-60 bg-black/10" />
@@ -604,6 +614,13 @@
 						{#each informe.secciones as seccion, s (seccion.titulo)}
 							<!-- La tercera sección son los campos, uno por renglón y en el orden de `datos.campos`: el que tiene página se puede seleccionar para verlo en el original. -->
 							{@const sonCampos = s === 2 && datos.campos.length > 0}
+							{#if seccion.titulo === TITULO_METADATOS}
+								<SeccionDeMetadatos {seccion} clase="mb-4" claseTitulo="mb-1 text-sm font-semibold text-foreground">
+									<dl>
+										{#each seccion.filas as fila (fila.etiqueta)}{@render renglonDeInforme(fila)}{/each}
+									</dl>
+								</SeccionDeMetadatos>
+							{:else}
 							<section class="mb-4">
 								<h3 class="mb-1 text-sm font-semibold text-foreground">{seccion.titulo}</h3>
 								{#if sonCampos}
@@ -628,14 +645,12 @@
 												</button>
 											</div>
 										{:else}
-											<div class="flex gap-4 border-b border-border px-1 py-2 text-sm" data-testid="informe-fila">
-												<dt class="w-44 shrink-0 text-xs text-muted-foreground">{fila.etiqueta}</dt>
-												<dd class="min-w-0 flex-1 wrap-break-word text-foreground">{@render valorDeFila(fila)}</dd>
-											</div>
+											{@render renglonDeInforme(fila)}
 										{/if}
 									{/each}
 								</dl>
 							</section>
+							{/if}
 						{/each}
 						{#each informe.avisos ?? [] as aviso (aviso.titulo)}
 							<div class="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="informe-aviso">
