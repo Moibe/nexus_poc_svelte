@@ -3,7 +3,8 @@
 	 * El ESTADO de un documento dentro de un expediente, como insignia (HU 1 de HITL, NEX-618; Moibe, 2026-12-11): «Procesado», «En duda · N»,
 	 * «No se pudo leer» o «Revisado», con su ayuda al pasar el cursor (cuántos campos, quién y cuándo, el motivo). Sale igual en la lista y en el
 	 * mosaico. Un documento que nunca se intentó extraer dice «Sin procesar» si de los demás de su expediente sí se intentó algo (`sinProcesar`, NEX-665); si no
-	 * se ha procesado ninguno no hay estado: una raya en la lista y nada en la tarjeta (`sinRaya`).
+	 * se ha procesado ninguno no hay estado: una raya en la lista y nada en la tarjeta (`sinRaya`). «En duda» sin número es que no le falta ningún campo: lo que
+	 * hay que confirmar es su tipo documental, que se eligió a mano (NEX-676); la ayuda lo dice.
 	 */
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import Check from '@lucide/svelte/icons/check';
@@ -79,7 +80,7 @@
 		{:else if texto.tono === 'sin_leer'}<FileX class="size-3 shrink-0" aria-hidden="true" />
 		{:else}<Check class="size-3 shrink-0" aria-hidden="true" />{/if}
 		<span class={recortar ? 'truncate' : undefined}>{texto.etiqueta}</span>
-		{#if dudaDeTipo === null && verificacion?.estado === 'requiere_verificacion'}<span class="shrink-0 tabular-nums">· {verificacion.pendientes}</span>{/if}
+		{#if dudaDeTipo === null && verificacion?.estado === 'requiere_verificacion' && verificacion.pendientes > 0}<span class="shrink-0 tabular-nums">· {verificacion.pendientes}</span>{/if}
 	</span>
 {:else if !sinRaya}
 	<span class="text-xs text-muted-foreground/60" title="Todavía no se ha intentado extraer sus datos.">—</span>

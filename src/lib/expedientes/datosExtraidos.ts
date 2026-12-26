@@ -11,7 +11,16 @@
  * Sin dependencias de Svelte (solo `expedientes.ts` y `types/ine.ts`, ambos puros) para poder probarlo suelto con `node --experimental-strip-types`.
  */
 import type { Informe } from '$lib/documentos/descargar';
-import { fechaCorta, formatearTamano, formatoDe, motivoDeEstado, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
+import {
+	fechaCorta,
+	formatearTamano,
+	formatoDe,
+	motivoDeEstado,
+	textoDeTipoElegido,
+	tipoPorConfirmar,
+	type DocumentoDeExpediente,
+	type VerificacionDeDocumento
+} from '$lib/expedientes/expedientes';
 import { calidadDe } from '$lib/types/ine';
 
 export type Campo = {
@@ -167,22 +176,30 @@ export function quienDijoEstaBien(c: Pick<Campo, 'revision'>): string | null {
 
 /** Un renglón del historial de la revisión del documento (HU 3 de HITL: «conserva el historial de lo anterior»). */
 export type EventoDeRevision = {
-	accion: 'verificado' | 'reabierto' | 'corregido' | 'esta_bien';
+	/** `tipo_elegido` y `tipo_confirmado` (NEX-676): una persona dijo de qué tipo documental es; `valor` es el nombre del tipo, nulo si ya se borró. */
+	accion: 'verificado' | 'reabierto' | 'corregido' | 'esta_bien' | 'tipo_elegido' | 'tipo_confirmado';
 	en: string | null;
 	porNombre: string | null;
 	campo: string | null;
 	valor: string | null;
+	/** En «corregido», lo que escribió la persona. En «tipo_elegido», lo que encontró la comprobación del documento, si encontró algo. */
 	motivo: string | null;
 	/** En «verificado»: cuántos campos pedían revisión cuando se marcó. */
 	pedia: number | null;
 };
 
-/** El historial en palabras: «Dora Delta reabrió el documento», «corrigió Curp: «LORA850315…»», «dijo que Vigencia está bien (sin valor)». */
+/** El historial en palabras: «Dora Delta reabrió el documento», «corrigió Curp: «LORA850315…»», «dijo que Vigencia está bien (sin valor)», «eligió a mano el tipo «INE»». */
 export function textoDeEvento(e: EventoDeRevision): string {
 	const quien = e.porNombre ?? 'Alguien';
 	const campo = e.campo ? nombreDeCampo(e.campo) : '';
 	const valor = e.valor === null || e.valor === '' ? 'sin valor' : `«${e.valor}»`;
 	switch (e.accion) {
+		case 'tipo_elegido': {
+			const aviso = e.motivo?.trim().replace(/[.\s]+$/, '');
+			return `${quien} eligió a mano ${e.valor ? `el tipo ${valor}` : 'un tipo documental que ya no existe'}${aviso ? `. Aviso: ${aviso.replace(/^./, (c) => c.toLowerCase())}` : ''}`;
+		}
+		case 'tipo_confirmado':
+			return `${quien} confirmó que es ${e.valor ? valor : 'de un tipo documental que ya no existe'}`;
 		case 'verificado':
 			return `${quien} marcó el documento como revisado${e.pedia ? ` (${e.pedia === 1 ? 'pedía revisar 1 campo' : `pedían revisión ${e.pedia} campos`})` : ''}`;
 		case 'reabierto':
@@ -240,6 +257,21 @@ export function avisoDeCorreccionesSinTrasladar(datos: Pick<Datos, 'correcciones
 		titulo: lista.length === 1 ? 'Una corrección ya no se aplica' : `${lista.length} correcciones ya no se aplican`,
 		texto: `El documento se volvió a extraer y ${lista.length === 1 ? 'esta corrección hecha a mano no pasó' : 'estas correcciones hechas a mano no pasaron'} a la nueva extracción; hay que revisar ${lista.length === 1 ? 'ese dato' : 'esos datos'}. ${renglones.join(' ')}`
 	};
+}
+
+/**
+ * El aviso de un documento cuyo tipo documental eligió una persona y no el clasificador (NEX-676), o `null` si no es el caso: quién lo eligió, qué se había
+ * reconocido, por qué dudar si algo lo dice, y si alguien ya confirmó que sí es.
+ */
+export function avisoDeTipoElegido(v: VerificacionDeDocumento | null | undefined, tipo: string | null | undefined): { titulo: string; texto: string } | null {
+	const t = v?.tipoAMano;
+	if (!t) return null;
+	const cierre = t.confirmadoEn
+		? `${t.confirmadoPorNombre ?? 'Una persona'} confirmó el ${fechaCorta(t.confirmadoEn)} que sí es de ese tipo.`
+		: tipoPorConfirmar(v)
+			? 'Falta que alguien confirme que sí es de ese tipo.'
+			: 'El documento ya se marcó como revisado.';
+	return { titulo: 'Tipo documental elegido a mano', texto: `${textoDeTipoElegido(t, tipo)} ${cierre}` };
 }
 
 /**
@@ -332,6 +364,8 @@ export function construirInformeDeDatos(documento: DocumentoDeExpediente, datos:
 	}
 	const sinTrasladar = avisoDeCorreccionesSinTrasladar(datos);
 	if (sinTrasladar) avisos.push(sinTrasladar);
+	const aMano = avisoDeTipoElegido(datos.verificacion, tipo);
+	if (aMano) avisos.push(aMano);
 	// NEX-675: la confianza de la lectura y lo posible del dato son dos cosas; el informe lo dice cuando no coinciden.
 	const invalidos = datosInvalidos(campos);
 	if (invalidos > 0) {

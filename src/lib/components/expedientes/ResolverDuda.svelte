@@ -11,6 +11,8 @@
 	 *  - **Clasificación dudosa** (criterios 4 y 5, entrega 2): el clasificador lo reconoció con menos de 75 %. Dice el tipo propuesto con su confianza y los
  *    tipos cercanos; «Es «X»» lo confirma (no cuesta nada) y elegir otro tipo vuelve a extraer el documento con ese tipo (cuesta lo que subirlo). En un
  *    documento que NO está en duda, «Cambiar tipo documental» abre lo mismo, plegado.
+ *  - **Tipo elegido a mano** (NEX-676): el documento se leyó con un tipo que el clasificador no había dicho, lo eligió una persona. Dice quién, cuándo, qué
+ *    se había reconocido y por qué dudar si algo lo dice; «Es «X»» confirma que sí es, y también se puede elegir otro. Hasta entonces está «En duda».
  *  - **Sin tipo documental** (criterios 1 y 2, entrega 3): «Detectar campos» le pide a Gemini los pares campo: valor (cuesta; solo con el botón) y
  *    «Aceptar como genérico» lo deja «Revisado · Genérico» con esos valores, que ya no se editan ni entran a procesos. También: elegirle un tipo que
  *    ya existe, o configurar uno nuevo y «Volver a procesar».
@@ -39,6 +41,8 @@
 		fechaCorta,
 		MAX_MOTIVO_DESCARTE,
 		motivoDeEstado,
+		textoDeTipoElegido,
+		tipoPorConfirmar,
 		type DocumentoDeExpediente,
 		type DuplicadoDeTipo
 	} from '$lib/expedientes/expedientes';
@@ -85,6 +89,10 @@
 	const clasificacion = $derived(documento.clasificacion ?? null);
 	const dudosa = $derived(clasificacion?.dudosa === true);
 	const tipoActual = $derived(documento.tipoDocumental ?? null);
+	/** NEX-676: lo que falta es confirmar el tipo, que eligió una persona. */
+	const aMano = $derived(tipoActual && tipoPorConfirmar(documento.verificacion) ? (documento.verificacion?.tipoAMano ?? null) : null);
+	/** Los campos que siguen pidiendo revisión: confirmar el tipo no los resuelve, y se dice. */
+	const camposPorRevisar = $derived(documento.verificacion?.estado === 'requiere_verificacion' ? documento.verificacion.pendientes : 0);
 	let cambiarTipo = $state(false);
 	let otroTipo = $state('');
 	/** Los demás tipos activos (sin el que ya tiene), para «Otro tipo». */
@@ -196,7 +204,7 @@
 			alTerminar({
 				testid: 'tipo-confirmado',
 				titulo: 'Tipo documental confirmado',
-				cuerpo: `«${documento.nombreOriginal}» queda como «${tipo.nombre}»; quedó anotado que lo confirmaste.`
+				cuerpo: `«${documento.nombreOriginal}» queda como «${tipo.nombre}»; quedó anotado que lo confirmaste.${camposPorRevisar > 0 ? ` Sigue «En duda»: ${camposPorRevisar === 1 ? 'queda 1 campo' : `quedan ${camposPorRevisar} campos`} por revisar.` : ''}`
 			});
 			return;
 		}
@@ -205,7 +213,7 @@
 			alTerminar({
 				testid: 'tipo-cambiado',
 				titulo: 'Tipo documental cambiado',
-				cuerpo: `«${documento.nombreOriginal}» ahora es «${tipo.nombre}» y se volvió a procesar con ese tipo.`
+				cuerpo: `«${documento.nombreOriginal}» ahora es «${tipo.nombre}» y se volvió a procesar con ese tipo.${r.tipoPorRevisar === true ? ' Como el tipo se eligió a mano, queda «En duda» hasta que alguien confirme en Detalle que sí es.' : ''}`
 			});
 			return;
 		}
@@ -350,6 +358,20 @@
 		</div>
 	{/if}
 
+	{#if aMano && tipoActual}
+		<!-- NEX-676: el tipo lo eligió una persona y no el clasificador: alguien compara el documento con lo que se leyó y confirma, o elige otro. -->
+		<div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-950/40" data-testid="resolver-tipo-a-mano">
+			<p class="flex items-center gap-1.5 text-sm font-medium text-amber-900 dark:text-amber-100">
+				<CircleAlert class="size-4 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+				Tipo documental elegido a mano
+			</p>
+			<p class="mt-0.5 text-xs text-amber-800 dark:text-amber-200" data-testid="tipo-a-mano-texto">
+				{textoDeTipoElegido(aMano, tipoActual.nombre)} Revisa el documento: confirma que sí es o elige otro tipo.
+			</p>
+			{@render elegirTipoDocumental(true)}
+		</div>
+	{/if}
+
 	{#if !tipoActual && !repetido && !(ilegible && !generico)}
 		<!-- Criterios 1 y 2: no es de ningún tipo activo. Detectar sus campos y aceptarlos como genéricos, elegirle un tipo o configurar uno nuevo. -->
 		<div
@@ -415,7 +437,7 @@
 					<p class="mt-1.5 text-[11px] text-amber-800 dark:text-amber-200" role="status">Leyendo el documento; puede tardar hasta un minuto.</p>
 				{/if}
 				{#if otrosTipos.length}
-					<p class="mt-2.5 text-xs text-amber-900 dark:text-amber-100">¿Es de un tipo que ya existe? Elígelo y se procesa con ese tipo.</p>
+					<p class="mt-2.5 text-xs text-amber-900 dark:text-amber-100">¿Es de un tipo que ya existe? Elígelo: se procesa con ese tipo y queda por confirmar.</p>
 					{@render elegirTipoDocumental(false, false)}
 				{/if}
 				<p class="mt-2 text-[11px] text-amber-800 dark:text-amber-200">
@@ -460,7 +482,7 @@
 	{/if}
 
 	<!-- Entrega 2: cambiar el tipo de un documento que no está en duda (se equivocó con confianza alta). Plegado: es la excepción. -->
-	{#if !dudosa && tipoActual && otrosTipos.length > 0}
+	{#if !dudosa && !aMano && tipoActual && otrosTipos.length > 0}
 		{#if cambiarTipo}
 			<div class="rounded-lg border border-border bg-muted/40 px-3 py-2.5" data-testid="resolver-cambiar-tipo">
 				<p class="text-xs text-foreground">Es «{tipoActual.nombre}». Si es de otro tipo, elígelo.</p>
@@ -542,7 +564,7 @@
 					Separar por páginas
 				</button>
 			{/if}
-			{#if !dudosa && tipoActual && otrosTipos.length > 0 && !cambiarTipo}
+			{#if !dudosa && !aMano && tipoActual && otrosTipos.length > 0 && !cambiarTipo}
 				<button
 					type="button"
 					class="flex items-center gap-1 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-50"

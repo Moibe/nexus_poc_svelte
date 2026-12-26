@@ -34,6 +34,10 @@
 	 *
 	 * Datos que no pueden ser (NEX-675, 2026-12-23): la cabecera dice la confianza de la lectura y, aparte, cuántos datos no son válidos; cada campo que trae
 	 * uno lo dice debajo de su valor, con el porqué, y el informe lleva un aviso al final. Se puede leer al 100 % un dato que no es posible.
+	 *
+	 * Tipo elegido a mano (NEX-676, 2026-12-25): si el tipo lo eligió una persona y no el clasificador, el documento está «En duda» hasta que alguien confirme
+	 * que sí es, aunque no quede ningún campo por revisar. Dentro de su expediente, quien organiza lo confirma arriba (`ResolverDuda`); donde eso no sale
+	 * («Archivos procesados», o quien solo consulta) lo dice aquí un aviso, y «Marcar como verificado» también lo da por bueno. El informe lleva el suyo.
 	 */
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import { invalidateAll } from '$app/navigation';
@@ -42,6 +46,7 @@
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Download from '@lucide/svelte/icons/download';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
@@ -57,6 +62,7 @@
 	import { avisarExito } from '$lib/state/avisos.svelte';
 	import { descargarBlob, descargarPdf, sinExtension, type FilaInforme } from '$lib/documentos/descargar';
 	import {
+		avisoDeTipoElegido,
 		construirInformeDeDatos,
 		cuantosDatosInvalidos,
 		datosInvalidos,
@@ -68,7 +74,7 @@
 		type Campo,
 		type Datos
 	} from '$lib/expedientes/datosExtraidos';
-	import { estaRevisado, fechaCorta, textoDeVerificacion, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
+	import { estaRevisado, fechaCorta, textoDeVerificacion, tipoPorConfirmar, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 
 	/**
 	 * `contexto` es de dónde se abrió, para la migaja de arriba («Archivos procesados» por omisión) y, si viene, el expediente que sale en el informe. `detalle` es el documento
@@ -226,6 +232,20 @@
 	/** La verificación vigente, según lo que trajo la página (y lo que contestó el servidor al verificar aquí). */
 	let verificacion = $state<VerificacionDeDocumento | null>(null);
 	const textoVerificacion = $derived(textoDeVerificacion(verificacion));
+	/** NEX-676: falta confirmar el tipo documental, que eligió una persona. */
+	const faltaElTipo = $derived(tipoPorConfirmar(verificacion));
+	/** El aviso de aquí solo sale donde no está el recuadro que lo resuelve (`ResolverDuda`: dentro del expediente y para quien organiza). */
+	const avisoDeTipo = $derived(
+		faltaElTipo && !(acciones && puedeCorregir)
+			? avisoDeTipoElegido(verificacion, datos?.extraccion?.tipoDocumental.nombre ?? documento?.detalle?.tipoDocumental?.nombre)
+			: null
+	);
+	/** Qué da por bueno «Marcar como verificado». */
+	const ayudaDeVerificar = $derived.by(() => {
+		const revision = `${porRevisar === 1 ? '1 campo pide' : `${porRevisar} campos piden`} revisión`;
+		if (faltaElTipo) return `Da por bueno el tipo documental, que se eligió a mano${porRevisar > 0 ? `, y los datos; ${revision}` : ': quedará como «Revisado»'}`;
+		return porRevisar > 0 ? `Da por buenos los datos; ${revision}` : 'Ningún campo pide revisión: quedará como «Revisado»';
+	});
 	async function marcarVerificado() {
 		if (!documento || verificando || guardandoTodo) return;
 		errorVerificar = '';
@@ -307,10 +327,12 @@
 			}
 			atendidos.delete(doc.id);
 			const n = quedo.pendientes;
+			// NEX-676: puede haber vuelto solo por su tipo, elegido a mano, sin ningún campo que revisar.
+			const porQue = [n > 0 || !tipoPorConfirmar(quedo) ? `${n === 1 ? '1 campo pide' : `${n} campos piden`} revisión` : '', tipoPorConfirmar(quedo) ? 'falta confirmar su tipo documental, que se eligió a mano' : ''];
 			avisarExito(
 				'Documento reabierto',
 				quedo.estado === 'requiere_verificacion'
-					? `«${doc.nombre}» volvió a «En duda»: ${n === 1 ? '1 campo pide' : `${n} campos piden`} revisión. Lo anterior se conserva en su historial.`
+					? `«${doc.nombre}» volvió a «En duda»: ${porQue.filter(Boolean).join(' y ')}. Lo anterior se conserva en su historial.`
 					: `«${doc.nombre}» volvió a «Procesado»: ningún campo pide revisión.`
 			);
 			await invalidateAll();
@@ -476,6 +498,21 @@
 
 			{#if acciones && documento}
 				<div class="max-h-[40%] shrink-0 overflow-y-auto pb-3" data-testid="datos-acciones">{@render acciones(documento)}</div>
+			{/if}
+
+			{#if avisoDeTipo && datos}
+				<!-- NEX-676: por qué está «En duda» aunque sus campos vengan bien, donde no sale el recuadro que lo resuelve. Con los datos ya leídos, para que
+				     salga entero de una vez: qué hacer depende de si hay campos que revisar. -->
+				<div class="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-950/40" data-testid="aviso-tipo-a-mano">
+					<p class="flex items-center gap-1.5 text-sm font-medium text-amber-900 dark:text-amber-100">
+						<CircleAlert class="size-4 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+						{avisoDeTipo.titulo}
+					</p>
+					<p class="mt-0.5 text-xs text-amber-800 dark:text-amber-200">
+						{avisoDeTipo.texto}
+						{#if conRevisar}Si es correcto, usa «Marcar como verificado» en «Revisar campos»; si no, elígele otro tipo en el Detalle de su expediente.{/if}
+					</p>
+				</div>
 			{/if}
 
 			<!-- Dos pestañas: el PDF (lo que diría el informe) y el JSON. Sin datos no hay nada que cambiar. -->
@@ -661,7 +698,7 @@
 							class="h-9.5 gap-2 px-4"
 							data-testid="reabrir"
 							disabled={reabriendo || guardandoTodo}
-							title="Vuelve a «En duda» si algún campo pedía revisión; lo revisado antes se conserva en el historial"
+							title="Vuelve a «En duda» si algo pedía revisión; lo revisado antes se conserva en el historial"
 							onclick={reabrir}
 						>
 							{#if reabriendo}<LoaderCircle class="size-4 animate-spin" />{:else}<RotateCcw class="size-4" />{/if}
@@ -675,7 +712,7 @@
 							class="h-9.5 gap-2 px-4"
 							data-testid="marcar-verificado"
 							disabled={verificando || guardandoTodo}
-							title={porRevisar > 0 ? `Da por buenos los ${porRevisar === 1 ? 'datos; 1 campo pide' : `datos; ${porRevisar} campos piden`} revisión` : 'Ningún campo pide revisión: quedará como «Revisado»'}
+							title={ayudaDeVerificar}
 							onclick={marcarVerificado}
 						>
 							{#if verificando}<LoaderCircle class="size-4 animate-spin" />{:else}<BadgeCheck class="size-4" />{/if}
