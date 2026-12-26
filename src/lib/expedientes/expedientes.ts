@@ -8,6 +8,7 @@
  * (`node --experimental-strip-types`).
  */
 
+import { leerFormato, textoDeFormato, type FormatoDeDocumento } from '$lib/documentos/formatoDelDocumento';
 import { confianzaCorta } from './clasificador';
 import type { VerificacionAlCargar } from './veredicto';
 
@@ -175,7 +176,7 @@ export type TipoElegidoAMano = {
 
 export type VerificacionDeDocumento = {
 	estado: EstadoDeVerificacion;
-	/** Cuántos campos siguen pidiendo revisión sin corregir. Puede ser 0 con el documento «En duda»: lo que falta es confirmar su tipo (`tipoAMano`). */
+	/** Cuántos campos siguen pidiendo revisión sin corregir. Puede ser 0 con el documento «En duda»: lo que falta es confirmar su tipo (`tipoAMano`, `formato`). */
 	pendientes: number;
 	/** Cuántos la pidieron en esta extracción, abiertos o ya corregidos. */
 	solicitados: number;
@@ -196,10 +197,21 @@ export type VerificacionDeDocumento = {
 	generico?: boolean;
 	/** NEX-676: su tipo documental lo eligió una persona y no el clasificador. `null` en los demás; falta en un servidor anterior. */
 	tipoAMano?: TipoElegidoAMano | null;
+	/**
+	 * NEX-677: si tiene la forma de los ejemplos de referencia de su tipo documental. Uno `distinto` está «En duda» hasta que alguien confirme que sí es de ese
+	 * tipo, aunque todos sus campos vengan bien. `null` si se leyó antes de que se comparara; falta en un servidor anterior.
+	 */
+	formato?: FormatoDeDocumento | null;
 };
 
 /** ¿Está «En duda» porque su tipo documental se eligió a mano y nadie ha confirmado que sí es? (NEX-676) */
 export const tipoPorConfirmar = (v: VerificacionDeDocumento | null | undefined): boolean => v?.estado === 'requiere_verificacion' && v.tipoAMano?.pendiente === true;
+
+/** ¿Está «En duda» porque su formato no coincide con los ejemplos de su tipo y nadie ha confirmado que sí es? (NEX-677) */
+export const formatoPorConfirmar = (v: VerificacionDeDocumento | null | undefined): boolean => v?.estado === 'requiere_verificacion' && v.formato?.pendiente === true;
+
+/** Las dos se resuelven con el mismo acto: decir que sí es de ese tipo documental. */
+export const faltaConfirmarTipo = (v: VerificacionDeDocumento | null | undefined): boolean => tipoPorConfirmar(v) || formatoPorConfirmar(v);
 
 /**
  * Quién eligió el tipo a mano y cuándo, qué se había reconocido al clasificarlo y el motivo para dudar, si lo hay. En frases, para la persona: «Dora Delta
@@ -235,9 +247,9 @@ export const estaRevisado = (v: VerificacionDeDocumento | null | undefined): boo
 /**
  * El MOTIVO de un estado, en corto (la columna «Motivo» de «Archivos procesados»; HU 2 de HITL, NEX-619):
  *  - «En duda»: «2 sin valor · 4 con dato no válido · 1 con confianza baja» (con un servidor anterior, «3 campos en duda»), y antes «Tipo elegido a mano» si
- *    falta confirmarlo (NEX-676);
+ *    falta confirmarlo (NEX-676) y «Formato distinto» si no se parece a los ejemplos de su tipo (NEX-677);
  *  - «No se pudo leer»: lo que dijo la extracción, o «La extracción no dejó datos»;
- *  - «Revisado»: lo que pedía cuando se revisó, «Pedía revisar 3 campos», «Pedía confirmar su tipo» o «Nada pedía revisión»;
+ *  - «Revisado»: lo que pedía cuando se revisó, «Pedía revisar 3 campos», «Pedía confirmar su tipo», «Pedía confirmar su formato» o «Nada pedía revisión»;
  *  - «Procesado» o sin estado: `''`.
  */
 export function motivoDeEstado(v: VerificacionDeDocumento | null | undefined): string {
@@ -249,6 +261,7 @@ export function motivoDeEstado(v: VerificacionDeDocumento | null | undefined): s
 			return (
 				[
 					tipoPorConfirmar(v) ? 'Tipo elegido a mano' : '',
+					formatoPorConfirmar(v) ? 'Formato distinto' : '',
 					v.sinValor ? `${v.sinValor} sin valor` : '',
 					v.datoInvalido ? `${v.datoInvalido} con dato no válido` : '',
 					v.confianzaBaja ? `${v.confianzaBaja} con confianza baja` : ''
@@ -260,7 +273,8 @@ export function motivoDeEstado(v: VerificacionDeDocumento | null | undefined): s
 		case 'no_se_pudo_leer':
 			return motivoDecible(v) || 'La extracción no dejó datos';
 		case 'verificado':
-			if (v.tipoAMano) return `Pedía confirmar su tipo${v.solicitados > 0 ? ` y revisar ${campos(v.solicitados)}` : ''}`;
+			if (v.tipoAMano || v.formato?.estado === 'distinto')
+				return `Pedía confirmar su ${[v.tipoAMano ? 'tipo' : '', v.formato?.estado === 'distinto' ? 'formato' : ''].filter(Boolean).join(' y su ')}${v.solicitados > 0 ? `${v.tipoAMano && v.formato?.estado === 'distinto' ? ',' : ''} y revisar ${campos(v.solicitados)}` : ''}`;
 			return v.solicitados > 0 ? `Pedía revisar ${campos(v.solicitados)}` : 'Pedía revisión';
 		case 'verificado_sin_solicitud':
 			return 'Nada pedía revisión';
@@ -305,13 +319,16 @@ export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefine
 						? `${campos(v.pendientes)} con un dato que no puede ser, aunque se haya leído bien (un RFC o una fecha imposibles, un total que no cuadra…).`
 						: `${campos(v.pendientes)} por revisar: ${invalidos === 1 ? '1 con un dato' : `${invalidos} con datos`} que no puede${invalidos === 1 ? '' : 'n'} ser, aunque se haya${invalidos === 1 ? '' : 'n'} leído bien, y ${campos(v.pendientes - invalidos)} sin valor o con confianza menor a su umbral.`;
 			const deLosCampos = `${porQue} Revísalos en Detalle › Revisar campos.`;
-			// NEX-676: el tipo lo eligió una persona. Puede ser lo único que falta: entonces no hay campos que contar.
-			if (tipoPorConfirmar(v) && v.tipoAMano)
+			// NEX-676 y NEX-677: el tipo lo eligió una persona, o su formato no coincide con los ejemplos. Puede ser lo único que falta: entonces no hay campos que contar.
+			if (faltaConfirmarTipo(v)) {
+				const porTipo = tipoPorConfirmar(v) && v.tipoAMano ? textoDeTipoElegido(v.tipoAMano, null) : '';
+				const porFormato = formatoPorConfirmar(v) && v.formato ? textoDeFormato(v.formato) : '';
 				return {
 					etiqueta: 'En duda',
 					tono: 'duda',
-					ayuda: `${textoDeTipoElegido(v.tipoAMano, null)} Falta confirmar en Detalle que sí es de ese tipo.${v.pendientes > 0 ? ` Además, ${deLosCampos}` : ''}${reabierto}`
+					ayuda: `${[porTipo, porFormato].filter(Boolean).join(' ')} Falta confirmar en Detalle que sí es de ese tipo.${v.pendientes > 0 ? ` Además, ${deLosCampos}` : ''}${reabierto}`
 				};
+			}
 			return {
 				etiqueta: 'En duda',
 				tono: 'duda',
@@ -319,9 +336,11 @@ export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefine
 			};
 		}
 		case 'verificado':
-			// NEX-676: su tipo se eligió a mano, así que eso también pedía revisión (o era lo único).
-			if (v.tipoAMano) {
-				const pedia = `confirmar su tipo documental, que se eligió a mano${v.solicitados > 0 ? `, y revisar ${campos(v.solicitados)}` : ''}`;
+			// NEX-676 y NEX-677: su tipo se eligió a mano o su formato no coincidía, así que eso también pedía revisión (o era lo único).
+			if (v.tipoAMano || v.formato?.estado === 'distinto') {
+				const distinto = v.formato?.estado === 'distinto';
+				const porque = [v.tipoAMano ? 'se eligió a mano' : '', distinto ? 'su formato no coincide con los ejemplos de referencia' : ''].filter(Boolean).join(' y ');
+				const pedia = `confirmar su tipo documental, porque ${porque}${v.solicitados > 0 ? `, y revisar ${campos(v.solicitados)}` : ''}`;
 				return {
 					etiqueta: 'Revisado',
 					tono: 'revisado',
@@ -329,7 +348,7 @@ export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefine
 						? `Pedía ${pedia}. Revisado ${quien('por')}.`.replace(' .', '.')
 						: v.solicitados > 0
 							? `Pedía ${pedia}, y todo se resolvió${quien('por') ? `: lo último, ${quien('por')}` : ''}.`
-							: `Su tipo documental se eligió a mano y ${v.verificadoPorNombre ?? 'una persona'} confirmó${v.verificadoEn ? ` el ${fechaCorta(v.verificadoEn)}` : ''} que sí es.`
+							: `${v.tipoAMano ? `Su tipo documental se eligió a mano${distinto ? ' y su formato no coincide con los ejemplos de referencia' : ''}` : 'Su formato no coincide con los ejemplos de referencia de su tipo documental'}, y ${v.verificadoPorNombre ?? 'una persona'} confirmó${v.verificadoEn ? ` el ${fechaCorta(v.verificadoEn)}` : ''} que sí es de ese tipo.`
 				};
 			}
 			return {
@@ -348,7 +367,7 @@ export function textoDeVerificacion(v: VerificacionDeDocumento | null | undefine
 				};
 			return { etiqueta: 'Revisado', tono: 'revisado', ayuda: `Nada pedía revisión y se revisó igual. Revisado ${quien('por')}.`.replace(' .', '.') };
 		case 'sin_pendientes':
-			return { etiqueta: 'Procesado', tono: 'procesado', ayuda: 'Todos sus campos traen valor con confianza suficiente: no pide ninguna acción.' };
+			return { etiqueta: 'Procesado', tono: 'procesado', ayuda: `Todos sus campos traen valor con confianza suficiente: no pide ninguna acción.${v.formato ? ` ${textoDeFormato(v.formato)}` : ''}` };
 		case 'no_se_pudo_leer': {
 			const motivo = motivoDecible(v);
 			return { etiqueta: 'No se pudo leer', tono: 'sin_leer', ayuda: `Se intentó extraer y no quedó ningún dato${motivo ? `: ${motivo}` : ''}.` };
@@ -408,7 +427,7 @@ export const requiereRevisionEnExpediente = (d: ParaRevisar): boolean =>
 
 /**
  * Las partes del aviso «N documentos necesitan revisión», cada documento contado una vez: primero el tipo repetido (es lo que hay que decidir antes), luego
- * las demás dudas de su tipo (dudoso, ninguno o elegido a mano: NEX-676), los que están en duda por sus campos, los que no se pudieron leer y los que se
+ * las demás dudas de su tipo (dudoso, ninguno, elegido a mano: NEX-676, o con formato distinto al de los ejemplos: NEX-677), los que están en duda por sus campos, los que no se pudieron leer y los que se
  * quedaron sin procesar. Ej.: `['2 con tipo documental repetido', '1 en duda']`.
  * Recibe los documentos del expediente ENTERO: los que faltan por procesar solo se cuentan si de otro sí se intentó algo.
  */
@@ -419,13 +438,15 @@ export function desgloseDeRevision(documentos: ParaRevisar[]): string[] {
 	const resto = documentos.filter((d) => d.duplicado !== true && d.clasificacion?.dudosa !== true && !sinTipoPorResolver(d));
 	const sinLeer = resto.filter((d) => d.verificacion?.estado === 'no_se_pudo_leer').length;
 	const aMano = resto.filter((d) => tipoPorConfirmar(d.verificacion)).length;
-	const enDuda = resto.filter((d) => d.verificacion?.estado === 'requiere_verificacion').length - aMano;
+	const formato = resto.filter((d) => !tipoPorConfirmar(d.verificacion) && formatoPorConfirmar(d.verificacion)).length;
+	const enDuda = resto.filter((d) => d.verificacion?.estado === 'requiere_verificacion').length - aMano - formato;
 	const sinProcesar = documentosSinProcesar(documentos).length;
 	return [
 		repetidos ? `${repetidos} con tipo documental repetido` : '',
 		dudosas ? `${dudosas} con clasificación dudosa` : '',
 		sinTipo ? `${sinTipo} sin tipo documental` : '',
 		aMano ? `${aMano} con tipo documental elegido a mano` : '',
+		formato ? `${formato} con formato distinto al de los ejemplos de su tipo` : '',
 		enDuda ? `${enDuda} en duda` : '',
 		sinLeer ? `${sinLeer} que no se ${sinLeer === 1 ? 'pudo' : 'pudieron'} leer` : '',
 		sinProcesar ? `${sinProcesar} sin procesar` : ''
@@ -474,8 +495,13 @@ export function textoDeDescarte(d: Pick<DocumentoDescartado, 'descarte'>): { por
 	return { porque, quien };
 }
 
+/** Lo que se agrega al aviso de un documento que se acaba de leer si su formato no coincidió con los ejemplos de su tipo (NEX-677); `''` si no es el caso. */
+export function avisoTrasLeer(formato: unknown): string {
+	return leerFormato(formato)?.estado === 'distinto' ? ' Queda «En duda»: su formato no coincide con los ejemplos de referencia; confirma en Detalle que sí es de ese tipo.' : '';
+}
+
 /** El aviso verde tras volver a procesar un documento (`clasificacion` y `extraccion` como los devuelve nexus_back). */
-export function avisoDeReproceso(nombre: string, r: { clasificacion?: { estado?: string; motivo?: string | null; tipo?: { nombre?: string | null } | null } | null; extraccion?: { estado?: string } | null }): { titulo: string; cuerpo: string; bien: boolean } {
+export function avisoDeReproceso(nombre: string, r: { clasificacion?: { estado?: string; motivo?: string | null; tipo?: { nombre?: string | null } | null } | null; extraccion?: { estado?: string; formato?: unknown } | null }): { titulo: string; cuerpo: string; bien: boolean } {
 	const tipo = r.clasificacion?.tipo?.nombre;
 	// NEX-664: ni siquiera se pudo clasificar (un archivo dañado, con contraseña, o el servicio no contestó). No es lo mismo que «no es de ningún tipo».
 	if (r.clasificacion?.estado === 'no_clasificado') {
@@ -484,7 +510,7 @@ export function avisoDeReproceso(nombre: string, r: { clasificacion?: { estado?:
 	}
 	switch (r.extraccion?.estado) {
 		case 'extraido':
-			return { titulo: 'Documento procesado', cuerpo: `«${nombre}» se volvió a procesar${tipo ? ` como «${tipo}»` : ''} y ya tiene sus datos.`, bien: true };
+			return { titulo: 'Documento procesado', cuerpo: `«${nombre}» se volvió a procesar${tipo ? ` como «${tipo}»` : ''} y ya tiene sus datos.${avisoTrasLeer(r.extraccion.formato)}`, bien: true };
 		case 'no_reconocido':
 			return { titulo: 'Procesado, sin datos reconocidos', cuerpo: `«${nombre}» se volvió a procesar, pero no se reconocieron sus campos. Puedes reemplazar el archivo o descartarlo.`, bien: false };
 		case 'sin_tipo':
@@ -680,8 +706,8 @@ export const OPCIONES_ORDEN_DOCUMENTOS: { valor: OrdenDocumentos; etiqueta: stri
  */
 function urgencia(v: VerificacionDeDocumento | null | undefined, pide: boolean): [number, number] {
 	if (v?.estado === 'no_se_pudo_leer') return [0, 0];
-	// Confirmar el tipo elegido a mano (NEX-676) cuenta como una cosa más por revisar.
-	if (pide || v?.estado === 'requiere_verificacion') return [1, v?.estado === 'requiere_verificacion' ? -(v.pendientes + (tipoPorConfirmar(v) ? 1 : 0)) : 0];
+	// Confirmar el tipo (elegido a mano, NEX-676, o con formato distinto, NEX-677) cuenta como una cosa más por revisar.
+	if (pide || v?.estado === 'requiere_verificacion') return [1, v?.estado === 'requiere_verificacion' ? -(v.pendientes + (faltaConfirmarTipo(v) ? 1 : 0)) : 0];
 	switch (v?.estado) {
 		case 'verificado':
 		case 'verificado_sin_solicitud':

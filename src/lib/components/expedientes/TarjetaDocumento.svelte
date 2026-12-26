@@ -47,9 +47,10 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 
 	import EstadoDeDocumento from '$lib/components/expedientes/EstadoDeDocumento.svelte';
+	import FormatoDeDocumento from '$lib/components/expedientes/FormatoDeDocumento.svelte';
 	import VeredictoDeDocumento from '$lib/components/expedientes/VeredictoDeDocumento.svelte';
 	import ArchivoIlustracion from '$lib/components/icons/ArchivoIlustracion.svelte';
-	import { ayudaSinClasificar, fechaCorta, formatearTamano, formatoDe, sinTipoPorResolver, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
+	import { ayudaSinClasificar, fechaCorta, formatearTamano, formatoDe, formatoPorConfirmar, sinTipoPorResolver, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 	import { porcentaje } from '$lib/expedientes/clasificador';
 	import type { VeredictoParaVer } from '$lib/expedientes/veredicto';
 
@@ -61,6 +62,7 @@
 		sinProcesar = false,
 		veredicto = null,
 		reservarVeredicto = false,
+		reservarFormato = false,
 		reservarTipoRepetido = false,
 		reservarDuplicado = false,
 		quitando = false,
@@ -81,6 +83,8 @@
 		veredicto?: VeredictoParaVer | null;
 		/** Otra tarjeta a la vista lleva veredicto: si esta no, deja su renglón vacío. */
 		reservarVeredicto?: boolean;
+		/** Lo mismo con «Formato verificado» (o distinto, o sin verificar; NEX-677): un documento leído antes de que se comparara no lo dice. */
+		reservarFormato?: boolean;
 		/** Otra tarjeta a la vista lleva «Tipo documental repetido»: si esta no, deja su renglón vacío, para que todas queden alineadas. */
 		reservarTipoRepetido?: boolean;
 		/** Lo mismo con «Duplicado». */
@@ -157,6 +161,12 @@
 		<p class="flex h-5 min-w-0 items-center" data-testid="documento-verificacion" data-estado={documento.verificacion?.estado ?? (sinProcesar ? 'sin_procesar' : 'sin_datos')}>
 			<EstadoDeDocumento verificacion={documento.verificacion} tipoRepetido={tipoRepetido ? (tipo?.nombre ?? '') : null} clasificacionDudosa={documento.clasificacion?.dudosa ? documento.clasificacion : null} sinTipo={sinTipoPorResolver(documento)} motivoSinTipo={documento.clasificacion?.motivo ?? null} {sinProcesar} sinRaya recortar />
 		</p>
+		<!-- Si su formato coincide con los ejemplos de referencia de su tipo (NEX-677). -->
+		{#if documento.verificacion?.formato}
+			<p class="flex h-4 min-w-0 items-center"><FormatoDeDocumento formato={documento.verificacion.formato} tipo={tipo?.nombre} confirmado={!formatoPorConfirmar(documento.verificacion)} /></p>
+		{:else if reservarFormato}
+			<div class="h-4" aria-hidden="true"></div>
+		{/if}
 		<!-- Su veredicto (NEX-678), solo si alguna tarjeta a la vista lo lleva; la que no, deja su renglón vacío. -->
 		{#if veredicto}
 			<p class="flex h-5 min-w-0 items-center"><VeredictoDeDocumento {veredicto} conRotulo recortar /></p>

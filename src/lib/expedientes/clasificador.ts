@@ -10,6 +10,8 @@
  * Es lógica PURA (sin Svelte ni red) para poder probarla sola.
  */
 
+import { etiquetaDeFormato, leerFormato, type FormatoLeido } from '$lib/documentos/formatoDelDocumento';
+
 /** La confianza como se dice en pantalla: «92.5%», «68%». Sin ceros de relleno y con hasta dos decimales. */
 export function porcentaje(valor: number): string {
 	return `${Number(valor.toFixed(2))}%`;
@@ -73,6 +75,8 @@ export function leerClasificacion(valor: unknown): ClasificacionDeSubida | null 
 export type ExtraccionDeSubida = {
 	/** `extraido`, `no_reconocido` (Document AI no reconoció los campos), `sin_tipo` (no hay tipo con qué extraer), `sin_procesador` (el tipo está a medias), `error` o `no_extraido` (tardó demasiado o no se pudo guardar). */
 	estado: 'extraido' | 'no_reconocido' | 'sin_tipo' | 'tipo_no_activo' | 'sin_procesador' | 'error' | 'no_extraido';
+	/** Si su formato coincide con los ejemplos de referencia de su tipo (NEX-677). `null` si no se comparó nada o con un servidor anterior. */
+	formato: FormatoLeido | null;
 };
 
 const ESTADOS_DE_EXTRACCION: readonly string[] = ['extraido', 'no_reconocido', 'sin_tipo', 'tipo_no_activo', 'sin_procesador', 'error', 'no_extraido'];
@@ -80,15 +84,20 @@ const ESTADOS_DE_EXTRACCION: readonly string[] = ['extraido', 'no_reconocido', '
 /** Lee `extraccion` de la respuesta sin fiarse de su forma: un servidor más viejo (sin extracción) o algo raro dan `null` y la pantalla no dice nada. */
 export function leerExtraccion(valor: unknown): ExtraccionDeSubida | null {
 	if (typeof valor !== 'object' || valor === null) return null;
-	const estado = (valor as Record<string, unknown>).estado;
-	return typeof estado === 'string' && ESTADOS_DE_EXTRACCION.includes(estado) ? { estado: estado as ExtraccionDeSubida['estado'] } : null;
+	const { estado, formato } = valor as Record<string, unknown>;
+	return typeof estado === 'string' && ESTADOS_DE_EXTRACCION.includes(estado) ? { estado: estado as ExtraccionDeSubida['estado'], formato: leerFormato(formato) } : null;
 }
 
 /** La línea bajo la de la clasificación. `sin_tipo` no dice nada (ya lo dijo la clasificación): `null`. */
 export function lineaDeExtraccion(e: ExtraccionDeSubida): LineaDeClasificacion | null {
 	switch (e.estado) {
 		case 'extraido':
-			return { tono: 'bien', texto: 'Datos extraídos.' };
+			// NEX-677: si no tiene la forma de su tipo, los datos están pero el documento queda «En duda».
+			if (e.formato?.estado === 'distinto') {
+				const cuanto = e.formato.coincidencia !== null && e.formato.umbral !== null ? ` (${e.formato.coincidencia} % y el mínimo es ${e.formato.umbral} %)` : '';
+				return { tono: 'aviso', texto: `Datos extraídos, pero queda «En duda»: su formato no coincide con los ejemplos de referencia de su tipo${cuanto}. Confirma en su Detalle que sí es.` };
+			}
+			return { tono: 'bien', texto: `Datos extraídos.${e.formato ? ` ${etiquetaDeFormato(e.formato)}.` : ''}` };
 		case 'no_reconocido':
 			return { tono: 'aviso', texto: 'Se intentó extraer sus datos, pero Biblioratum no reconoció los campos del tipo.' };
 		case 'tipo_no_activo':

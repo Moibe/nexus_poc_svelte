@@ -28,6 +28,7 @@ import {
 	tiposDocumentales
 } from './configuracion.svelte';
 import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
+import { leerFormato } from '$lib/documentos/formatoDelDocumento';
 import type { ResultadoIne } from '$lib/types/ine';
 import { anotarEstado, type EventoDeEstado } from './historialEstados';
 import { avisarSiTermino } from './avisosWebhook';
@@ -738,6 +739,9 @@ export function etiquetaDe(documento: DocumentoEnPipeline): {
 	tono: 'ok' | 'error' | 'proceso';
 } {
 	const base = ETIQUETA_ESTADO[documento.estado];
+	// NEX-677: sus datos están, pero no tiene la forma de su tipo: no es un «Listo». El estado sigue siendo `procesado` (el pipeline sí terminó, y es lo que
+	// se le avisa al cliente); en «Archivos procesados» el documento queda «En duda».
+	if (documento.estado === 'procesado' && leerFormato(documento.resultado?._metadata?.formato)?.estado === 'distinto') return { texto: 'En duda: formato distinto', tono: 'error' };
 	const tipo = documento.tipoDetectado;
 	if (!tipo) return base;
 	if (documento.estado === 'clasificado') return { ...base, texto: `Clasificado: ${tipo}` };

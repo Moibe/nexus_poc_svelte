@@ -13,9 +13,10 @@
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 
 	import EstadoDeDocumento from '$lib/components/expedientes/EstadoDeDocumento.svelte';
+	import FormatoDeDocumento from '$lib/components/expedientes/FormatoDeDocumento.svelte';
 	import VeredictoDeDocumento from '$lib/components/expedientes/VeredictoDeDocumento.svelte';
 	import { porcentaje } from '$lib/expedientes/clasificador';
-	import { ayudaSinClasificar, fechaCorta, formatearTamano, formatoDe, sinTipoPorResolver, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
+	import { ayudaSinClasificar, fechaCorta, formatearTamano, formatoDe, formatoPorConfirmar, sinTipoPorResolver, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 	import type { VeredictoParaVer } from '$lib/expedientes/veredicto';
 
 	let {
@@ -112,6 +113,8 @@
 					<!-- El estado del documento (HU 1 de HITL, NEX-618): Procesado, En duda, No se pudo leer o Revisado; una raya si nunca se intentó extraer. -->
 					<td class="py-2.5 pr-4" data-testid="documento-verificacion" data-estado={documento.verificacion?.estado ?? (sinProcesar.has(documento.id) ? 'sin_procesar' : 'sin_datos')}>
 						<EstadoDeDocumento verificacion={documento.verificacion} tipoRepetido={tipoRepetido ? (tipo?.nombre ?? '') : null} clasificacionDudosa={documento.clasificacion?.dudosa ? documento.clasificacion : null} sinTipo={sinTipoPorResolver(documento)} motivoSinTipo={documento.clasificacion?.motivo ?? null} sinProcesar={sinProcesar.has(documento.id)} />
+						<!-- NEX-677: si su formato coincide con los ejemplos de referencia de su tipo. -->
+						{#if documento.verificacion?.formato}<div class="mt-0.5"><FormatoDeDocumento formato={documento.verificacion.formato} tipo={tipo?.nombre} confirmado={!formatoPorConfirmar(documento.verificacion)} /></div>{/if}
 					</td>
 					{#if conVeredicto}
 						<!-- Su veredicto (NEX-678); una raya si su tipo documental no se verifica al cargar. -->

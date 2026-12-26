@@ -1020,10 +1020,13 @@ export type TipoDocumentalGuardado = {
 	 *  FIJARLA en cada extracción: la default de Google cambia sin aviso y la
 	 *  reproducibilidad ya nos mordió una vez. */
 	procesadorVersion: string;
-	/** El interruptor "Ejemplo documental" del menú de la tarjeta. Todavía no
-	 *  hace nada más que recordarse: no hay ejemplo que adjuntar ni a dónde
-	 *  mandarlo. Se persiste para que el interruptor no mienta al reabrir. */
+	/**
+	 * El interruptor «Ejemplo documental» del menú de la tarjeta. Desde el 2026-12-25 (NEX-677) hace algo: encendido, y con al menos un documento de ejemplo, el
+	 * FORMATO de cada documento que se lee con este tipo se compara con los ejemplos (lo hace nexus_back). Antes solo se recordaba.
+	 */
 	ejemploDocumental: boolean;
+	/** Cuánto tiene que coincidir ese formato para darlo por bueno, entero de 1 a 100 (NEX-677). Se cambia también con el tipo activo; aplica a lo que se lea después. */
+	umbralFormato: number;
 	/**
 	 * «Admite varios por expediente» (HU 4 de HITL, NEX-621, 2026-12-14): apagado (lo de siempre), un expediente con dos o más documentos de este tipo
 	 * tiene un «tipo documental repetido» y los procesos que lo usan no se ejecutan hasta elegir cuál se usa. Encendido, varios no es una duda: el proceso
@@ -1081,6 +1084,9 @@ export type TipoDocumentalGuardado = {
 	 */
 	recortesPorDocumento: Record<string, Record<string, EjemploGuardado>>;
 };
+
+/** La coincidencia mínima de formato de fábrica: la misma `UMBRAL_FORMATO` de nexus_back (`servicios/tipos_documentales_comun.py`). */
+export const UMBRAL_FORMATO = 60;
 
 /** Donde vivía la biblioteca, en el `localStorage` de cada navegador, hasta el 2026-10-15. Ya no se lee: se borra al cargar. */
 const LLAVE_BIBLIOTECA_ANTIGUA = 'nexusdoc:tipos-documentales:v1';
@@ -1297,6 +1303,7 @@ function leerTipoGuardado(crudo: unknown): TipoDocumentalGuardado | null {
 		procesadorId: typeof d.procesadorId === 'string' ? d.procesadorId : '',
 		procesadorVersion: typeof d.procesadorVersion === 'string' ? d.procesadorVersion : '',
 		ejemploDocumental: d.ejemploDocumental === true,
+		umbralFormato: Number.isInteger(d.umbralFormato) && (d.umbralFormato as number) >= 1 && (d.umbralFormato as number) <= 100 ? (d.umbralFormato as number) : UMBRAL_FORMATO,
 		admiteVarios: d.admiteVarios === true,
 		verificacionAlCargar: leerVerificacionAlCargar(d.verificacionAlCargar),
 		activadoEn: typeof d.activadoEn === 'string' ? d.activadoEn : null,
@@ -1827,6 +1834,7 @@ export function guardarTipoDocumental(): string | null {
 			procesadorId: '',
 			procesadorVersion: '',
 			ejemploDocumental: false,
+			umbralFormato: UMBRAL_FORMATO,
 			admiteVarios: false,
 			verificacionAlCargar: null,
 			activadoEn: null,
@@ -2210,13 +2218,9 @@ export function cancelarNuevaVersion(id: string): boolean {
  * (Hasta el 2026-11-06 aquí vivía `marcarCalibrado`, que cerraba la «calibración de prompts» y era lo que dejaba la tarjeta en «Activado» y al tipo
  * en condiciones de extraer. Se quitó con el paso «Calibrar»: ver `ModuloConfiguracion.svelte`.)
  *
- * El switch "Ejemplo documental" del menú `⋮` — vuelve a estar en uso desde
- * el 2026-09-03, con un significado nuevo: "estoy listo" (una marca local,
- * reversible, del usuario). Picar el texto/ícono del renglón sigue abriendo
- * la pantalla de ejemplos (`abrirCalibracion`); el switch en sí NO dispara ningún envío
- * todavía — eso es a propósito, queda pendiente de que se defina qué lo va
- * a provocar. Apagarlo NO deshace nada que se haya enviado a Document AI
- * (cuando exista ese envío): es solo la marca local la que se quita.
+ * El switch "Ejemplo documental" del menú `⋮`. Picar el texto/ícono del renglón abre la pantalla de ejemplos (`abrirCalibracion`); el switch activa o
+ * desactiva la verificación de formato (NEX-677, 2026-12-25): con él encendido, cada documento que se lea con este tipo se compara con sus ejemplos de
+ * referencia. Hasta ese día era solo una marca de «estoy listo». Apagarlo no cambia lo ya leído, y nexus_back anota quién lo movió.
  */
 export function alternarEjemploDocumental(id: string, valor: boolean) {
 	const tipo = tiposDocumentales.find((t) => t.id === id);
@@ -2230,6 +2234,14 @@ export function alternarAdmiteVarios(id: string, valor: boolean) {
 	const tipo = tiposDocumentales.find((t) => t.id === id);
 	if (!tipo) return;
 	tipo.admiteVarios = valor;
+	guardarBiblioteca();
+}
+
+/** Cuánto tiene que coincidir el formato de los documentos de un tipo con sus ejemplos (NEX-677): ver `TipoDocumentalGuardado.umbralFormato`. */
+export function ponerUmbralFormato(id: string, umbral: number) {
+	const tipo = tiposDocumentales.find((t) => t.id === id);
+	if (!tipo) return;
+	tipo.umbralFormato = umbral;
 	guardarBiblioteca();
 }
 

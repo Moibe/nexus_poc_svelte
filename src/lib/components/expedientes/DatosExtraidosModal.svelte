@@ -62,6 +62,7 @@
 	import { avisarExito } from '$lib/state/avisos.svelte';
 	import { descargarBlob, descargarPdf, sinExtension, type FilaInforme } from '$lib/documentos/descargar';
 	import {
+		avisoDeFormatoDistinto,
 		avisoDeTipoElegido,
 		construirInformeDeDatos,
 		cuantosDatosInvalidos,
@@ -74,7 +75,8 @@
 		type Campo,
 		type Datos
 	} from '$lib/expedientes/datosExtraidos';
-	import { estaRevisado, fechaCorta, textoDeVerificacion, tipoPorConfirmar, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
+	import FormatoDeDocumento from '$lib/components/expedientes/FormatoDeDocumento.svelte';
+	import { estaRevisado, faltaConfirmarTipo, fechaCorta, formatoPorConfirmar, textoDeVerificacion, tipoPorConfirmar, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 
 	/**
 	 * `contexto` es de dónde se abrió, para la migaja de arriba («Archivos procesados» por omisión) y, si viene, el expediente que sale en el informe. `detalle` es el documento
@@ -234,16 +236,23 @@
 	const textoVerificacion = $derived(textoDeVerificacion(verificacion));
 	/** NEX-676: falta confirmar el tipo documental, que eligió una persona. */
 	const faltaElTipo = $derived(tipoPorConfirmar(verificacion));
-	/** El aviso de aquí solo sale donde no está el recuadro que lo resuelve (`ResolverDuda`: dentro del expediente y para quien organiza). */
-	const avisoDeTipo = $derived(
-		faltaElTipo && !(acciones && puedeCorregir)
-			? avisoDeTipoElegido(verificacion, datos?.extraccion?.tipoDocumental.nombre ?? documento?.detalle?.tipoDocumental?.nombre)
-			: null
+	/** NEX-677: su formato no coincide con los ejemplos de su tipo y nadie ha confirmado que sí es. */
+	const faltaElFormato = $derived(formatoPorConfirmar(verificacion));
+	const nombreDelTipo = $derived(datos?.extraccion?.tipoDocumental.nombre ?? documento?.detalle?.tipoDocumental?.nombre);
+	/** Los avisos de aquí solo salen donde no está el recuadro que lo resuelve (`ResolverDuda`: dentro del expediente y para quien organiza). */
+	const avisosPorConfirmar = $derived(
+		acciones && puedeCorregir
+			? []
+			: [
+					faltaElTipo ? { id: 'tipo-a-mano', aviso: avisoDeTipoElegido(verificacion, nombreDelTipo) } : null,
+					faltaElFormato ? { id: 'formato-distinto', aviso: avisoDeFormatoDistinto(verificacion, nombreDelTipo) } : null
+				].flatMap((a) => (a?.aviso ? [{ id: a.id, ...a.aviso }] : []))
 	);
 	/** Qué da por bueno «Marcar como verificado». */
 	const ayudaDeVerificar = $derived.by(() => {
 		const revision = `${porRevisar === 1 ? '1 campo pide' : `${porRevisar} campos piden`} revisión`;
-		if (faltaElTipo) return `Da por bueno el tipo documental, que se eligió a mano${porRevisar > 0 ? `, y los datos; ${revision}` : ': quedará como «Revisado»'}`;
+		if (faltaElTipo || faltaElFormato)
+			return `Da por bueno el tipo documental, ${faltaElTipo ? 'que se eligió a mano' : 'aunque su formato no coincide con los ejemplos'}${porRevisar > 0 ? `, y los datos; ${revision}` : ': quedará como «Revisado»'}`;
 		return porRevisar > 0 ? `Da por buenos los datos; ${revision}` : 'Ningún campo pide revisión: quedará como «Revisado»';
 	});
 	async function marcarVerificado() {
@@ -327,8 +336,11 @@
 			}
 			atendidos.delete(doc.id);
 			const n = quedo.pendientes;
-			// NEX-676: puede haber vuelto solo por su tipo, elegido a mano, sin ningún campo que revisar.
-			const porQue = [n > 0 || !tipoPorConfirmar(quedo) ? `${n === 1 ? '1 campo pide' : `${n} campos piden`} revisión` : '', tipoPorConfirmar(quedo) ? 'falta confirmar su tipo documental, que se eligió a mano' : ''];
+			// NEX-676 y NEX-677: puede haber vuelto solo por su tipo (elegido a mano, o con formato distinto), sin ningún campo que revisar.
+			const porQue = [
+				n > 0 || !faltaConfirmarTipo(quedo) ? `${n === 1 ? '1 campo pide' : `${n} campos piden`} revisión` : '',
+				faltaConfirmarTipo(quedo) ? `falta confirmar su tipo documental, ${tipoPorConfirmar(quedo) ? 'que se eligió a mano' : 'porque su formato no coincide con los ejemplos'}` : ''
+			];
 			avisarExito(
 				'Documento reabierto',
 				quedo.estado === 'requiere_verificacion'
@@ -486,6 +498,10 @@
 									<TriangleAlert class="size-3 shrink-0" aria-hidden="true" />{cuantosDatosInvalidos(invalidos).toLowerCase()}
 								</span>
 							{/if}
+							{#if verificacion?.formato}
+								<!-- NEX-677: si su formato coincide con los ejemplos de referencia de su tipo. -->
+								· <span class="inline-flex align-middle"><FormatoDeDocumento formato={verificacion.formato} tipo={nombreDelTipo} confirmado={!faltaElFormato} /></span>
+							{/if}
 							{#if datos.extraccion.totalCorridas > 1}· procesado {datos.extraccion.totalCorridas} veces{/if}
 						{:else if datos?.clasificacion?.tipoDocumental}
 							Clasificado como {datos.clasificacion.tipoDocumental.nombre}, sin datos extraídos todavía
@@ -500,20 +516,20 @@
 				<div class="max-h-[40%] shrink-0 overflow-y-auto pb-3" data-testid="datos-acciones">{@render acciones(documento)}</div>
 			{/if}
 
-			{#if avisoDeTipo && datos}
-				<!-- NEX-676: por qué está «En duda» aunque sus campos vengan bien, donde no sale el recuadro que lo resuelve. Con los datos ya leídos, para que
+			{#each datos ? avisosPorConfirmar : [] as aviso, i (aviso.id)}
+				<!-- NEX-676 y NEX-677: por qué está «En duda» aunque sus campos vengan bien, donde no sale el recuadro que lo resuelve. Con los datos ya leídos, para que
 				     salga entero de una vez: qué hacer depende de si hay campos que revisar. -->
-				<div class="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-950/40" data-testid="aviso-tipo-a-mano">
+				<div class="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-950/40" data-testid="aviso-{aviso.id}">
 					<p class="flex items-center gap-1.5 text-sm font-medium text-amber-900 dark:text-amber-100">
 						<CircleAlert class="size-4 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
-						{avisoDeTipo.titulo}
+						{aviso.titulo}
 					</p>
 					<p class="mt-0.5 text-xs text-amber-800 dark:text-amber-200">
-						{avisoDeTipo.texto}
-						{#if conRevisar}Si es correcto, usa «Marcar como verificado» en «Revisar campos»; si no, elígele otro tipo en el Detalle de su expediente.{/if}
+						{aviso.texto}
+						{#if conRevisar && i === avisosPorConfirmar.length - 1}Si es correcto, usa «Marcar como verificado» en «Revisar campos»; si no, elígele otro tipo en el Detalle de su expediente.{/if}
 					</p>
 				</div>
-			{/if}
+			{/each}
 
 			<!-- Dos pestañas: el PDF (lo que diría el informe) y el JSON. Sin datos no hay nada que cambiar. -->
 			{#if datos}

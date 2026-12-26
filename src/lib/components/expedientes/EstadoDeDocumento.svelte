@@ -4,7 +4,7 @@
 	 * «No se pudo leer» o «Revisado», con su ayuda al pasar el cursor (cuántos campos, quién y cuándo, el motivo). Sale igual en la lista y en el
 	 * mosaico. Un documento que nunca se intentó extraer dice «Sin procesar» si de los demás de su expediente sí se intentó algo (`sinProcesar`, NEX-665); si no
 	 * se ha procesado ninguno no hay estado: una raya en la lista y nada en la tarjeta (`sinRaya`). «En duda» sin número es que no le falta ningún campo: lo que
-	 * hay que confirmar es su tipo documental, que se eligió a mano (NEX-676); la ayuda lo dice.
+	 * hay que confirmar es su tipo documental, que se eligió a mano (NEX-676) o cuyo formato no coincide con los ejemplos (NEX-677); la ayuda lo dice.
 	 */
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import Check from '@lucide/svelte/icons/check';

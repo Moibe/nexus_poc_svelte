@@ -486,6 +486,7 @@
 	const conTipoRepetido = $derived(visibles.some((d) => d.duplicado));
 	const conDuplicado = $derived(visibles.some((d) => conCopia.has(d.id)));
 	const conVeredicto = $derived(visibles.some((d) => veredictoDe(d) !== null));
+	const conFormato = $derived(visibles.some((d) => d.verificacion?.formato));
 </script>
 
 <svelte:head><title>Biblioratum — {expediente.nombre}</title></svelte:head>
@@ -697,6 +698,7 @@
 							sinProcesar={idsSinProcesar.has(documento.id)}
 							veredicto={veredictoDe(documento)}
 							reservarVeredicto={conVeredicto}
+							reservarFormato={conFormato}
 							reservarTipoRepetido={conTipoRepetido}
 							reservarDuplicado={conDuplicado}
 							alQuitar={data.puedeOrganizar ? () => pedirQuitar(documento) : undefined}

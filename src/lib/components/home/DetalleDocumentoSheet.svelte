@@ -20,6 +20,7 @@
 	 * misma razón: no está en el frame y el UX no la ha visto. Ver la nota en el
 	 * cuerpo, donde dice cómo devolverla.
 	 */
+	import { avisoDeFormatoLeido, leerFormato, renglonDeFormato } from '$lib/documentos/formatoDelDocumento';
 	import * as Sheet from '$lib/components/ui/sheet/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import CancelSquareIcon from '$lib/components/icons/CancelSquareIcon.svelte';
@@ -57,6 +58,9 @@
 	// Lo obligatorio que el extractor no trajo (`_metadata.campos_ausentes`): sin este aviso un campo que no salió
 	// simplemente no aparece, y nada lo distingue de uno que nadie pidió. Desde NEX-594 dice además si alguna página se leyó mal.
 	const ausentes = $derived(avisoDeAusentes(documento?.resultado?._metadata));
+	// NEX-677: si su formato coincide con los ejemplos de referencia de su tipo documental.
+	const formato = $derived(leerFormato(documento?.resultado?._metadata?.formato));
+	const formatoDistinto = $derived(avisoDeFormatoLeido(formato, documento?.tipoDetectado));
 
 	// La vista previa vivía aquí como un `$effect` de doce líneas hasta el
 	// 2026-09-10. Se movió a `$lib/hooks/usarVistaPrevia.svelte` cuando
@@ -351,6 +355,11 @@
 					{#snippet valorCalidad()}{calidad ?? '—'}{/snippet}
 					{@render dato('Calidad de la lectura', valorCalidad)}
 
+					{#if formato}
+						{#snippet valorFormato()}{renglonDeFormato(formato)}{/snippet}
+						{@render dato('Verificación de formato', valorFormato)}
+					{/if}
+
 					{#snippet valorMotor()}
 						<span class="font-mono text-xs break-all">
 							{documento.resultado?._metadata?.engine_version ?? 'sin fijar'}
@@ -377,6 +386,13 @@
 								{documento.resultado._metadata.motivo ??
 									'Biblioratum no encontró campos en este documento.'}
 							</p>
+						</div>
+					{/if}
+
+					{#if formatoDistinto}
+						<div class="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-3" data-testid="aviso-formato-distinto">
+							<p class="text-sm font-medium text-amber-800">{formatoDistinto.titulo}</p>
+							<p class="mt-1 text-xs text-amber-700">{formatoDistinto.texto}</p>
 						</div>
 					{/if}
 

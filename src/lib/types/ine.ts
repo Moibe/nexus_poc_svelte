@@ -11,6 +11,8 @@
  * objetos se manden a guardar a SQL Server.
  */
 
+import type { FormatoLeido } from '$lib/documentos/formatoDelDocumento';
+
 /** Caja normalizada 0-1 sobre el ancho/alto de la página: se puede pasar a CSS
  *  multiplicando por 100 y poniendo `%`. */
 export type Caja = {
@@ -87,6 +89,11 @@ export type MetadataExtraccion = {
 	 * extracción de antes: no se sabe.
 	 */
 	lectura?: LecturaDelDocumento;
+	/**
+	 * NEX-677 (2026-12-25): si su formato coincide con los ejemplos de referencia de su tipo documental. AUSENTE = no se comparó (un servidor anterior, o una
+	 * extracción que no se guarda con ningún documento).
+	 */
+	formato?: FormatoLeido;
 };
 
 export type PaginaPocoLegible = {

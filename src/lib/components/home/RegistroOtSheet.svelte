@@ -35,6 +35,7 @@
 	 * `/ia/extraer`. Por eso aquí no hay una sola lista de campos escrita a
 	 * mano: se pinta lo que venga.
 	 */
+	import { avisoDeFormatoLeido, leerFormato, renglonDeFormato } from '$lib/documentos/formatoDelDocumento';
 	import * as Sheet from '$lib/components/ui/sheet/index.js';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import CancelSquareIcon from '$lib/components/icons/CancelSquareIcon.svelte';
@@ -129,6 +130,9 @@
 	const calidad = $derived(calidadDe(confianza));
 	// Lo obligatorio que el extractor no trajo (`_metadata.campos_ausentes`) y, desde NEX-594, si alguna página se leyó mal.
 	const ausentes = $derived(avisoDeAusentes(documento?.resultado?._metadata));
+	// NEX-677: si su formato coincide con los ejemplos de referencia de su tipo documental.
+	const formato = $derived(leerFormato(documento?.resultado?._metadata?.formato));
+	const formatoDistinto = $derived(avisoDeFormatoLeido(formato, documento?.tipoDetectado));
 
 	// El número de página solo se muestra si el documento tiene más de una: en
 	// uno de una sola página, "Página 1" en cada campo es ruido puro.
@@ -360,6 +364,11 @@
 					{/snippet}
 					{@render dato('Nivel de confianza obtenida', valorConfianza)}
 
+					{#if formato}
+						{#snippet valorFormato()}{renglonDeFormato(formato)}{/snippet}
+						{@render dato('Verificación de formato', valorFormato)}
+					{/if}
+
 					<h3 class="mt-6 mb-2 text-base font-medium text-foreground">
 						Campos extraídos
 						{#if campos.length > 0}
@@ -381,6 +390,12 @@
 							documento.resultado._metadata.motivo ??
 								'Biblioratum no encontró campos en este documento.'
 						)}
+					{/if}
+
+					{#if formatoDistinto}
+						<div data-testid="aviso-formato-distinto">
+							{@render aviso('ambar', formatoDistinto.titulo, formatoDistinto.texto)}
+						</div>
 					{/if}
 
 					{#if ausentes}

@@ -11,10 +11,12 @@
  * Sin dependencias de Svelte (solo `expedientes.ts` y `types/ine.ts`, ambos puros) para poder probarlo suelto con `node --experimental-strip-types`.
  */
 import type { Informe } from '$lib/documentos/descargar';
+import { renglonDeFormato, textoDeFormato } from '$lib/documentos/formatoDelDocumento';
 import {
 	fechaCorta,
 	formatearTamano,
 	formatoDe,
+	formatoPorConfirmar,
 	motivoDeEstado,
 	textoDeTipoElegido,
 	tipoPorConfirmar,
@@ -275,6 +277,21 @@ export function avisoDeTipoElegido(v: VerificacionDeDocumento | null | undefined
 }
 
 /**
+ * El aviso de un documento cuyo formato no coincide con los ejemplos de referencia de su tipo (NEX-677), o `null` si no es el caso: cuánto se parece, en qué no,
+ * y si alguien ya confirmó que sí es de ese tipo.
+ */
+export function avisoDeFormatoDistinto(v: VerificacionDeDocumento | null | undefined, tipo: string | null | undefined): { titulo: string; texto: string } | null {
+	const f = v?.formato;
+	if (f?.estado !== 'distinto') return null;
+	const cierre = f.confirmadoEn
+		? `${f.confirmadoPorNombre ?? 'Una persona'} confirmó el ${fechaCorta(f.confirmadoEn)} que sí es de ese tipo.`
+		: formatoPorConfirmar(v)
+			? 'Puede ser otro documento con los mismos datos: falta que alguien confirme que sí es de ese tipo.'
+			: 'El documento ya se marcó como revisado.';
+	return { titulo: 'Formato distinto al de los ejemplos', texto: `${textoDeFormato(f, tipo)} ${cierre}` };
+}
+
+/**
  * El motivo de una extracción fallida, para decírselo a la persona; `null` si no hay nada que valga la pena decir. Hasta el 2026-11-07 el servidor guardaba
  * el texto CRUDO de la excepción («Document AI respondió 400: …», con lo que contestó Google): eso no se enseña (Moibe: Document AI debe ser transparente para el
  * cliente final), así que un motivo que nombre al proveedor o traiga un código HTTP se calla; el servidor ya solo guarda el texto para la persona. El genérico
@@ -366,6 +383,9 @@ export function construirInformeDeDatos(documento: DocumentoDeExpediente, datos:
 	if (sinTrasladar) avisos.push(sinTrasladar);
 	const aMano = avisoDeTipoElegido(datos.verificacion, tipo);
 	if (aMano) avisos.push(aMano);
+	const formato = datos.verificacion?.formato ?? null;
+	const distinto = avisoDeFormatoDistinto(datos.verificacion, tipo);
+	if (distinto) avisos.push(distinto);
 	// NEX-675: la confianza de la lectura y lo posible del dato son dos cosas; el informe lo dice cuando no coinciden.
 	const invalidos = datosInvalidos(campos);
 	if (invalidos > 0) {
@@ -407,6 +427,8 @@ export function construirInformeDeDatos(documento: DocumentoDeExpediente, datos:
 					{ etiqueta: 'Fecha y hora de ejecución', valor: fechaHoraDe(e?.terminadaEn) },
 					{ etiqueta: 'Nivel de confianza obtenida', valor: confianza === null ? '—' : `${confianza.toFixed(2)} %` },
 					{ etiqueta: 'Calidad de la lectura', valor: calidad ?? '—' },
+					// NEX-677: solo si se leyó cuando ya se comparaba con los ejemplos de su tipo.
+					...(formato ? [{ etiqueta: 'Verificación de formato', valor: renglonDeFormato(formato) }] : []),
 					{ etiqueta: 'Revisión del tipo documental', valor: e?.tipoDocumental.revision != null ? String(e.tipoDocumental.revision) : '—' },
 					{ etiqueta: 'Veces procesado', valor: e ? String(e.totalCorridas) : '0' }
 				]
