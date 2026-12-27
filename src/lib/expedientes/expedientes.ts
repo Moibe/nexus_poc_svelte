@@ -131,8 +131,8 @@ export type ClasificacionDeDocumento = {
 	dudosa: boolean;
 	/**
 	 * Por qué quedó sin tipo aunque el clasificador reconoció uno (desde el 2026-12-21): el archivo parece una hoja que solo transcribe los datos de ese
-	 * tipo (el PDF del «Registro de OT» de un pasaporte, por ejemplo), no el documento mismo. El tipo reconocido va primero en `alternativas`. `null`, o
-	 * ausente con un servidor anterior, en todos los demás casos.
+	 * tipo (el PDF del «Registro de OT» de un pasaporte, por ejemplo), no el documento mismo; o él mismo dice que es una muestra o una prueba, o que no tiene
+	 * validez (2026-12-27). El tipo reconocido va primero en `alternativas`. `null`, o ausente con un servidor anterior, en todos los demás casos.
 	 */
 	motivo?: string | null;
 };
@@ -514,7 +514,7 @@ export function avisoDeReproceso(nombre: string, r: { clasificacion?: { estado?:
 		case 'no_reconocido':
 			return { titulo: 'Procesado, sin datos reconocidos', cuerpo: `«${nombre}» se volvió a procesar, pero no se reconocieron sus campos. Puedes reemplazar el archivo o descartarlo.`, bien: false };
 		case 'sin_tipo':
-			// 2026-12-21: el clasificador reconoció un tipo, pero el archivo parece una hoja que solo transcribe sus datos.
+			// 2026-12-21: el clasificador reconoció un tipo, pero no se tomó: el motivo dice por qué.
 			if (r.clasificacion?.motivo?.trim())
 				return { titulo: 'Sigue sin tipo documental', cuerpo: `«${nombre}» se volvió a clasificar y quedó sin tipo: ${enMedioDeFrase(r.clasificacion.motivo)}. Si sí es el documento, elígele el tipo.`, bien: false };
 			return { titulo: 'Sigue sin tipo documental', cuerpo: `«${nombre}» se volvió a clasificar y no corresponde a ninguno de los tipos documentales activos de tu organización.`, bien: false };

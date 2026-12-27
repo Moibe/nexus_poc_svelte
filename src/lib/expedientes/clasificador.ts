@@ -42,8 +42,8 @@ export type ClasificacionDeSubida = {
 	confianza: number | null;
 	/**
 	 * En `no_clasificado`: por qué no se pudo leer (dañado, con contraseña, tardó demasiado…; NEX-664). En `sin_tipo` (desde el 2026-12-21): por qué no se
-	 * tomó el tipo que el clasificador sí reconoció, porque el archivo parece una hoja que solo transcribe sus datos. `null` en los demás casos o con un
-	 * servidor anterior.
+	 * tomó el tipo que el clasificador sí reconoció: el archivo parece una hoja que solo transcribe sus datos, o dice de sí mismo que es una muestra o una
+	 * prueba (2026-12-27). `null` en los demás casos o con un servidor anterior.
 	 */
 	motivo?: string | null;
 };
@@ -125,7 +125,7 @@ export function lineaDeClasificacion(c: ClasificacionDeSubida): LineaDeClasifica
 			return { tono: 'bien', texto: `Clasificado como «${tipo}»${con}.` };
 		}
 		case 'sin_tipo':
-			// 2026-12-21: reconoció un tipo, pero el archivo parece una hoja que solo transcribe sus datos (el «Registro de OT» de un pasaporte, por ejemplo).
+			// 2026-12-21: reconoció un tipo, pero el archivo parece una hoja que solo transcribe sus datos, o dice que es una muestra o una prueba.
 			if (c.motivo) return { tono: 'aviso', texto: `${c.motivo.replace(/[.\s]+$/, '')}. Quedó sin tipo documental: si sí es el documento, elígele el tipo en su Detalle.` };
 			return { tono: 'neutro', texto: 'El clasificador no lo reconoció como ninguno de los tipos documentales.' };
 		case 'sin_clasificador':

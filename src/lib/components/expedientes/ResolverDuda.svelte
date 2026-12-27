@@ -105,8 +105,9 @@
 	/** Los demás tipos activos (sin el que ya tiene), para «Otro tipo». */
 	const otrosTipos = $derived(tipos.filter((t) => t.id !== tipoActual?.id));
 	/**
-	 * Sin tipo aunque el clasificador SÍ reconoció uno (2026-12-21): se tomó por una hoja que solo transcribe sus datos (`clasificacion.motivo`) y ese
-	 * tipo va primero en `alternativas`. Si sigue activo, se ofrece de un clic por si era el documento de verdad.
+	 * Sin tipo aunque el clasificador SÍ reconoció uno: se tomó por una hoja que solo transcribe sus datos (2026-12-21), o el propio archivo dice que es una
+	 * muestra o una prueba (2026-12-27). Lo dice `clasificacion.motivo`, y ese tipo va primero en `alternativas`. Si sigue activo, se ofrece de un clic por si
+	 * era el documento de verdad.
 	 */
 	const reconocido = $derived(
 		!tipoActual && clasificacion?.motivo ? (tipos.find((t) => t.id === clasificacion.alternativas[0]?.id) ?? null) : null
@@ -411,7 +412,7 @@
 				{/if}
 			</p>
 			{#if !generico?.aceptado && reconocido}
-				<!-- 2026-12-21: el clasificador sí lo reconoció, pero se tomó por una hoja que solo transcribe sus datos. Si se equivocó, un clic lo corrige. -->
+				<!-- 2026-12-21: el clasificador sí lo reconoció, pero no se tomó ese tipo por el motivo de arriba. Si fue un error, un clic lo corrige. -->
 				<div class="mt-2 flex flex-wrap items-center gap-2" data-testid="sin-tipo-reconocido">
 					<span class="text-xs text-amber-900 dark:text-amber-100">¿Sí es el documento?</span>
 					<Button size="sm" variant="outline" class="h-7 bg-card px-3" disabled={ocupado !== null} onclick={() => elegirTipo(reconocido)} data-testid="es-el-reconocido" data-tipo-id={reconocido.id}>

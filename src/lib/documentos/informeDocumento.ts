@@ -91,7 +91,7 @@ function avisosDe(documento: DocumentoEnPipeline): AvisoInforme[] {
 	const ausentes = avisoDeAusentes(documento.resultado?._metadata);
 	if (ausentes) lista.push(ausentes);
 	if (documento.estado === 'no_configurado') {
-		// 2026-12-21: sin tipo aunque el clasificador reconoció uno, porque parece una hoja que solo transcribe sus datos.
+		// 2026-12-21: sin tipo aunque el clasificador reconoció uno, con su motivo: parece una hoja que solo transcribe sus datos, o dice que es una muestra.
 		lista.push(
 			documento.motivoSinTipo
 				? { titulo: 'Sin tipo documental', texto: `${documento.motivoSinTipo} No se le extrajo ningún dato.` }

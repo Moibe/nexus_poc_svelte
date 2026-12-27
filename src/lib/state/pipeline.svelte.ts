@@ -76,8 +76,9 @@ export type DocumentoEnPipeline = {
 	tipoDetectado: string | null;
 	/** Por qué quedó sin tipo aunque el clasificador sí reconoció uno (2026-12-21): el
 	 *  archivo parece una hoja que solo transcribe sus datos (el PDF del «Registro de
-	 *  OT» de un pasaporte, por ejemplo). Lo manda el servidor como `motivo`; se dice
-	 *  en vez de «no configurado», que ahí no es lo que pasó. */
+	 *  OT» de un pasaporte, por ejemplo), o él mismo dice que es una muestra o una prueba
+	 *  (2026-12-27). Lo manda el servidor como `motivo`; se dice en vez de «no
+	 *  configurado», que ahí no es lo que pasó. */
 	motivoSinTipo?: string | null;
 	/** Lo que el archivo dice de sí mismo: cuándo se creó, cuándo se modificó y con qué programa (NEX-681). Lo manda el servidor al clasificarlo, así que
 	 *  también lo tiene un documento que quedó sin tipo. `null`: no se pudieron leer; `undefined`: aún no se clasifica, o es un servidor anterior. */
