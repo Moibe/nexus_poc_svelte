@@ -16,6 +16,8 @@
  * saber qué es un documento.
  */
 import { formatearTamano } from '$lib/state/bandeja.svelte';
+import { avisoDeFormatoLeido, leerFormato, renglonDeFormato } from './formatoDelDocumento';
+import { seccionDeMetadatos } from './metadatosDeArchivo';
 import { etiquetaDe, type DocumentoEnPipeline } from '$lib/state/pipeline.svelte';
 import { avisoDeAusentes, calidadDe, camposDe, type CampoExtraido } from '$lib/types/ine';
 import type { AvisoInforme, Informe, SeccionInforme } from './descargar';
@@ -84,10 +86,12 @@ function avisosDe(documento: DocumentoEnPipeline): AvisoInforme[] {
 				'Biblioratum no encontró campos en este documento.'
 		});
 	}
+	const formato = avisoDeFormatoLeido(leerFormato(documento.resultado?._metadata?.formato), documento.tipoDetectado);
+	if (formato) lista.push(formato);
 	const ausentes = avisoDeAusentes(documento.resultado?._metadata);
 	if (ausentes) lista.push(ausentes);
 	if (documento.estado === 'no_configurado') {
-		// 2026-12-21: sin tipo aunque el clasificador reconoció uno, porque parece una hoja que solo transcribe sus datos.
+		// 2026-12-21: sin tipo aunque el clasificador reconoció uno, con su motivo: parece una hoja que solo transcribe sus datos, o dice que es una muestra.
 		lista.push(
 			documento.motivoSinTipo
 				? { titulo: 'Sin tipo documental', texto: `${documento.motivoSinTipo} No se le extrajo ningún dato.` }
@@ -127,6 +131,7 @@ function seccionCampos(documento: DocumentoEnPipeline): SeccionInforme[] {
 export function construirInforme(documento: DocumentoEnPipeline, titulo: string): Informe {
 	const etiqueta = etiquetaDe(documento);
 	const confianza = documento.resultado?.confianza_promedio ?? null;
+	const formato = leerFormato(documento.resultado?._metadata?.formato);
 	const calidad = calidadDe(confianza);
 
 	return {
@@ -167,13 +172,15 @@ export function construirInforme(documento: DocumentoEnPipeline, titulo: string)
 						valor: confianza === null ? '—' : `${confianza.toFixed(2)} %`
 					},
 					{ etiqueta: 'Calidad de la lectura', valor: calidad ?? '—' },
+					...(formato ? [{ etiqueta: 'Verificación de formato', valor: renglonDeFormato(formato) }] : []),
 					{
 						etiqueta: 'Versión del modelo',
 						valor: documento.resultado?._metadata?.engine_version ?? 'sin fijar'
 					}
 				]
 			},
-			...seccionCampos(documento)
+			...seccionCampos(documento),
+			...seccionDeMetadatos(documento.metadatosArchivo)
 		],
 		avisos: avisosDe(documento)
 	};

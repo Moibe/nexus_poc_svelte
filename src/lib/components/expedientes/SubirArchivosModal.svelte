@@ -25,6 +25,10 @@
 	 * (`lineaDeClasificacion`), y una nota fija sobre la lista dice la regla. Clasificar nunca tumba la subida: si no se pudo, el archivo queda
 	 * subido y la fila lo dice. (Hasta el 2026-11-05 además lo metía solo a los expedientes virtuales que esperaban ese tipo; Moibe los quitó.)
 	 *
+	 * **Veredicto (2026-12-24, NEX-678).** Si el tipo documental que se reconoció se verifica al cargar, la verificación empieza sola en el servidor al terminar la
+	 * extracción: la fila dice «Verificando…» y luego su veredicto, con la causa y «Reintentar» si faltaron datos. Los demás archivos se siguen subiendo mientras, y la
+	 * ventana se puede cerrar: la verificación sigue y el veredicto se ve en el expediente.
+	 *
 	 * Mismo molde que «Nuevo expediente» (`ExpedienteModal`): modal centrado de 684 px con cabecera, título con su ícono, cuerpo y pie con
 	 * «Cancelar» y el botón principal.
 	 */
@@ -40,11 +44,13 @@
 	import FileIcon from '$lib/components/icons/FileIcon.svelte';
 	import FolderLibraryIcon from '$lib/components/icons/FolderLibraryIcon.svelte';
 	import ImageIcon from '$lib/components/icons/ImageIcon.svelte';
+	import VeredictoDeDocumento from '$lib/components/expedientes/VeredictoDeDocumento.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { formatearTamano } from '$lib/expedientes/expedientes';
 	import { huellaDe } from '$lib/expedientes/huella';
 	import { leerClasificacion, leerExtraccion, lineaDeClasificacion, lineaDeExtraccion, notaDeSubida, type ClasificacionDeSubida, type ExtraccionDeSubida } from '$lib/expedientes/clasificador';
 	import { ACEPTAR_ATRIBUTO, MAX_MB_SUBIDA, cuantosArchivos, duplicadoDe, motivoDeRechazo, textoDeDuplicado, type Huella } from '$lib/expedientes/subida';
+	import { NADA_QUE_ESPERAR, pedirVerificacion, veredictoDe, veredictoParaVer, type UltimaVerificacion } from '$lib/expedientes/veredicto';
 
 	/** `duplicado`: se marcó como repetido y NO se sube (a menos que la persona lo permita). */
 	type Estado = 'espera' | 'subiendo' | 'listo' | 'error' | 'rechazado' | 'duplicado';
@@ -64,6 +70,8 @@
 		clasificacion: ClasificacionDeSubida | null;
 		/** Lo que pasó al extraer sus datos justo después de clasificarlo (`null` si el servidor no lo dijo). */
 		extraccion: ExtraccionDeSubida | null;
+		/** Su verificación, si su tipo documental se verifica al cargar: en curso, con su veredicto, o por qué no se pudo. */
+		verificacion: { documentoId: string; procesoId: string; enCurso: boolean; ultima: UltimaVerificacion | null; falla: string | null } | null;
 	};
 
 	let {
@@ -97,6 +105,7 @@
 	const conError = $derived(filas.filter((f) => f.estado === 'error').length);
 	const rechazados = $derived(filas.filter((f) => f.estado === 'rechazado').length);
 	const duplicados = $derived(filas.filter((f) => f.estado === 'duplicado').length);
+	const verificandose = $derived(filas.filter((f) => f.verificacion?.enCurso).length);
 	/** La huella y el nombre de lo que ya estaba en el expediente. */
 	const huellasExistentes = $derived(existentes.filter((e): e is { nombre: string; sha256: string } => typeof e.sha256 === 'string' && e.sha256 !== '').map((e) => ({ nombre: e.nombre, sha256: e.sha256 })));
 	/** Cuántos van, para «Subiendo 2 de 5…». */
@@ -112,6 +121,7 @@
 			arrastrando = false;
 			revisando = 0;
 			huellasEnCurso = [];
+			porEsperar = [];
 			if (entrada) entrada.value = '';
 		});
 	});
@@ -147,7 +157,8 @@
 				duplicado: '',
 				permitirDuplicado: false,
 				clasificacion: null,
-				extraccion: null
+				extraccion: null,
+				verificacion: null
 			});
 			if (motivo) continue;
 			// La fila reactiva (la que quedó en la lista), no el objeto suelto: es la que hay que mutar cuando termine la huella.
@@ -188,6 +199,38 @@
 		reevaluar();
 	}
 
+	// ── El veredicto de lo que se subió (NEX-678) ──
+	/** Cuántas se esperan a la vez: cada una ocupa una conexión con el servidor hasta que termina, y el navegador solo abre seis. */
+	const ESPERAS_A_LA_VEZ = 2;
+	let porEsperar: { fila: Fila; esperar: boolean }[] = [];
+	let esperandoVeredicto = 0;
+
+	/** Espera la verificación que empezó sola al extraer el documento o, sin `esperar` («Reintentar»), pide una nueva. */
+	function pedirVeredicto(fila: Fila, esperar: boolean) {
+		if (!fila.verificacion) return;
+		fila.verificacion.enCurso = true;
+		fila.verificacion.falla = null;
+		porEsperar.push({ fila, esperar });
+		atenderVeredictos();
+	}
+	function atenderVeredictos() {
+		while (esperandoVeredicto < ESPERAS_A_LA_VEZ && porEsperar.length > 0) {
+			const { fila, esperar } = porEsperar.shift()!;
+			esperandoVeredicto++;
+			void pedirVerificacion(expediente.id, fila.verificacion?.documentoId ?? '', esperar).then((salida) => {
+				esperandoVeredicto--;
+				if (fila.verificacion) {
+					fila.verificacion.enCurso = false;
+					if (salida.ok) fila.verificacion.ultima = veredictoDe(salida.ejecucion);
+					// Ya no hay nada que esperar (terminó hace rato): se ve en el expediente. No es una falla.
+					else if (salida.error.codigo === NADA_QUE_ESPERAR) fila.verificacion = null;
+					else fila.verificacion.falla = salida.error.mensaje;
+				}
+				atenderVeredictos();
+			});
+		}
+	}
+
 	async function subir() {
 		if (subiendo || porSubir.length === 0) return;
 		subiendo = true;
@@ -209,6 +252,12 @@
 						fila.clasificacion = leerClasificacion(datos?.clasificacion);
 						fila.extraccion = leerExtraccion(datos?.extraccion);
 						fila.estado = 'listo';
+						const documentoId = datos?.documento?.id;
+						const procesoId = datos?.verificacionAlCargar?.procesoId;
+						if (typeof documentoId === 'string' && typeof procesoId === 'string') {
+							fila.verificacion = { documentoId, procesoId, enCurso: true, ultima: null, falla: null };
+							pedirVeredicto(fila, true);
+						}
 					} else {
 						fila.estado = 'error';
 						fila.mensaje = datos?.mensaje ?? 'No se pudo subir el archivo. Intenta de nuevo.';
@@ -226,6 +275,8 @@
 	async function cerrar() {
 		if (subiendo) return;
 		const resultado = { subidos, fallidos: conError, omitidos: duplicados };
+		// Lo que falte por verificarse sigue en el servidor y lo espera el expediente.
+		porEsperar = [];
 		open = false;
 		if (resultado.subidos > 0) await alTerminar(resultado);
 	}
@@ -243,6 +294,7 @@
 		if (pendientes > 0) partes.push(`${cuantosArchivos(pendientes)} por subir`);
 		if (duplicados > 0) partes.push(`${cuantosArchivos(duplicados)} ${duplicados === 1 ? 'duplicado' : 'duplicados'}`);
 		if (rechazados > 0) partes.push(`${cuantosArchivos(rechazados)} no ${rechazados === 1 ? 'válido' : 'válidos'}`);
+		if (verificandose > 0) partes.push(`${verificandose} verificándose…`);
 		if (revisando > 0) partes.push('revisando duplicados…');
 		return partes.join(' · ');
 	});
@@ -373,6 +425,29 @@
 											>
 												{extraccion.texto}
 											</p>
+										{/if}
+									{/if}
+									<!-- Su veredicto (NEX-678), si su tipo documental se verifica al cargar: se llena solo. -->
+									{#if fila.estado === 'listo' && fila.verificacion}
+										{@const v = fila.verificacion}
+										{@const veredicto = veredictoParaVer({ procesoId: v.procesoId, ultima: v.ultima }, { verificando: v.enCurso, falla: v.falla })}
+										{#if veredicto}
+											<div class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1" aria-live="polite" data-testid="archivo-subida-veredicto" data-veredicto={veredicto.estado}>
+												<VeredictoDeDocumento {veredicto} conRotulo />
+												{#if !v.enCurso && (v.falla || v.ultima?.caso === 'sin')}
+													<button
+														type="button"
+														class="text-xs font-medium text-primary underline-offset-2 hover:underline dark:text-blue-300"
+														data-testid="reintentar-veredicto"
+														onclick={() => pedirVeredicto(fila, false)}
+													>
+														Reintentar
+													</button>
+												{/if}
+											</div>
+											{#if !v.enCurso && (v.falla || v.ultima?.causa)}
+												<p class="mt-0.5 text-xs break-words text-amber-700 dark:text-amber-400" data-testid="archivo-subida-causa">{v.falla ?? v.ultima?.causa}</p>
+											{/if}
 										{/if}
 									{/if}
 									<!-- Un duplicado se dice en ámbar (no es un error: el archivo está bien, solo que ya está) y, si no se permitió, ofrece subirlo igual. -->

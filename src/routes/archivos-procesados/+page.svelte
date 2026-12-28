@@ -27,6 +27,7 @@
 	import AgregarAExpediente, { type ResultadoAgregar } from '$lib/components/expedientes/AgregarAExpediente.svelte';
 	import DatosExtraidosModal from '$lib/components/expedientes/DatosExtraidosModal.svelte';
 	import EstadoDeDocumento from '$lib/components/expedientes/EstadoDeDocumento.svelte';
+	import FormatoDeDocumento from '$lib/components/expedientes/FormatoDeDocumento.svelte';
 	import BarraAccionesPanel from '$lib/components/home/BarraAccionesPanel.svelte';
 	import { Checkbox } from '$lib/components/ui/checkbox/index.js';
 	import OrdenarMenu from '$lib/components/expedientes/OrdenarMenu.svelte';
@@ -40,6 +41,7 @@
 		FILTROS_DE_REVISION,
 		formatearTamano,
 		formatoDe,
+		formatoPorConfirmar,
 		motivoDeEstado,
 		normalizar,
 		requiereRevision,
@@ -104,10 +106,11 @@
 			else elegidos.delete(d.id);
 		}
 	}
-	async function alAgregar({ expediente, agregados, yaEstaban }: ResultadoAgregar) {
+	async function alAgregar({ expediente, agregados, yaEstaban, porVerificar }: ResultadoAgregar) {
 		const partes = [];
 		if (agregados) partes.push(`${agregados === 1 ? 'Se agregó 1 documento' : `Se agregaron ${agregados} documentos`} a «${expediente.nombre}».`);
 		if (yaEstaban) partes.push(yaEstaban === 1 ? '1 ya estaba en ese expediente.' : `${yaEstaban} ya estaban en ese expediente.`);
+		if (porVerificar) partes.push(porVerificar === 1 ? '1 se está verificando: su veredicto sale en el expediente.' : `${porVerificar} se están verificando: su veredicto sale en el expediente.`);
 		aviso = partes.join(' ');
 		panelAbierto = false;
 		elegidos.clear();
@@ -310,6 +313,7 @@
 									</td>
 									<td class="py-3 pr-4" data-testid="documento-verificacion" data-estado={d.verificacion?.estado ?? 'sin_datos'}>
 										<EstadoDeDocumento verificacion={d.verificacion} />
+										{#if d.verificacion?.formato}<div class="mt-0.5"><FormatoDeDocumento formato={d.verificacion.formato} tipo={d.tipoDocumental?.nombre} confirmado={!formatoPorConfirmar(d.verificacion)} /></div>{/if}
 									</td>
 									<td class="max-w-56 py-3 pr-4 text-xs text-muted-foreground" data-testid="documento-motivo">{motivoDeEstado(d.verificacion) || '—'}</td>
 									{#if filtroRevision === 'revisados'}

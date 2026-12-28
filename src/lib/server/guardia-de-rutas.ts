@@ -43,6 +43,8 @@ const REGLAS: readonly Regla[] = [
 	// Ejemplos candidatos (HU 8 de HITL, NEX-625): verlos también es de quien administra tipos (activarlos y descartarlos ya lo cubre la regla de arriba).
 	{ patron: /^\/api\/tipos-documentales\/candidatos-pendientes$/, metodos: 'todos', exige: 'administrar' },
 	{ patron: /^\/api\/tipos-documentales\/[^/]+\/candidatos$/, metodos: 'todos', exige: 'administrar' },
+	// Cómo se verifica el formato de un tipo y quién lo ha cambiado (NEX-677): igual.
+	{ patron: /^\/api\/tipos-documentales\/[^/]+\/formato$/, metodos: 'todos', exige: 'administrar' },
 	// Los ejemplos de la búsqueda (NEX-609): aprobarlos, quitarlos y descartar lo que está «Por revisar» es de quien administra
 	// (`aislamiento.exigir_administrar` en nexus_back). Preguntar y valorar lo propio no están aquí: los deja el back a cualquier rol.
 	{ patron: /^\/api\/busqueda\/ejemplos(\/.*)?$/, metodos: 'todos', exige: 'administrar' },

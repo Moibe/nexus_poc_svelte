@@ -5,11 +5,14 @@
 
 	let {
 		abierto = false,
+		ejemplos = 0,
 		onAgregarMas,
 		onContinuar,
 		onCerrar
 	}: {
 		abierto?: boolean;
+		/** Cuántos documentos de ejemplo tiene hoy el tipo. */
+		ejemplos?: number;
 		/** "Agregar más ejemplos": cierra este aviso y lleva a Calibración —
 		 *  NO activa el switch. */
 		onAgregarMas: () => void;
@@ -24,8 +27,8 @@
 
 <!--
 	Aviso — no `ConfirmarAccion`: esa es para acciones DESTRUCTIVAS (AlertDialog,
-	sin clic fuera). Esto es una recomendación blanda antes de marcar "estoy
-	listo" con pocos ejemplos, así que es un `Dialog` normal — Escape y el clic
+	sin clic fuera). Esto es una recomendación blanda antes de activar la verificación
+	de formato (NEX-677) con pocos ejemplos, así que es un `Dialog` normal — Escape y el clic
 	fuera sí lo cierran, sin forzar ninguna de las dos respuestas.
 
 	Medidas y tipografía tomadas del frame real de Figma (2026-09-04, vía MCP:
@@ -67,9 +70,12 @@
 					Recomendación antes de activar
 				</DialogPrimitive.Title>
 				<DialogPrimitive.Description class="text-base text-muted-foreground">
-					Se recomienda contar con al menos 3 ejemplos de referencia antes de activar esta
-					versión. Esto ayudará a obtener mejores resultados durante la extracción automática de
-					información.
+					Al activarlo, el formato de cada documento que se lea con este tipo se compara con sus ejemplos de
+					referencia, y el que no se parezca a ninguno queda «En duda». Se recomiendan al menos 3 ejemplos, con uno de
+					cada formato que pueda llegar.
+					{ejemplos === 0
+						? 'Este tipo todavía no tiene ninguno: hasta que agregues el primero no se compara nada.'
+						: `Este tipo tiene ${ejemplos}.`}
 				</DialogPrimitive.Description>
 				<p class="text-base font-semibold text-foreground">¿Deseas continuar?</p>
 			</div>

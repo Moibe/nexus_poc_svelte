@@ -23,6 +23,10 @@
 	 * HU 7 de HITL (NEX-624): si terminó en una salida que «Requiere decisión humana», dice «Por decidir» y, a quien puede decidir (`acciones.puedeDecidir`),
 	 * le ofrece elegir el resultado final entre las salidas del proceso, con una justificación. A un resultado que no la pedía se le puede «Cuestionar
 	 * resultado» igual. Ya decidida, el resultado que se enseña es el final, con «Decidido manualmente», el original, quién, cuándo y por qué.
+	 *
+	 * NEX-678: la VERIFICACIÓN de un documento (la que corre sola al cargarlo) es una ejecución más y se abre aquí, desde su veredicto o desde el historial. Dice
+	 * de qué documento es y su veredicto, si el proceso le puso otra palabra; y «Consultas a APIs» trae la operación tal como se llamó y lo que respondió. En vez
+	 * de «Ejecutar de nuevo» ofrece «Volver a verificar» («Reintentar» si faltaron datos), que corre sobre ese mismo documento.
 	 */
 	import { tick, untrack } from 'svelte';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
@@ -45,12 +49,14 @@
 		opcionesDeDecision,
 		resultadoFinal,
 		ETIQUETA_DE_ESTADO,
-		ETIQUETA_DE_FALTA,
 		TEXTO_DE_FALTA,
 		TEXTO_DEL_CASO,
 		camposDeFalta,
 		cuantosSinRevisar,
 		documentosSinRevisar,
+		etiquetaDeFalta,
+		llamadasDeCorrida,
+		respuestaDeConsulta,
 		textoDeDesactualizada,
 		textoDeEjecutadaSinRevisar,
 		textoDelAvisoDeDudas,
@@ -62,6 +68,7 @@
 		type EjecucionCompleta
 	} from '$lib/ejecuciones/ejecuciones';
 	import { requiereRevisionEnExpediente, textoDeVerificacion, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
+	import { ETIQUETA_DEL_VEREDICTO } from '$lib/expedientes/veredicto';
 	import type { FaltaDeCorrida } from '$lib/reglas/ejecutar';
 
 	let {
@@ -113,7 +120,8 @@
 	}
 	async function ejecutarDeNuevo(deTodosModos = false) {
 		if (!acciones || !ejecucion || reejecutando) return;
-		const pendientes = documentosSinRevisar(documentos);
+		// Volver a verificar un documento no avisa de los que piden revisión: la primera vez corrió sola, y los demás del expediente no cuentan.
+		const pendientes = ejecucion.documento ? [] : documentosSinRevisar(documentos);
 		if (!deTodosModos && pendientes.length > 0) {
 			dudas = pendientes;
 			// Se pudo pedir desde el aviso de «Desactualizada», arriba: el aviso va al pie, a la vista.
@@ -124,7 +132,7 @@
 		dudas = null;
 		reejecutando = true;
 		errorAlEjecutar = '';
-		const salida = await acciones.ejecutar(ejecucion.proceso.id);
+		const salida = await acciones.ejecutar(ejecucion.proceso.id, ejecucion.documento?.id);
 		reejecutando = false;
 		if (!salida.ok) {
 			errorAlEjecutar = salida.error.mensaje;
@@ -175,13 +183,19 @@
 		});
 	});
 	const desactualizada = $derived(ejecucion ? (fresca?.id === ejecucion.id ? fresca.desactualizada : (ejecucion.desactualizada ?? null)) : null);
-	const puedeEjecutar = $derived(Boolean(ejecucion && acciones?.puedeEjecutar(ejecucion.proceso.id)));
+	/** El documento que verificó, si es la verificación de uno (NEX-678). */
+	const verificado = $derived(ejecucion?.documento ?? null);
+	const nombreDelVerificado = $derived(verificado?.nombre ?? 'un documento');
+	/** Volver a correrla se puede si el proceso se ofrece hoy y, si es la verificación de un documento, si ese documento sigue en el expediente. */
+	const puedeEjecutar = $derived(Boolean(ejecucion && acciones?.puedeEjecutar(ejecucion.proceso.id) && (!verificado || !documentos || presente(verificado.id))));
 
 	// ── HU 7 de HITL: decidir sobre el resultado ──
 	/** La ejecución con la decisión que se acaba de tomar aquí (la que llegó de quien abrió el detalle todavía no la trae). */
 	let decidida = $state<EjecucionCompleta | null>(null);
 	const vista = $derived(ejecucion && decidida?.id === ejecucion.id ? decidida : ejecucion);
 	const resultadoQueVale = $derived(vista ? resultadoFinal(vista) : null);
+	/** Cómo se llama volver a correrla: la de un documento se «verifica», y si faltaron datos (la API no contestó, por ejemplo) se «reintenta». */
+	const deNuevo = $derived(!verificado ? 'Ejecutar de nuevo' : resultadoQueVale?.caso === 'sin' ? 'Reintentar' : 'Volver a verificar');
 	const opciones = $derived(vista ? opcionesDeDecision(vista.salidas, vista.resultado.caso) : []);
 	const puedeDecidir = $derived(Boolean(acciones?.puedeDecidir && vista && !vista.decision && opciones.length > 0));
 	/** El formulario abierto: para la decisión que pedía, o para cuestionar un resultado que no la pedía. */
@@ -255,7 +269,7 @@
 			class="fixed top-1/2 left-1/2 z-60 flex max-h-[92vh] w-[92vw] max-w-171 -translate-x-1/2 -translate-y-1/2 flex-col gap-2 overflow-y-auto rounded-xl border border-border bg-card p-6 shadow-lg"
 		>
 			<div class="flex h-10 shrink-0 items-center gap-3 border-b border-border">
-				<p class="min-w-0 flex-1 truncate text-sm text-muted-foreground">Ejecución{ejecucion ? ` / ${ejecucion.proceso.nombre}` : ''}</p>
+				<p class="min-w-0 flex-1 truncate text-sm text-muted-foreground">{verificado ? 'Verificación' : 'Ejecución'}{ejecucion ? ` / ${ejecucion.proceso.nombre}` : ''}</p>
 				<DialogPrimitive.Close class="flex size-6 shrink-0 items-center justify-center text-[#475569] transition-colors hover:text-foreground dark:text-slate-300">
 					<CancelSquareIcon />
 					<span class="sr-only">Cerrar</span>
@@ -274,16 +288,22 @@
 						<Flag class="size-4" />
 					</span>
 					<div class="min-w-0">
-						<DialogPrimitive.Title class="text-lg leading-relaxed font-medium text-foreground">Ejecución del {fechaYHora(ejecucion.ejecutadaEn)}</DialogPrimitive.Title>
+						<DialogPrimitive.Title class="text-lg leading-relaxed font-medium text-foreground">{verificado ? 'Verificación' : 'Ejecución'} del {fechaYHora(ejecucion.ejecutadaEn)}</DialogPrimitive.Title>
 						<DialogPrimitive.Description class="text-xs leading-relaxed text-muted-foreground">
-							{ejecucion.ejecutadaPor.nombre ?? 'Alguien'} ejecutó «{ejecucion.proceso.nombre}» (revisión {ejecucion.proceso.revision}) sobre {sobreQue}.
+							{#if verificado}
+								Verificación de «{nombreDelVerificado}» con «{ejecucion.proceso.nombre}» (revisión {ejecucion.proceso.revision}) en {sobreQue}.
+							{:else}
+								{ejecucion.ejecutadaPor.nombre ?? 'Alguien'} ejecutó «{ejecucion.proceso.nombre}» (revisión {ejecucion.proceso.revision}) sobre {sobreQue}.
+							{/if}
 						</DialogPrimitive.Description>
 					</div>
 				</div>
 
 				{#if nuevaId === ejecucion.id}
 					<p class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200" role="status" data-testid="ejecucion-nueva">
-						Se ejecutó de nuevo con lo que el expediente tiene ahora. Esta es la ejecución nueva; la anterior sigue en el historial.
+						{verificado
+							? 'Se volvió a verificar con lo que el documento dice ahora. Esta es la verificación nueva; la anterior sigue en el historial.'
+							: 'Se ejecutó de nuevo con lo que el expediente tiene ahora. Esta es la ejecución nueva; la anterior sigue en el historial.'}
 					</p>
 				{/if}
 
@@ -301,6 +321,10 @@
 						<span class="text-sm text-muted-foreground">{vista?.decision ? '' : TEXTO_DEL_CASO[final.caso]}</span>
 						<span class="ml-auto rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground" data-testid="ejecucion-estado">{ETIQUETA_DE_ESTADO[ejecucion.estado]}</span>
 					</div>
+					<!-- NEX-678: el veredicto son cuatro palabras fijas; si el proceso le puso otra a su salida, se dice cuál le toca al documento. -->
+					{#if verificado && final.texto.trim().toLowerCase() !== ETIQUETA_DEL_VEREDICTO[final.caso].toLowerCase()}
+						<p class="mt-2 text-sm text-foreground" data-testid="ejecucion-veredicto">Veredicto del documento: <span class="font-medium">{ETIQUETA_DEL_VEREDICTO[final.caso]}</span></p>
+					{/if}
 					<!-- HU 7 de HITL: la decisión ya tomada (o el cuestionamiento): el original, el final, quién, cuándo y por qué. -->
 					{#if vista?.decision}
 						{@const d = vista.decision}
@@ -389,11 +413,11 @@
 					{#if desactualizada}
 						<div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="ejecucion-desactualizada">
 							<span class="rounded bg-amber-100 px-1.5 py-0.5 font-medium dark:bg-amber-900/60">Desactualizada</span>
-							<span class="min-w-0 flex-1 basis-60" data-testid="ejecucion-desactualizada-texto">{textoDeDesactualizada(desactualizada)} El resultado puede ser otro.</span>
+							<span class="min-w-0 flex-1 basis-60" data-testid="ejecucion-desactualizada-texto">{textoDeDesactualizada(desactualizada, verificado ? 'verificarse' : 'ejecutarse')} El resultado puede ser otro.</span>
 							{#if puedeEjecutar}
 								<Button size="sm" variant="outline" class="h-7 shrink-0 gap-1.5 px-3" disabled={reejecutando} data-testid="ejecucion-desactualizada-de-nuevo" onclick={() => ejecutarDeNuevo()}>
 									<RotateCw class="size-3.5" />
-									Ejecutar de nuevo
+									{deNuevo}
 								</Button>
 							{/if}
 						</div>
@@ -417,7 +441,7 @@
 												<span class="block text-xs {hoy.resuelto ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-800 dark:text-amber-200'}" data-testid="falta-ahora">{hoy.texto}</span>
 											{/if}
 										</span>
-										<span class="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium {CLASE_DE_FALTA[f.motivo]}" data-testid="falta-motivo">{ETIQUETA_DE_FALTA[f.motivo]}</span>
+										<span class="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium {CLASE_DE_FALTA[f.motivo]}" data-testid="falta-motivo">{etiquetaDeFalta(f)}</span>
 										{#if acciones && f.motivo === 'ausente'}
 											<Button size="sm" variant="outline" class="h-7 shrink-0 gap-1.5 px-3" data-testid="falta-cargar" onclick={cargar}>
 												<Upload class="size-3.5" />
@@ -433,7 +457,11 @@
 								{/each}
 							</ul>
 							{#if puedeEjecutar}
-								<p class="mt-2" data-testid="faltantes-ayuda">Cuando lo resuelvas, «Ejecutar de nuevo» (abajo) corre el proceso con lo que el expediente tenga entonces.</p>
+								<p class="mt-2" data-testid="faltantes-ayuda">
+									{verificado
+										? `Cuando lo resuelvas, «${deNuevo}» (abajo) verifica el documento otra vez con lo que diga entonces.`
+										: 'Cuando lo resuelvas, «Ejecutar de nuevo» (abajo) corre el proceso con lo que el expediente tenga entonces.'}
+								</p>
 							{/if}
 						</div>
 					{:else if ejecucion.detalle.faltantes.length > 0}
@@ -453,6 +481,9 @@
 				<dl class="grid gap-x-6 gap-y-1.5 py-2 text-sm sm:grid-cols-2" data-testid="ejecucion-datos">
 					<div><dt class="text-xs text-muted-foreground">Proceso</dt><dd class="text-foreground">{ejecucion.proceso.nombre}</dd></div>
 					<div><dt class="text-xs text-muted-foreground">Expediente</dt><dd class="text-foreground">{ejecucion.expediente.nombre}</dd></div>
+					{#if verificado}
+						<div class="min-w-0"><dt class="text-xs text-muted-foreground">Documento verificado</dt><dd class="break-words text-foreground" data-testid="ejecucion-documento">{verificado.nombre ?? '—'}</dd></div>
+					{/if}
 					<!-- Solo en una ejecución VIEJA: las nuevas no se corren sobre un expediente virtual. -->
 					{#if ejecucion.virtual}
 						<div>
@@ -463,7 +494,8 @@
 							</dd>
 						</div>
 					{/if}
-					<div><dt class="text-xs text-muted-foreground">Ejecutó</dt><dd class="text-foreground">{ejecucion.ejecutadaPor.nombre ?? '—'}</dd></div>
+					<!-- Una verificación corre sola: a nombre de quien subió el documento, o de quien pidió repetirla. -->
+					<div><dt class="text-xs text-muted-foreground">{verificado ? 'A nombre de' : 'Ejecutó'}</dt><dd class="text-foreground">{ejecucion.ejecutadaPor.nombre ?? '—'}</dd></div>
 				</dl>
 
 				<!-- La lista de valores finales de la corrida. -->
@@ -537,11 +569,11 @@
 					{/if}
 				</section>
 
-				<!-- «Consultar API» (2026-12-04): qué se le preguntó a cada API, con qué, qué respondió y qué dato se tomó. Solo si el proceso consulta alguna. -->
+				<!-- «Consultar API» (2026-12-04): qué se le preguntó a cada API, con qué, qué respondió y qué datos se tomaron. Solo si el proceso consulta alguna. -->
 				{#if ejecucion.detalle.consultas && ejecucion.detalle.consultas.length > 0}
 					<section class="pt-3" data-testid="ejecucion-consultas">
 						<h3 class="text-sm font-medium text-foreground">Consultas a APIs</h3>
-						{#each ejecucion.detalle.consultas as q (q.id)}
+						{#each llamadasDeCorrida(ejecucion.detalle.consultas) as q (q.id)}
 							<div class="mt-2 rounded-lg border border-border px-3 py-2" data-testid="consulta-de-corrida" data-consulta={q.id} data-estatus={q.estatus ?? ''}>
 								<p class="text-sm font-medium text-foreground">
 									{q.conector || 'Conector'}
@@ -549,6 +581,12 @@
 								</p>
 								<table class="mt-1 w-full table-fixed text-left text-xs">
 									<tbody>
+										{#if q.metodo && q.ruta}
+											<tr class="border-t border-border first:border-0">
+												<td class="w-1/3 py-1 pr-3 align-top text-muted-foreground">Operación</td>
+												<td class="py-1 align-top font-mono break-words text-foreground" data-testid="consulta-operacion">{q.metodo} {q.ruta}</td>
+											</tr>
+										{/if}
 										{#each Object.entries(q.parametros) as [nombre, valor] (nombre)}
 											<tr class="border-t border-border first:border-0">
 												<td class="w-1/3 py-1 pr-3 align-top font-mono text-muted-foreground">{nombre}</td>
@@ -557,14 +595,24 @@
 										{/each}
 										<tr class="border-t border-border first:border-0">
 											<td class="w-1/3 py-1 pr-3 align-top text-muted-foreground">Respondió</td>
-											<td class="py-1 align-top text-foreground" data-testid="consulta-estatus">{q.estatus ?? 'no se le preguntó'}</td>
+											<td class="py-1 align-top text-foreground" data-testid="consulta-estatus">{respuestaDeConsulta(q)}</td>
 										</tr>
-										<tr class="border-t border-border">
-											<td class="w-1/3 py-1 pr-3 align-top text-muted-foreground">{q.campo}</td>
-											<td class="py-1 align-top break-words {q.valor === null ? 'text-muted-foreground italic' : 'font-medium text-foreground'}" data-testid="consulta-valor">{q.valor ?? q.motivo ?? 'sin dato'}</td>
-										</tr>
+										{#each q.datos as d (d.id)}
+											<tr class="border-t border-border">
+												<td class="w-1/3 py-1 pr-3 align-top break-words text-muted-foreground">{d.campo}</td>
+												<td class="py-1 align-top break-words {d.valor === null ? 'text-muted-foreground italic' : 'font-medium text-foreground'}" data-testid="consulta-valor">{d.valor ?? d.motivo ?? 'sin dato'}</td>
+											</tr>
+										{/each}
 									</tbody>
 								</table>
+								{#if q.respuesta}
+									<!-- NEX-678: «veo […] la respuesta recibida». La credencial ya viene tapada desde nexus_back. -->
+									<p class="mt-2 text-xs text-muted-foreground">Respuesta recibida</p>
+									<!-- Con foco propio: es una caja con desplazamiento y con el teclado también se tiene que poder leer entera. -->
+									<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+									<pre tabindex="0" aria-label="Respuesta recibida de {q.conector || 'la API'}" class="mt-1 max-h-56 overflow-auto rounded-md border border-border bg-muted/40 p-2 text-[11px] leading-relaxed whitespace-pre-wrap break-words text-foreground outline-none focus-visible:ring-2 focus-visible:ring-primary" data-testid="consulta-respuesta">{q.respuesta}</pre>
+									{#if q.recortada}<p class="mt-1 text-[11px] text-muted-foreground" data-testid="consulta-recortada">Era más larga: se guardó solo el principio.</p>{/if}
+								{/if}
 							</div>
 						{/each}
 					</section>
@@ -634,10 +682,10 @@
 						<Button variant={conFaltas ? 'default' : 'outline'} class="gap-1.5" disabled={reejecutando} data-testid="ejecutar-de-nuevo" onclick={() => ejecutarDeNuevo()}>
 							{#if reejecutando}
 								<LoaderCircle class="size-4 animate-spin" />
-								Ejecutando…
+								{verificado ? 'Verificando…' : 'Ejecutando…'}
 							{:else}
 								<RotateCw class="size-4" />
-								Ejecutar de nuevo
+								{deNuevo}
 							{/if}
 						</Button>
 					{/if}

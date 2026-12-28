@@ -2,7 +2,8 @@
  * BFF: REEMPLAZAR el archivo de un documento del expediente (HU 4 de HITL, NEX-621) → `POST /expedientes/{id}/documentos/{doc}/reemplazo` de nexus_back.
  * Sube el archivo nuevo a ese expediente (se clasifica y se extrae, como cualquier subida) y DESCARTA el documento de antes a favor del nuevo; el de antes
  * no se borra y se puede devolver. Mismas comprobaciones que `/api/expedientes/[id]/documentos` (tamaño, firma del archivo, un archivo por petición) y
- * el mismo tiempo de espera largo. El `tenant` lo fija el servidor desde la sesión (`tenantDe`), nunca el navegador (HU11).
+ * el mismo tiempo de espera largo. El `tenant` lo fija el servidor desde la sesión (`tenantDe`), nunca el navegador (HU11). Como en una subida, si el tipo del
+ * documento nuevo se verifica al cargar, esa verificación empieza aquí (NEX-678).
  */
 
 import { json, type RequestHandler } from '@sveltejs/kit';
@@ -10,6 +11,7 @@ import { json, type RequestHandler } from '@sveltejs/kit';
 import { TIMEOUT_MS, mensajeDeError, tenantDe, urlNexus } from '$lib/server/nexus';
 import { rechazarSiNoEsDocumento } from '$lib/server/subidas';
 import { cabecerasConSesion } from '$lib/server/sesion';
+import { verificarTrasExtraer } from '$lib/server/verificacion';
 
 // Los mismos tres números alineados que el resto de las subidas: el dropzone, este guardia y MAX_SUBIDA_MB en el .env del back.
 const MAX_MB = 20;
@@ -81,9 +83,12 @@ export const POST: RequestHandler = async ({ cookies, locals, request, params })
 		return fallo(mensaje, respuesta.status);
 	}
 
+	let cuerpo: unknown;
 	try {
-		return json(JSON.parse(texto), { status: 201 });
+		cuerpo = JSON.parse(texto);
 	} catch {
 		return fallo('nexus_back respondió algo que no es JSON.', 502);
 	}
+	verificarTrasExtraer(cookies, tenant, params.id ?? '', cuerpo);
+	return json(cuerpo, { status: 201 });
 };

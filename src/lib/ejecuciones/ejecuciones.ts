@@ -3,7 +3,7 @@
  * proceso vive en `$lib/reglas/ejecutar`; esto es lo que nexus_back devuelve después de guardarlo (`GET /ejecuciones`) y cómo se enseña.
  */
 import type { CasoDelResultado } from '$lib/reglas/reglas';
-import type { DetalleDeCorrida, Duplicado, FaltaDeCorrida, MotivoDeFalta, ValorFinalDeCorrida } from '$lib/reglas/ejecutar';
+import type { ConsultaDeCorrida, DetalleDeCorrida, Duplicado, FaltaDeCorrida, MotivoDeFalta, ValorFinalDeCorrida } from '$lib/reglas/ejecutar';
 import { documentosPorRevisar, type DocumentoDeExpediente } from '$lib/expedientes/expedientes';
 
 /** Un renglón del historial: lo de la tabla, sin la foto pesada. */
@@ -31,6 +31,8 @@ export type EjecucionResumen = {
 	decision?: DecisionDeEjecucion | null;
 	/** HU 7 de HITL: pedía decisión y nadie ha decidido. */
 	porDecidir?: boolean;
+	/** NEX-678: el documento que verificó, si es la verificación de uno (la que corre sola al cargarlo, o su reintento); `null` (o ausente en las de antes) si no. */
+	documento?: { id: string; nombre: string | null } | null;
 };
 
 /** HU 7 de HITL: el resultado final que alguien eligió, con el original, su justificación, quién y cuándo. */
@@ -102,13 +104,13 @@ function nombres(lista: string[], tope = 3): string {
 	return vistos.length > 1 ? `${vistos.slice(0, -1).join(', ')} y ${vistos.at(-1)}` : (vistos[0] ?? '');
 }
 
-/** «Después de ejecutarse, «ine.pdf» se corrigió y «poliza.pdf» salió del expediente.» */
-export function textoDeDesactualizada(d: Desactualizacion | null | undefined): string {
+/** «Después de ejecutarse, «ine.pdf» se corrigió y «poliza.pdf» salió del expediente.» De un veredicto se dice «Después de verificarse, …» (`que`). */
+export function textoDeDesactualizada(d: Desactualizacion | null | undefined, que: 'ejecutarse' | 'verificarse' = 'ejecutarse'): string {
 	if (!d?.documentos.length) return '';
 	const partes = d.documentos.slice(0, 3).map((x) => `«${x.nombre}» ${TEXTO_DEL_CAMBIO[x.cambio] ?? 'cambió'}`);
 	const resto = d.documentos.length - partes.length;
 	const juntas = resto > 0 ? `${partes.join(', ')} y ${resto} más cambiaron` : partes.length > 1 ? `${partes.slice(0, -1).join(', ')} y ${partes.at(-1)}` : partes[0];
-	return `Después de ejecutarse, ${juntas}.`;
+	return `Después de ${que}, ${juntas}.`;
 }
 
 /** «1 documento sin revisar» / «3 documentos sin revisar». */
@@ -144,6 +146,18 @@ export type EjecucionCompleta = EjecucionResumen & {
 };
 
 export type Historial = { ejecuciones: EjecucionResumen[]; total: number; hayMas: boolean };
+
+/** Una ejecución completa (`GET /api/ejecuciones/<id>`): un renglón del historial, o el veredicto de un documento, no traen la foto pesada y se pide al abrirla. */
+export async function leerEjecucion(id: string): Promise<{ ok: true; ejecucion: EjecucionCompleta } | { ok: false; mensaje: string }> {
+	try {
+		const respuesta = await fetch(`/api/ejecuciones/${encodeURIComponent(id)}`);
+		const cuerpo = await respuesta.json().catch(() => null);
+		if (respuesta.ok && cuerpo) return { ok: true, ejecucion: cuerpo as EjecucionCompleta };
+		return { ok: false, mensaje: cuerpo?.mensaje ?? 'No se pudo abrir la ejecución.' };
+	} catch {
+		return { ok: false, mensaje: 'No se pudo contactar al servidor. Intenta de nuevo.' };
+	}
+}
 
 /** Un proceso activo de la organización: se puede ofrecer para correrlo sobre un expediente. `ejecutable` dice si trae su Resultado con una regla conectada. */
 export type ProcesoOfrecido = { id: string; nombre: string; ejecutable: boolean };
@@ -237,6 +251,53 @@ export const CLASE_DE_FALTA: Record<MotivoDeFalta, string> = {
 	consulta: 'bg-muted text-muted-foreground'
 };
 
+/** De una consulta a una API, la insignia dice qué pasó (NEX-678 y 679): no es lo mismo que no contestara, que no se le pudiera preguntar o que no trajera el dato. */
+const ETIQUETA_DE_CONSULTA: Record<NonNullable<FaltaDeCorrida['porQue']>, string> = {
+	parametro: 'Falta un parámetro',
+	credencial: 'Credencial vencida',
+	sin_respuesta: 'No respondió',
+	sin_dato: 'Sin el dato'
+};
+
+/** Lo que dice la insignia de una falta. */
+export const etiquetaDeFalta = (f: Pick<FaltaDeCorrida, 'motivo' | 'porQue'>): string =>
+	f.motivo === 'consulta' && f.porQue ? ETIQUETA_DE_CONSULTA[f.porQue] : ETIQUETA_DE_FALTA[f.motivo];
+
+/** Lo que se dice en «Respondió» de una consulta: el código, o por qué no lo hay. Las corridas de antes solo decían que no se le preguntó. */
+export function respuestaDeConsulta(q: Pick<ConsultaDeCorrida, 'estatus' | 'porQue'>): string {
+	if (q.estatus !== null) return String(q.estatus);
+	return q.porQue === 'sin_respuesta' ? 'No respondió' : 'No se le preguntó';
+}
+
+/** Una llamada a una API como se enseña en el detalle: con todos los datos que el proceso tomó de ella. */
+export type LlamadaDeCorrida = Pick<
+	ConsultaDeCorrida,
+	'id' | 'conector' | 'operacion' | 'metodo' | 'ruta' | 'parametros' | 'estatus' | 'porQue' | 'respuesta' | 'recortada'
+> & { datos: Pick<ConsultaDeCorrida, 'id' | 'campo' | 'valor' | 'motivo'>[] };
+
+/**
+ * Las consultas de la corrida, una por LLAMADA. Tomar dos datos de una respuesta son dos nodos en el lienzo pero una sola llamada (el motor no la repite):
+ * enseñarla dos veces, con la misma respuesta entera, parecía que se había preguntado dos veces.
+ */
+export function llamadasDeCorrida(consultas: ConsultaDeCorrida[]): LlamadaDeCorrida[] {
+	const porClave = new Map<string, LlamadaDeCorrida>();
+	for (const q of consultas) {
+		const parametros = Object.entries(q.parametros).sort(([a], [b]) => (a < b ? -1 : 1));
+		// El porqué solo distingue cuando no hubo respuesta: con ella, un dato puede venir y otro no, y la llamada es la misma.
+		const sinRespuesta = q.estatus === null ? (q.porQue ?? q.motivo ?? '') : '';
+		const clave = JSON.stringify([q.conector, q.operacion, q.metodo ?? '', q.ruta ?? '', parametros, q.estatus, sinRespuesta, q.respuesta ?? '']);
+		const dato = { id: q.id, campo: q.campo, valor: q.valor, motivo: q.motivo };
+		const ya = porClave.get(clave);
+		if (!ya) {
+			const { id, conector, operacion, metodo, ruta, estatus, porQue, respuesta, recortada } = q;
+			porClave.set(clave, { id, conector, operacion, metodo, ruta, parametros: q.parametros, estatus, porQue, respuesta, recortada, datos: [dato] });
+		} else if (!ya.datos.some((d) => d.campo === dato.campo && d.valor === dato.valor && d.motivo === dato.motivo)) {
+			ya.datos.push(dato);
+		}
+	}
+	return [...porClave.values()];
+}
+
 /** «Nombre, CURP»; con muchos, los primeros y cuántos más. */
 export function camposDeFalta(f: Pick<FaltaDeCorrida, 'campos'>, tope = 4): string {
 	if (f.campos.length <= tope) return f.campos.join(', ');
@@ -246,13 +307,16 @@ export function camposDeFalta(f: Pick<FaltaDeCorrida, 'campos'>, tope = 4): stri
 /** Lo que sale de pedir una ejecución: la ejecución guardada, o por qué no se ejecutó. */
 export type SalidaDeEjecutar = { ok: true; ejecucion: EjecucionCompleta } | { ok: false; error: NoSeEjecuto };
 
-/** Corre un proceso sobre un expediente (`POST /api/ejecuciones`) y devuelve lo que salió. No recarga nada: eso lo decide quien llama. */
-export async function ejecutarProceso(expedienteId: string, procesoId: string): Promise<SalidaDeEjecutar> {
+/**
+ * Corre un proceso sobre un expediente (`POST /api/ejecuciones`) y devuelve lo que salió. Con `documentoId`, vuelve a verificar ESE documento con ese proceso
+ * (NEX-678). No recarga nada: eso lo decide quien llama.
+ */
+export async function ejecutarProceso(expedienteId: string, procesoId: string, documentoId?: string): Promise<SalidaDeEjecutar> {
 	try {
 		const respuesta = await fetch('/api/ejecuciones', {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ expedienteId, procesoId })
+			body: JSON.stringify({ expedienteId, procesoId, ...(documentoId ? { documentoId } : {}) })
 		});
 		const cuerpo = await respuesta.json().catch(() => null);
 		if (respuesta.ok) return { ok: true, ejecucion: cuerpo as EjecucionCompleta };
@@ -271,7 +335,8 @@ export type AccionesDeEjecucion = {
 	revisar: (documentoId: string, volver: () => void) => void;
 	/** ¿Ese proceso se ofrece y se puede ejecutar hoy? */
 	puedeEjecutar: (procesoId: string) => boolean;
-	ejecutar: (procesoId: string) => Promise<SalidaDeEjecutar>;
+	/** Con `documentoId`: la que se vuelve a correr es la verificación de ese documento (NEX-678). */
+	ejecutar: (procesoId: string, documentoId?: string) => Promise<SalidaDeEjecutar>;
 	/** HU 6 de HITL: abre los documentos que piden revisión, uno tras otro; al cerrarlos se vuelve (`volver`). */
 	revisarPendientes?: (volver: () => void) => void;
 	/** HU 7 de HITL: ¿quien mira puede decidir el resultado (o cuestionarlo)? Sin esto, solo ve la decisión. */
