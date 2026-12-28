@@ -28,6 +28,8 @@ import {
 	tiposDocumentales
 } from './configuracion.svelte';
 import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
+import { leerFormato } from '$lib/documentos/formatoDelDocumento';
+import { leerMetadatos, type MetadatosDeArchivo } from '$lib/documentos/metadatosDeArchivo';
 import type { ResultadoIne } from '$lib/types/ine';
 import { anotarEstado, type EventoDeEstado } from './historialEstados';
 import { avisarSiTermino } from './avisosWebhook';
@@ -74,9 +76,13 @@ export type DocumentoEnPipeline = {
 	tipoDetectado: string | null;
 	/** Por qué quedó sin tipo aunque el clasificador sí reconoció uno (2026-12-21): el
 	 *  archivo parece una hoja que solo transcribe sus datos (el PDF del «Registro de
-	 *  OT» de un pasaporte, por ejemplo). Lo manda el servidor como `motivo`; se dice
-	 *  en vez de «no configurado», que ahí no es lo que pasó. */
+	 *  OT» de un pasaporte, por ejemplo), o él mismo dice que es una muestra o una prueba
+	 *  (2026-12-27). Lo manda el servidor como `motivo`; se dice en vez de «no
+	 *  configurado», que ahí no es lo que pasó. */
 	motivoSinTipo?: string | null;
+	/** Lo que el archivo dice de sí mismo: cuándo se creó, cuándo se modificó y con qué programa (NEX-681). Lo manda el servidor al clasificarlo, así que
+	 *  también lo tiene un documento que quedó sin tipo. `null`: no se pudieron leer; `undefined`: aún no se clasifica, o es un servidor anterior. */
+	metadatosArchivo?: MetadatosDeArchivo | null;
 	/** Venía marcado como duplicado en la bandeja y aun así se mandó a procesar.
 	 *  Figma lo etiqueta "Duplicado procesado de forma explícita". */
 	eraDuplicado: boolean;
@@ -515,7 +521,7 @@ async function clasificar(id: string, archivo: File): Promise<string | null> {
 	try {
 		const respuesta = await fetch('/api/pipeline/clasificar', { method: 'POST', body: cuerpo });
 
-		let datos: { mensaje?: string; categoria?: string | null; motivo?: string | null } | null = null;
+		let datos: { mensaje?: string; categoria?: string | null; motivo?: string | null; metadatosArchivo?: unknown } | null = null;
 		try {
 			datos = await respuesta.json();
 		} catch {
@@ -536,6 +542,7 @@ async function clasificar(id: string, archivo: File): Promise<string | null> {
 		// respondió sin ninguna entidad) — se contempla en vez de asumir que
 		// nunca pasa, pero para quien llama significa exactamente lo mismo.
 		vivo.motivoSinTipo = typeof datos.motivo === 'string' && datos.motivo.trim() ? datos.motivo.trim() : null;
+		vivo.metadatosArchivo = leerMetadatos(datos.metadatosArchivo);
 		return datos.categoria ?? 'otro';
 	} catch (err) {
 		const vivo = documentosEnPipeline.find((d) => d.id === id);
@@ -738,6 +745,9 @@ export function etiquetaDe(documento: DocumentoEnPipeline): {
 	tono: 'ok' | 'error' | 'proceso';
 } {
 	const base = ETIQUETA_ESTADO[documento.estado];
+	// NEX-677: sus datos están, pero no tiene la forma de su tipo: no es un «Listo». El estado sigue siendo `procesado` (el pipeline sí terminó, y es lo que
+	// se le avisa al cliente); en «Archivos procesados» el documento queda «En duda».
+	if (documento.estado === 'procesado' && leerFormato(documento.resultado?._metadata?.formato)?.estado === 'distinto') return { texto: 'En duda: formato distinto', tono: 'error' };
 	const tipo = documento.tipoDetectado;
 	if (!tipo) return base;
 	if (documento.estado === 'clasificado') return { ...base, texto: `Clasificado: ${tipo}` };

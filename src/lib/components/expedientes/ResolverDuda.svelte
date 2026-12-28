@@ -11,6 +11,10 @@
 	 *  - **Clasificación dudosa** (criterios 4 y 5, entrega 2): el clasificador lo reconoció con menos de 75 %. Dice el tipo propuesto con su confianza y los
  *    tipos cercanos; «Es «X»» lo confirma (no cuesta nada) y elegir otro tipo vuelve a extraer el documento con ese tipo (cuesta lo que subirlo). En un
  *    documento que NO está en duda, «Cambiar tipo documental» abre lo mismo, plegado.
+ *  - **Tipo elegido a mano** (NEX-676): el documento se leyó con un tipo que el clasificador no había dicho, lo eligió una persona. Dice quién, cuándo, qué
+ *    se había reconocido y por qué dudar si algo lo dice; «Es «X»» confirma que sí es, y también se puede elegir otro. Hasta entonces está «En duda».
+ *  - **Formato distinto** (NEX-677): no se parece a los ejemplos de referencia de su tipo. Dice cuánto se parece y en qué no, y se resuelve con el mismo
+ *    «Es «X»». Si además el tipo se eligió a mano, o la clasificación es dudosa, va en ese mismo recuadro: una sola confirmación resuelve todo.
  *  - **Sin tipo documental** (criterios 1 y 2, entrega 3): «Detectar campos» le pide a Gemini los pares campo: valor (cuesta; solo con el botón) y
  *    «Aceptar como genérico» lo deja «Revisado · Genérico» con esos valores, que ya no se editan ni entran a procesos. También: elegirle un tipo que
  *    ya existe, o configurar uno nuevo y «Volver a procesar».
@@ -33,12 +37,17 @@
 	import ScanSearch from '@lucide/svelte/icons/scan-search';
 
 	import { Button } from '$lib/components/ui/button/index.js';
+	import { textoDeFormato } from '$lib/documentos/formatoDelDocumento';
 	import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
 	import {
 		avisoDeReproceso,
+		avisoTrasLeer,
 		fechaCorta,
+		formatoPorConfirmar,
 		MAX_MOTIVO_DESCARTE,
 		motivoDeEstado,
+		textoDeTipoElegido,
+		tipoPorConfirmar,
 		type DocumentoDeExpediente,
 		type DuplicadoDeTipo
 	} from '$lib/expedientes/expedientes';
@@ -85,13 +94,20 @@
 	const clasificacion = $derived(documento.clasificacion ?? null);
 	const dudosa = $derived(clasificacion?.dudosa === true);
 	const tipoActual = $derived(documento.tipoDocumental ?? null);
+	/** NEX-676: lo que falta es confirmar el tipo, que eligió una persona. */
+	const aMano = $derived(tipoActual && tipoPorConfirmar(documento.verificacion) ? (documento.verificacion?.tipoAMano ?? null) : null);
+	/** NEX-677: su formato no coincide con los ejemplos de referencia de su tipo y nadie ha confirmado que sí es. */
+	const formatoDistinto = $derived(tipoActual && formatoPorConfirmar(documento.verificacion) ? (documento.verificacion?.formato ?? null) : null);
+	/** Los campos que siguen pidiendo revisión: confirmar el tipo no los resuelve, y se dice. */
+	const camposPorRevisar = $derived(documento.verificacion?.estado === 'requiere_verificacion' ? documento.verificacion.pendientes : 0);
 	let cambiarTipo = $state(false);
 	let otroTipo = $state('');
 	/** Los demás tipos activos (sin el que ya tiene), para «Otro tipo». */
 	const otrosTipos = $derived(tipos.filter((t) => t.id !== tipoActual?.id));
 	/**
-	 * Sin tipo aunque el clasificador SÍ reconoció uno (2026-12-21): se tomó por una hoja que solo transcribe sus datos (`clasificacion.motivo`) y ese
-	 * tipo va primero en `alternativas`. Si sigue activo, se ofrece de un clic por si era el documento de verdad.
+	 * Sin tipo aunque el clasificador SÍ reconoció uno: se tomó por una hoja que solo transcribe sus datos (2026-12-21), o el propio archivo dice que es una
+	 * muestra o una prueba (2026-12-27). Lo dice `clasificacion.motivo`, y ese tipo va primero en `alternativas`. Si sigue activo, se ofrece de un clic por si
+	 * era el documento de verdad.
 	 */
 	const reconocido = $derived(
 		!tipoActual && clasificacion?.motivo ? (tipos.find((t) => t.id === clasificacion.alternativas[0]?.id) ?? null) : null
@@ -176,11 +192,12 @@
 		const r = await pedir(`${base}/documentos/${encodeURIComponent(documento.id)}/reemplazo`, { method: 'POST', body: forma });
 		ocupado = null;
 		if (!r) return;
-		const extraido = (r.extraccion as { estado?: string } | undefined)?.estado === 'extraido';
+		const leido = r.extraccion as { estado?: string; formato?: unknown } | undefined;
+		const extraido = leido?.estado === 'extraido';
 		alTerminar({
 			testid: 'documento-reemplazado',
 			titulo: 'Archivo reemplazado',
-			cuerpo: `«${archivo.name}» entró en lugar de «${documento.nombreOriginal}»${extraido ? ' y ya tiene sus datos' : ''}. El de antes quedó en «Descartados».`
+			cuerpo: `«${archivo.name}» entró en lugar de «${documento.nombreOriginal}»${extraido ? ' y ya tiene sus datos' : ''}. El de antes quedó en «Descartados».${extraido ? avisoTrasLeer(leido?.formato) : ''}`
 		});
 	}
 
@@ -196,16 +213,16 @@
 			alTerminar({
 				testid: 'tipo-confirmado',
 				titulo: 'Tipo documental confirmado',
-				cuerpo: `«${documento.nombreOriginal}» queda como «${tipo.nombre}»; quedó anotado que lo confirmaste.`
+				cuerpo: `«${documento.nombreOriginal}» queda como «${tipo.nombre}»; quedó anotado que lo confirmaste.${camposPorRevisar > 0 ? ` Sigue «En duda»: ${camposPorRevisar === 1 ? 'queda 1 campo' : `quedan ${camposPorRevisar} campos`} por revisar.` : ''}`
 			});
 			return;
 		}
-		const extraccion = r.extraccion as { estado?: string } | null;
+		const extraccion = r.extraccion as { estado?: string; formato?: unknown } | null;
 		if (extraccion?.estado === 'extraido') {
 			alTerminar({
 				testid: 'tipo-cambiado',
 				titulo: 'Tipo documental cambiado',
-				cuerpo: `«${documento.nombreOriginal}» ahora es «${tipo.nombre}» y se volvió a procesar con ese tipo.`
+				cuerpo: `«${documento.nombreOriginal}» ahora es «${tipo.nombre}» y se volvió a procesar con ese tipo.${r.tipoPorRevisar === true ? ' Como el tipo se eligió a mano, queda «En duda» hasta que alguien confirme en Detalle que sí es.' : avisoTrasLeer(extraccion.formato)}`
 			});
 			return;
 		}
@@ -326,6 +343,7 @@
 				{#if clasificacion.alternativas.length}
 					Tipos cercanos: {clasificacion.alternativas.map((a) => `«${a.nombre}»${a.confianza !== null ? ` (${pct(a.confianza)})` : ''}`).join(', ')}.
 				{/if}
+				{#if formatoDistinto}{` ${textoDeFormato(formatoDistinto, tipoActual?.nombre)}`}{/if}
 			</p>
 			{@render elegirTipoDocumental(true)}
 			{#if esPdf && !separando}
@@ -347,6 +365,25 @@
 					</button>
 				</p>
 			{/if}
+		</div>
+	{/if}
+
+	{#if (aMano || (formatoDistinto && !dudosa)) && tipoActual}
+		<!-- NEX-676: el tipo lo eligió una persona y no el clasificador. NEX-677: su formato no coincide con los ejemplos de ese tipo. Alguien compara el documento
+		     con lo que se leyó y confirma, o elige otro. -->
+		<div
+			class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-950/40"
+			data-testid={aMano ? 'resolver-tipo-a-mano' : 'resolver-formato-distinto'}
+		>
+			<p class="flex items-center gap-1.5 text-sm font-medium text-amber-900 dark:text-amber-100">
+				<CircleAlert class="size-4 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+				{aMano ? (formatoDistinto ? 'Tipo documental elegido a mano, con formato distinto' : 'Tipo documental elegido a mano') : 'Formato distinto al de los ejemplos'}
+			</p>
+			<p class="mt-0.5 text-xs text-amber-800 dark:text-amber-200" data-testid={aMano ? 'tipo-a-mano-texto' : 'formato-distinto-texto'}>
+				{[aMano && textoDeTipoElegido(aMano, tipoActual.nombre), formatoDistinto && textoDeFormato(formatoDistinto, tipoActual.nombre)].filter(Boolean).join(' ')}
+				{aMano ? '' : 'Puede ser otro documento con los mismos datos.'} Revisa el documento: confirma que sí es o elige otro tipo.
+			</p>
+			{@render elegirTipoDocumental(true)}
 		</div>
 	{/if}
 
@@ -375,7 +412,7 @@
 				{/if}
 			</p>
 			{#if !generico?.aceptado && reconocido}
-				<!-- 2026-12-21: el clasificador sí lo reconoció, pero se tomó por una hoja que solo transcribe sus datos. Si se equivocó, un clic lo corrige. -->
+				<!-- 2026-12-21: el clasificador sí lo reconoció, pero no se tomó ese tipo por el motivo de arriba. Si fue un error, un clic lo corrige. -->
 				<div class="mt-2 flex flex-wrap items-center gap-2" data-testid="sin-tipo-reconocido">
 					<span class="text-xs text-amber-900 dark:text-amber-100">¿Sí es el documento?</span>
 					<Button size="sm" variant="outline" class="h-7 bg-card px-3" disabled={ocupado !== null} onclick={() => elegirTipo(reconocido)} data-testid="es-el-reconocido" data-tipo-id={reconocido.id}>
@@ -415,7 +452,7 @@
 					<p class="mt-1.5 text-[11px] text-amber-800 dark:text-amber-200" role="status">Leyendo el documento; puede tardar hasta un minuto.</p>
 				{/if}
 				{#if otrosTipos.length}
-					<p class="mt-2.5 text-xs text-amber-900 dark:text-amber-100">¿Es de un tipo que ya existe? Elígelo y se procesa con ese tipo.</p>
+					<p class="mt-2.5 text-xs text-amber-900 dark:text-amber-100">¿Es de un tipo que ya existe? Elígelo: se procesa con ese tipo y queda por confirmar.</p>
 					{@render elegirTipoDocumental(false, false)}
 				{/if}
 				<p class="mt-2 text-[11px] text-amber-800 dark:text-amber-200">
@@ -460,7 +497,7 @@
 	{/if}
 
 	<!-- Entrega 2: cambiar el tipo de un documento que no está en duda (se equivocó con confianza alta). Plegado: es la excepción. -->
-	{#if !dudosa && tipoActual && otrosTipos.length > 0}
+	{#if !dudosa && !aMano && !formatoDistinto && tipoActual && otrosTipos.length > 0}
 		{#if cambiarTipo}
 			<div class="rounded-lg border border-border bg-muted/40 px-3 py-2.5" data-testid="resolver-cambiar-tipo">
 				<p class="text-xs text-foreground">Es «{tipoActual.nombre}». Si es de otro tipo, elígelo.</p>
@@ -542,7 +579,7 @@
 					Separar por páginas
 				</button>
 			{/if}
-			{#if !dudosa && tipoActual && otrosTipos.length > 0 && !cambiarTipo}
+			{#if !dudosa && !aMano && !formatoDistinto && tipoActual && otrosTipos.length > 0 && !cambiarTipo}
 				<button
 					type="button"
 					class="flex items-center gap-1 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline disabled:opacity-50"

@@ -1,6 +1,7 @@
 /**
  * BFF: un conector — leerlo con su especificación (GET, para editarlo), editarlo (PUT: lo que no se manda se conserva; sin `auth.secreto`, la
- * credencial también, mientras `urlBase` no cambie de servidor) y borrarlo (DELETE).
+ * credencial también, mientras `urlBase` no cambie de servidor) y borrarlo (DELETE). `postAutorizadas`: las POST que se autorizan en esta edición
+ * como operaciones de consulta (NEX-680); las que el conector ya exponía no hace falta repetirlas.
  */
 
 import { json, type RequestHandler } from '@sveltejs/kit';
@@ -27,7 +28,7 @@ export const PUT: RequestHandler = async ({ cookies, request, locals, params }) 
 	const datos = await request.json().catch(() => null);
 	if (!datos || typeof datos !== 'object') return json({ mensaje: 'Faltan los cambios.' }, { status: 400 });
 	const cambios: Record<string, unknown> = { tenant: tenantDe(locals) };
-	for (const campo of ['nombre', 'descripcion', 'urlBase', 'spec', 'operaciones', 'auth']) {
+	for (const campo of ['nombre', 'descripcion', 'urlBase', 'spec', 'operaciones', 'auth', 'postAutorizadas']) {
 		if (campo in datos) cambios[campo] = (datos as Record<string, unknown>)[campo];
 	}
 	return reenviarANexus(cookies, 'PUT', `/conectores/${encodeURIComponent(params.id ?? '')}`, cambios);

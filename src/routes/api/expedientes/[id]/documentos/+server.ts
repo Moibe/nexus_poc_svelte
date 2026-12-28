@@ -16,6 +16,9 @@
  * navegador lo calculó, viaja solo para VERIFICAR la transferencia.
  *
  * Un expediente de otra organización contesta 404 igual que uno que no existe; un rol que solo lee, 403.
+ *
+ * Desde el 2026-12-24 (NEX-678), si el tipo documental que se le reconoció tiene puesta una «Verificación al cargar», la respuesta lo dice (`verificacionAlCargar`)
+ * y aquí empieza esa verificación, sin esperarla: su veredicto se pide en `…/documentos/<doc>/verificacion`.
  */
 
 import { json, type RequestHandler } from '@sveltejs/kit';
@@ -23,6 +26,7 @@ import { json, type RequestHandler } from '@sveltejs/kit';
 import { TIMEOUT_MS, mensajeDeError, tenantDe, urlNexus } from '$lib/server/nexus';
 import { rechazarSiNoEsDocumento } from '$lib/server/subidas';
 import { cabecerasConSesion } from '$lib/server/sesion';
+import { verificarTrasExtraer } from '$lib/server/verificacion';
 
 // Los mismos tres números alineados que el resto de las subidas: el dropzone, este guardia y MAX_SUBIDA_MB en el .env del back.
 const MAX_MB = 20;
@@ -94,9 +98,12 @@ export const POST: RequestHandler = async ({ cookies, locals, request, params })
 		return fallo(mensaje, respuesta.status);
 	}
 
+	let cuerpo: unknown;
 	try {
-		return json(JSON.parse(texto), { status: 201 });
+		cuerpo = JSON.parse(texto);
 	} catch {
 		return fallo('nexus_back respondió algo que no es JSON.', 502);
 	}
+	verificarTrasExtraer(cookies, tenant, params.id ?? '', cuerpo);
+	return json(cuerpo, { status: 201 });
 };

@@ -4,8 +4,8 @@
 	 * El DETALLE de un documento: los DATOS EXTRAÍDOS que se guardaron al procesarlo (2026-10-29, Moibe: «una cosa es el file y otra los datos que se
 	 * extrajeron»; migración 0007). Enseña su tipo documental, su última corrida (cuándo, con qué confianza, cuántas lleva) y, en dos pestañas:
 	 *
-	 *   · «PDF»: lo que diría el informe en PDF de las bandejas —«Información», «Procesamiento OCR» y «Campos extraídos» (valor, confianza y página de cada campo; lo que
-	 *     el esquema pedía y no apareció sale como «No apareció») y los avisos—, armado con `construirInformeDeDatos`: lo que se ve aquí es lo que se descarga.
+	 *   · «PDF»: lo que diría el informe en PDF de las bandejas —«Información», «Procesamiento OCR», «Campos extraídos» (valor, confianza y página de cada campo; lo que
+	 *     el esquema pedía y no apareció sale como «No apareció»), «Metadatos del archivo» (NEX-681) y los avisos—, armado con `construirInformeDeDatos`: lo que se ve aquí es lo que se descarga.
 	 *   · «JSON»: lo mismo que dice nexus_back, tal cual.
 	 *
 	 * Moibe, 2026-11-06: «Detalle nos llevará aquí. En lugar de decir Campos y JSON debe decir PDF y JSON, y mostrará la info acorde, ambos tendrán abajo un botón de
@@ -31,14 +31,22 @@
 	 *
 	 * NEX-614 (2026-11-20): una corrección a mano se conserva cuando el documento se vuelve a extraer. El campo lo dice («corregido; se conservó al volver a
 	 * extraer» y lo que leyó la extracción nueva), y lo que NO se pudo conservar sale como aviso al final, con su motivo (`avisoDeCorreccionesSinTrasladar`).
+	 *
+	 * Datos que no pueden ser (NEX-675, 2026-12-23): la cabecera dice la confianza de la lectura y, aparte, cuántos datos no son válidos; cada campo que trae
+	 * uno lo dice debajo de su valor, con el porqué, y el informe lleva un aviso al final. Se puede leer al 100 % un dato que no es posible.
+	 *
+	 * Tipo elegido a mano (NEX-676, 2026-12-25): si el tipo lo eligió una persona y no el clasificador, el documento está «En duda» hasta que alguien confirme
+	 * que sí es, aunque no quede ningún campo por revisar. Dentro de su expediente, quien organiza lo confirma arriba (`ResolverDuda`); donde eso no sale
+	 * («Archivos procesados», o quien solo consulta) lo dice aquí un aviso, y «Marcar como verificado» también lo da por bueno. El informe lleva el suyo.
 	 */
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import { invalidateAll } from '$app/navigation';
-	import type { Snippet } from 'svelte';
+	import { untrack, type Snippet } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Download from '@lucide/svelte/icons/download';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
@@ -52,9 +60,13 @@
 	import ZonaEnDocumento from '$lib/components/expedientes/ZonaEnDocumento.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { avisarExito } from '$lib/state/avisos.svelte';
-	import { descargarBlob, descargarPdf, sinExtension } from '$lib/documentos/descargar';
+	import { descargarBlob, descargarPdf, sinExtension, type FilaInforme } from '$lib/documentos/descargar';
 	import {
+		avisoDeFormatoDistinto,
+		avisoDeTipoElegido,
 		construirInformeDeDatos,
+		cuantosDatosInvalidos,
+		datosInvalidos,
 		fechaHoraDe,
 		nombreDeCampo,
 		revisionDeCampos,
@@ -63,7 +75,10 @@
 		type Campo,
 		type Datos
 	} from '$lib/expedientes/datosExtraidos';
-	import { estaRevisado, fechaCorta, textoDeVerificacion, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
+	import FormatoDeDocumento from '$lib/components/expedientes/FormatoDeDocumento.svelte';
+	import SeccionDeMetadatos from '$lib/components/expedientes/SeccionDeMetadatos.svelte';
+	import { TITULO_METADATOS } from '$lib/documentos/metadatosDeArchivo';
+	import { estaRevisado, faltaConfirmarTipo, fechaCorta, formatoPorConfirmar, textoDeVerificacion, tipoPorConfirmar, type DocumentoDeExpediente, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
 
 	/**
 	 * `contexto` es de dónde se abrió, para la migaja de arriba («Archivos procesados» por omisión) y, si viene, el expediente que sale en el informe. `detalle` es el documento
@@ -129,6 +144,8 @@
 	 */
 	const porRevisar = $derived.by(() => (datos && !estaRevisado(verificacion) ? revisionDeCampos(datos.campos).pendientes.length : 0));
 	const conRevisar = $derived(puedeCorregir && !!datos && Array.isArray(datos.campos) && datos.campos.length > 0);
+	/** NEX-675: cuántos campos traen hoy un dato que no puede ser (la cabecera lo dice aparte de la confianza de la lectura). */
+	const invalidos = $derived(datosInvalidos(datos?.campos));
 	const pestanas = $derived<[typeof vista, string][]>([['pdf', 'PDF'], ['json', 'JSON'], ...(conRevisar ? [['revisar', 'Revisar campos'] as [typeof vista, string]] : [])]);
 
 	/** El campo cuya zona se está viendo en el documento original (su ruta), o `null`. */
@@ -219,6 +236,27 @@
 	/** La verificación vigente, según lo que trajo la página (y lo que contestó el servidor al verificar aquí). */
 	let verificacion = $state<VerificacionDeDocumento | null>(null);
 	const textoVerificacion = $derived(textoDeVerificacion(verificacion));
+	/** NEX-676: falta confirmar el tipo documental, que eligió una persona. */
+	const faltaElTipo = $derived(tipoPorConfirmar(verificacion));
+	/** NEX-677: su formato no coincide con los ejemplos de su tipo y nadie ha confirmado que sí es. */
+	const faltaElFormato = $derived(formatoPorConfirmar(verificacion));
+	const nombreDelTipo = $derived(datos?.extraccion?.tipoDocumental.nombre ?? documento?.detalle?.tipoDocumental?.nombre);
+	/** Los avisos de aquí solo salen donde no está el recuadro que lo resuelve (`ResolverDuda`: dentro del expediente y para quien organiza). */
+	const avisosPorConfirmar = $derived(
+		acciones && puedeCorregir
+			? []
+			: [
+					faltaElTipo ? { id: 'tipo-a-mano', aviso: avisoDeTipoElegido(verificacion, nombreDelTipo) } : null,
+					faltaElFormato ? { id: 'formato-distinto', aviso: avisoDeFormatoDistinto(verificacion, nombreDelTipo) } : null
+				].flatMap((a) => (a?.aviso ? [{ id: a.id, ...a.aviso }] : []))
+	);
+	/** Qué da por bueno «Marcar como verificado». */
+	const ayudaDeVerificar = $derived.by(() => {
+		const revision = `${porRevisar === 1 ? '1 campo pide' : `${porRevisar} campos piden`} revisión`;
+		if (faltaElTipo || faltaElFormato)
+			return `Da por bueno el tipo documental, ${faltaElTipo ? 'que se eligió a mano' : 'aunque su formato no coincide con los ejemplos'}${porRevisar > 0 ? `, y los datos; ${revision}` : ': quedará como «Revisado»'}`;
+		return porRevisar > 0 ? `Da por buenos los datos; ${revision}` : 'Ningún campo pide revisión: quedará como «Revisado»';
+	});
 	async function marcarVerificado() {
 		if (!documento || verificando || guardandoTodo) return;
 		errorVerificar = '';
@@ -300,10 +338,15 @@
 			}
 			atendidos.delete(doc.id);
 			const n = quedo.pendientes;
+			// NEX-676 y NEX-677: puede haber vuelto solo por su tipo (elegido a mano, o con formato distinto), sin ningún campo que revisar.
+			const porQue = [
+				n > 0 || !faltaConfirmarTipo(quedo) ? `${n === 1 ? '1 campo pide' : `${n} campos piden`} revisión` : '',
+				faltaConfirmarTipo(quedo) ? `falta confirmar su tipo documental, ${tipoPorConfirmar(quedo) ? 'que se eligió a mano' : 'porque su formato no coincide con los ejemplos'}` : ''
+			];
 			avisarExito(
 				'Documento reabierto',
 				quedo.estado === 'requiere_verificacion'
-					? `«${doc.nombre}» volvió a «En duda»: ${n === 1 ? '1 campo pide' : `${n} campos piden`} revisión. Lo anterior se conserva en su historial.`
+					? `«${doc.nombre}» volvió a «En duda»: ${porQue.filter(Boolean).join(' y ')}. Lo anterior se conserva en su historial.`
 					: `«${doc.nombre}» volvió a «Procesado»: ningún campo pide revisión.`
 			);
 			await invalidateAll();
@@ -358,9 +401,17 @@
 
 	let error = $state('');
 	let abierto = $state(false);
+	/** El documento que ya se está enseñando. */
+	let idAbierto: string | null = null;
 
 	$effect(() => {
 		const doc = documento;
+		// Se pidió revisar el que ya está abierto (desde su veredicto, que se abre encima; NEX-678): solo cambia de pestaña. Armarlo de nuevo tiraría lo escrito.
+		if (doc && doc.id === idAbierto && untrack(() => datos !== null)) {
+			if (doc.vista === 'revisar' && untrack(() => conRevisar)) vista = 'revisar';
+			return;
+		}
+		idAbierto = doc?.id ?? null;
 		abierto = doc !== null;
 		datos = null;
 		error = '';
@@ -397,6 +448,25 @@
 	});
 </script>
 
+<!-- El valor de un renglón del informe y, debajo, su nota si la trae (NEX-675: «Dato no válido: …»). -->
+{#snippet valorDeFila(fila: FilaInforme)}
+	{fila.valor}
+	{#if fila.nota}
+		<span class="mt-1 flex items-start gap-1 text-xs font-medium text-amber-800 dark:text-amber-200" data-testid="fila-nota">
+			<TriangleAlert class="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+			<span>{fila.nota}</span>
+		</span>
+	{/if}
+{/snippet}
+
+<!-- Un renglón del informe que no lleva a ningún lado: «etiqueta · valor». -->
+{#snippet renglonDeInforme(fila: FilaInforme)}
+	<div class="flex gap-4 border-b border-border px-1 py-2 text-sm" data-testid="informe-fila">
+		<dt class="w-44 shrink-0 text-xs text-muted-foreground">{fila.etiqueta}</dt>
+		<dd class="min-w-0 flex-1 wrap-break-word text-foreground">{@render valorDeFila(fila)}</dd>
+	</div>
+{/snippet}
+
 <DialogPrimitive.Root bind:open={abierto} onOpenChange={(v) => !v && pedirCerrar()}>
 	<DialogPrimitive.Portal>
 		<DialogPrimitive.Overlay class="supports-backdrop-filter:backdrop-blur-xs fixed inset-0 z-60 bg-black/10" />
@@ -431,6 +501,17 @@
 						{#if datos?.extraccion}
 							{datos.extraccion.tipoDocumental.nombre ?? 'Tipo documental eliminado'} · {fechaCorta(datos.extraccion.terminadaEn)}
 							{#if datos.extraccion.confianzaPromedio !== null}· confianza {confianzaCorta(datos.extraccion.confianzaPromedio)}%{/if}
+							{#if invalidos > 0}
+								<!-- NEX-675: aparte de la confianza con que se leyó. -->
+								·
+								<span class="inline-flex items-center gap-1 font-medium text-amber-700 dark:text-amber-300" data-testid="datos-invalidos">
+									<TriangleAlert class="size-3 shrink-0" aria-hidden="true" />{cuantosDatosInvalidos(invalidos).toLowerCase()}
+								</span>
+							{/if}
+							{#if verificacion?.formato}
+								<!-- NEX-677: si su formato coincide con los ejemplos de referencia de su tipo. -->
+								· <span class="inline-flex align-middle"><FormatoDeDocumento formato={verificacion.formato} tipo={nombreDelTipo} confirmado={!faltaElFormato} /></span>
+							{/if}
 							{#if datos.extraccion.totalCorridas > 1}· procesado {datos.extraccion.totalCorridas} veces{/if}
 						{:else if datos?.clasificacion?.tipoDocumental}
 							Clasificado como {datos.clasificacion.tipoDocumental.nombre}, sin datos extraídos todavía
@@ -444,6 +525,21 @@
 			{#if acciones && documento}
 				<div class="max-h-[40%] shrink-0 overflow-y-auto pb-3" data-testid="datos-acciones">{@render acciones(documento)}</div>
 			{/if}
+
+			{#each datos ? avisosPorConfirmar : [] as aviso, i (aviso.id)}
+				<!-- NEX-676 y NEX-677: por qué está «En duda» aunque sus campos vengan bien, donde no sale el recuadro que lo resuelve. Con los datos ya leídos, para que
+				     salga entero de una vez: qué hacer depende de si hay campos que revisar. -->
+				<div class="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-950/40" data-testid="aviso-{aviso.id}">
+					<p class="flex items-center gap-1.5 text-sm font-medium text-amber-900 dark:text-amber-100">
+						<CircleAlert class="size-4 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+						{aviso.titulo}
+					</p>
+					<p class="mt-0.5 text-xs text-amber-800 dark:text-amber-200">
+						{aviso.texto}
+						{#if conRevisar && i === avisosPorConfirmar.length - 1}Si es correcto, usa «Marcar como verificado» en «Revisar campos»; si no, elígele otro tipo en el Detalle de su expediente.{/if}
+					</p>
+				</div>
+			{/each}
 
 			<!-- Dos pestañas: el PDF (lo que diría el informe) y el JSON. Sin datos no hay nada que cambiar. -->
 			{#if datos}
@@ -518,6 +614,13 @@
 						{#each informe.secciones as seccion, s (seccion.titulo)}
 							<!-- La tercera sección son los campos, uno por renglón y en el orden de `datos.campos`: el que tiene página se puede seleccionar para verlo en el original. -->
 							{@const sonCampos = s === 2 && datos.campos.length > 0}
+							{#if seccion.titulo === TITULO_METADATOS}
+								<SeccionDeMetadatos {seccion} clase="mb-4" claseTitulo="mb-1 text-sm font-semibold text-foreground">
+									<dl>
+										{#each seccion.filas as fila (fila.etiqueta)}{@render renglonDeInforme(fila)}{/each}
+									</dl>
+								</SeccionDeMetadatos>
+							{:else}
 							<section class="mb-4">
 								<h3 class="mb-1 text-sm font-semibold text-foreground">{seccion.titulo}</h3>
 								{#if sonCampos}
@@ -538,18 +641,16 @@
 													onclick={() => (rutaVista = rutaVista === campo.ruta ? null : campo.ruta)}
 												>
 													<dt class="w-44 shrink-0 text-xs text-muted-foreground">{fila.etiqueta}</dt>
-													<dd class="min-w-0 flex-1 wrap-break-word text-foreground">{fila.valor}</dd>
+													<dd class="min-w-0 flex-1 wrap-break-word text-foreground">{@render valorDeFila(fila)}</dd>
 												</button>
 											</div>
 										{:else}
-											<div class="flex gap-4 border-b border-border px-1 py-2 text-sm" data-testid="informe-fila">
-												<dt class="w-44 shrink-0 text-xs text-muted-foreground">{fila.etiqueta}</dt>
-												<dd class="min-w-0 flex-1 wrap-break-word text-foreground">{fila.valor}</dd>
-											</div>
+											{@render renglonDeInforme(fila)}
 										{/if}
 									{/each}
 								</dl>
 							</section>
+							{/if}
 						{/each}
 						{#each informe.avisos ?? [] as aviso (aviso.titulo)}
 							<div class="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="informe-aviso">
@@ -628,7 +729,7 @@
 							class="h-9.5 gap-2 px-4"
 							data-testid="reabrir"
 							disabled={reabriendo || guardandoTodo}
-							title="Vuelve a «En duda» si algún campo pedía revisión; lo revisado antes se conserva en el historial"
+							title="Vuelve a «En duda» si algo pedía revisión; lo revisado antes se conserva en el historial"
 							onclick={reabrir}
 						>
 							{#if reabriendo}<LoaderCircle class="size-4 animate-spin" />{:else}<RotateCcw class="size-4" />{/if}
@@ -642,7 +743,7 @@
 							class="h-9.5 gap-2 px-4"
 							data-testid="marcar-verificado"
 							disabled={verificando || guardandoTodo}
-							title={porRevisar > 0 ? `Da por buenos los ${porRevisar === 1 ? 'datos; 1 campo pide' : `datos; ${porRevisar} campos piden`} revisión` : 'Ningún campo pide revisión: quedará como «Revisado»'}
+							title={ayudaDeVerificar}
 							onclick={marcarVerificado}
 						>
 							{#if verificando}<LoaderCircle class="size-4 animate-spin" />{:else}<BadgeCheck class="size-4" />{/if}

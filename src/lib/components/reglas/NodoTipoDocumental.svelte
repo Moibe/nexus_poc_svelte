@@ -196,7 +196,7 @@
 				type="source"
 				position={Position.Right}
 				id={HANDLE_DOCUMENTO}
-				title="El documento entero: conéctalo a «Existe documento» para preguntar si el expediente lo trae"
+				title="El documento entero: conéctalo a «Existe documento» para preguntar si el expediente lo trae, o a una consulta que lleva un archivo para mandárselo a la API"
 				class="forma-documento"
 			/>
 		</div>

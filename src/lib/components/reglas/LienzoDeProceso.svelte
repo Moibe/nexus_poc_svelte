@@ -104,6 +104,7 @@
 		NODO_VALOR_FINAL,
 		TEXTOS_DEL_RESULTADO,
 		abrirProceso,
+		acomodarAlCrecer,
 		columnasDeOtroGrupo,
 		entradasDeProcesoNuevo,
 		evaluar,
@@ -138,7 +139,7 @@
 		type DatosNodoValorFinal,
 		type FotoDeProceso
 	} from '$lib/reglas/reglas';
-	import { CLAVE_CATALOGO_CONECTORES, type CatalogoDeConectores, type Conector } from '$lib/conectores/conectores';
+	import { CLAVE_CATALOGO_CONECTORES, esPost, type CatalogoDeConectores, type Conector } from '$lib/conectores/conectores';
 	import { avisarExito } from '$lib/state/avisos.svelte';
 	import { estadoBiblioteca, tiposDocumentales } from '$lib/state/configuracion.svelte';
 	import {
@@ -158,7 +159,7 @@
 	let { procesoDeEntrada = 'nuevo' }: { procesoDeEntrada?: string } = $props();
 	const esNuevo = $derived(procesoDeEntrada === 'nuevo');
 
-	const { screenToFlowPosition, fitView, updateNodeData } = useSvelteFlow();
+	const { screenToFlowPosition, fitView, updateNodeData, getViewport, setViewport } = useSvelteFlow();
 
 	let nodes = $state.raw<Node[]>([]);
 	let edges = $state.raw<Edge[]>([]);
@@ -245,14 +246,27 @@
 	// aquí se le preguntan a la API de verdad (por `/api/conectores/<id>/consultar`, que llama nexus_back con la credencial guardada), con una pausa tras
 	// la última tecla. Lo respondido se recuerda mientras la pantalla esté abierta; una que no se pudo preguntar (el tope, la red, el conector ya no
 	// existe) no se reintenta sola: se avisa en el nodo, con «Reintentar». Que la API conteste con un error suyo (404, 401) SÍ es una respuesta.
+	//
+	// Una operación que ENVÍA información (POST, NEX-680) no se consulta sola: probar un ejemplo no debe registrar nada en el sistema de un tercero sin que
+	// alguien lo decida. El nodo ofrece «Consultar con los ejemplos»; al ejecutar el proceso sí se consulta. Cuál es POST lo dice el catálogo de conectores,
+	// así que hasta que no está leído no se pregunta nada.
 	let consultando = $state<Set<string>>(new Set());
 	let erroresDeConsulta = $state<Record<string, string>>({});
 	const PAUSA_CONSULTA_MS = 900;
 	let esperaConsulta: ReturnType<typeof setTimeout> | undefined;
+	const consultasAMano = $derived(
+		new Set(
+			evaluacion.consultasPendientes
+				.filter((p) => esPost(catalogoConectores.find((c) => c.id === p.conectorId)?.operaciones.find((o) => o.id === p.operacionId)))
+				.map((p) => p.llave)
+		)
+	);
 	$effect(() => {
-		const faltan = evaluacion.consultasPendientes.filter((p) => !untrack(() => consultando.has(p.llave)) && !untrack(() => p.llave in erroresDeConsulta));
+		const faltan = evaluacion.consultasPendientes.filter(
+			(p) => !consultasAMano.has(p.llave) && !untrack(() => consultando.has(p.llave)) && !untrack(() => p.llave in erroresDeConsulta)
+		);
 		clearTimeout(esperaConsulta);
-		if (faltan.length === 0) return;
+		if (catalogoEstado !== 'listo' || faltan.length === 0) return;
 		esperaConsulta = setTimeout(() => void consultarPendientes(faltan), PAUSA_CONSULTA_MS);
 		return () => clearTimeout(esperaConsulta);
 	});
@@ -269,7 +283,10 @@
 					});
 					const cuerpo = await r.json().catch(() => null);
 					if (r.ok && cuerpo && typeof cuerpo.estatus === 'number') {
-						respuestas = { ...respuestas, [p.llave]: { ok: cuerpo.ok === true, estatus: cuerpo.estatus, json: cuerpo.json ?? null, error: cuerpo.error ?? null } };
+						respuestas = {
+							...respuestas,
+							[p.llave]: { ok: cuerpo.ok === true, estatus: cuerpo.estatus, json: cuerpo.json ?? null, error: cuerpo.error ?? null, credencialVencida: cuerpo.credencialVencida === true }
+						};
 					} else {
 						mensaje = typeof cuerpo?.mensaje === 'string' ? cuerpo.mensaje : 'No se pudo consultar la API.';
 					}
@@ -283,6 +300,11 @@
 			})
 		);
 	}
+	/** «Consultar con los ejemplos» del nodo (o su «Reintentar»): la persona pide una de las que no se piden solas. */
+	function consultarAhora(llave: string) {
+		const pedido = evaluacion.consultasPendientes.find((p) => p.llave === llave);
+		if (pedido && !consultando.has(llave)) void consultarPendientes([pedido]);
+	}
 	/** «Reintentar» del nodo: olvida el fallo (y la respuesta, si la hubo) de su consulta y la vuelve a pedir. */
 	function reintentarConsulta(llave: string) {
 		const errores = { ...erroresDeConsulta };
@@ -291,6 +313,7 @@
 		const r = { ...respuestas };
 		delete r[llave];
 		respuestas = r;
+		if (consultasAMano.has(llave)) consultarAhora(llave);
 	}
 
 	// Los conectores de la organización, para el desplegable de cada consulta: se piden la primera vez que el lienzo tiene una.
@@ -391,7 +414,11 @@
 		get erroresDeConsulta() {
 			return erroresDeConsulta;
 		},
-		reintentarConsulta
+		reintentarConsulta,
+		get consultasAMano() {
+			return consultasAMano;
+		},
+		consultarAhora
 	});
 
 	/** Los tipos que ya tienen su nodo. */
@@ -422,22 +449,88 @@
 	type Posicion = { x: number; y: number };
 
 	/**
-	 * Lo que mide un nodo nuevo mientras no se ha pintado: todos son de 288 px de ancho y nacen cortos. Los que ya están usan lo que midió la librería.
+	 * Lo que mide un nodo nuevo mientras no se ha pintado: casi todos son de 288 px de ancho y nacen cortos. Los que ya están usan lo que midió la librería.
 	 * Un nodo nuevo se corre a la derecha de lo que taparía (NEX-540); mover uno que ya está puesto no pasa por aquí.
 	 */
 	const TAMANO_DE_NODO_NUEVO = { ancho: 288, alto: 160 };
-	function libre(posicion: Posicion): Posicion {
+	/** «Consultar API» nace corto y crece al elegir la operación: se le aparta desde el principio lo que ocupa con tres parámetros, para que no brinque. */
+	const TAMANO_DE_CONSULTA = { ancho: 320, alto: 700 };
+
+	// ── Un nodo que CRECE no tapa a otro (2026-12-26): al elegir la operación de «Consultar API» o agregar campos a un tipo documental, la tarjeta se
+	// alarga hacia abajo y dejaba escondida a la que estuviera ahí. Quién se corre lo decide `acomodarAlCrecer`; aquí se lleva la cuenta de lo que medía
+	// cada una y de dónde la puso el lienzo: si sigue en ese punto exacto, nadie la ha movido. Las de un proceso abierto cuentan como puestas a mano.
+	const puestasPorElLienzo = new Map<string, Posicion>();
+	const medidas = new Map<string, { ancho: number; alto: number }>();
+	/** Los que aún no se han pintado: si resultan más grandes de lo supuesto se corren ellos, también si se soltaron a mano (nadie los ha visto todavía). */
+	const sinPintar = new Set<string>();
+	/** Registra un nodo que se acaba de poner; `soltado` si la persona lo soltó en ese lugar. */
+	function alPoner(id: string, posicion: Posicion, soltado: boolean, tamano = TAMANO_DE_NODO_NUEVO) {
+		if (soltado) puestasPorElLienzo.delete(id);
+		else puestasPorElLienzo.set(id, posicion);
+		medidas.set(id, tamano);
+		sinPintar.add(id);
+	}
+	const estaAMano = (n: Node) => {
+		const p = puestasPorElLienzo.get(n.id);
+		return !p || p.x !== n.position.x || p.y !== n.position.y;
+	};
+	$effect(() => {
+		let actuales = nodes;
+		for (const { id, measured } of nodes) {
+			if (!measured?.width || !measured.height) continue;
+			const ahora = { ancho: measured.width, alto: measured.height };
+			const antes = medidas.get(id);
+			const nuevo = sinPintar.delete(id);
+			medidas.set(id, ahora);
+			if (!antes || (ahora.ancho <= antes.ancho && ahora.alto <= antes.alto)) continue;
+			const movidas = acomodarAlCrecer(
+				id,
+				antes,
+				actuales.map((n) => ({
+					id: n.id,
+					x: n.position.x,
+					y: n.position.y,
+					ancho: n.measured?.width ?? TAMANO_DE_NODO_NUEVO.ancho,
+					alto: n.measured?.height ?? TAMANO_DE_NODO_NUEVO.alto,
+					aMano: n.id === id && nuevo ? false : estaAMano(n)
+				}))
+			);
+			if (movidas.size === 0) continue;
+			for (const [cual, lugar] of movidas) if (puestasPorElLienzo.has(cual)) puestasPorElLienzo.set(cual, lugar);
+			actuales = actuales.map((n) => (movidas.has(n.id) ? { ...n, position: movidas.get(n.id)! } : n));
+			const lugar = movidas.get(id);
+			if (lugar) untrack(() => seguirALaVista(lugar.x, ahora.ancho));
+		}
+		if (actuales !== nodes) nodes = actuales;
+	});
+	/** Si la tarjeta que se acaba de poner, o en la que se está trabajando, quedó fuera de lo que se ve por la derecha, la vista la sigue (sin cambiar el acercamiento). */
+	function seguirALaVista(x: number, ancho: number) {
+		const visible = zona?.clientWidth;
+		if (!visible) return;
+		const vista = getViewport();
+		const sobra = (x + ancho) * vista.zoom + vista.x + 24 - visible;
+		if (sobra > 0) void setViewport({ ...vista, x: vista.x - sobra }, { duration: 300 });
+	}
+
+	function libre(posicion: Posicion, tamano = TAMANO_DE_NODO_NUEVO): Posicion {
 		const ocupadas = nodes.map((n) => ({
 			x: n.position.x,
 			y: n.position.y,
 			ancho: n.measured?.width ?? n.width ?? TAMANO_DE_NODO_NUEVO.ancho,
 			alto: n.measured?.height ?? n.height ?? TAMANO_DE_NODO_NUEVO.alto
 		}));
-		return posicionLibre(posicion, TAMANO_DE_NODO_NUEVO, ocupadas);
+		return posicionLibre(posicion, tamano, ocupadas);
+	}
+
+	function ponerNodo(nuevo: Node, soltado: boolean, tamano = TAMANO_DE_NODO_NUEVO) {
+		alPoner(nuevo.id, nuevo.position, soltado, tamano);
+		nodes = [...nodes, nuevo];
+		// Los del alta (`sembrar`) se ponen todos juntos y la vista se ajusta a ellos al final.
+		if (!sumandoAvisos) seguirALaVista(nuevo.position.x, tamano.ancho);
 	}
 
 	/** Pone el tipo en el lienzo en `posicion` (coordenadas del lienzo). Si ya está, no lo duplica: lo enfoca. */
-	function agregar(tipoId: string, posicion: Posicion) {
+	function agregar(tipoId: string, posicion: Posicion, soltado = false) {
 		// La paleta solo ofrece activos, pero lo que se suelta llega por el arrastre: se comprueba aquí también.
 		const estado = estadoDeTipoEnLienzo(tiposDocumentales, tipoId);
 		if (estado !== 'activo') {
@@ -457,12 +550,12 @@
 		// Se registra la versión del tipo con la que se arma el proceso (NEX-542); si la biblioteca aún no lo trae, queda sin registrar.
 		const version = tiposDocumentales.find((t) => t.id === tipoId)?.version;
 		const nuevo: Node<DatosNodoTipo> = { id, type: NODO_TIPO, position: libre(posicion), data: { tipoId, campos: [], ...(version === undefined ? {} : { version }) } };
-		nodes = [...nodes, nuevo];
+		ponerNodo(nuevo, soltado);
 	}
 
 	/** Un operador es una regla nueva cada vez: se puede poner las veces que haga falta. El número no se reutiliza al quitar. */
 	let operadoresPuestos = 0;
-	function agregarOperador(clave: string, posicion: Posicion) {
+	function agregarOperador(clave: string, posicion: Posicion, soltado = false) {
 		const operador = operadorDe(clave);
 		if (!operador) return;
 		operadoresPuestos += 1;
@@ -472,12 +565,12 @@
 			position: libre(posicion),
 			data: { operador: operador.clave as ClaveOperador, a: '', b: '', ...(usaTerceraEntrada(operador.clave) ? { c: '' } : {}) }
 		};
-		nodes = [...nodes, nuevo];
+		ponerNodo(nuevo, soltado);
 	}
 
 	/** Un valor fijo también se puede poner las veces que haga falta, y su número tampoco se reutiliza. */
 	let constantesPuestas = 0;
-	function agregarConstante(posicion: Posicion) {
+	function agregarConstante(posicion: Posicion, soltado = false) {
 		constantesPuestas += 1;
 		const nuevo: Node<DatosNodoConstante> = {
 			id: `constante-${constantesPuestas}`,
@@ -485,25 +578,25 @@
 			position: libre(posicion),
 			data: { familia: 'texto', valor: '' }
 		};
-		nodes = [...nodes, nuevo];
+		ponerNodo(nuevo, soltado);
 	}
 
 	/** Una consulta a una API se puede poner las veces que haga falta, y su número tampoco se reutiliza. */
 	let consultasPuestas = 0;
-	function agregarConsulta(posicion: Posicion) {
+	function agregarConsulta(posicion: Posicion, soltado = false) {
 		consultasPuestas += 1;
 		const nuevo: Node<DatosNodoConsulta> = {
 			id: `consulta-${consultasPuestas}`,
 			type: NODO_CONSULTA,
-			position: libre(posicion),
+			position: libre(posicion, TAMANO_DE_CONSULTA),
 			data: { conectorId: '', conector: '', operacionId: '', operacion: '', parametros: [], campo: '', familia: 'texto' }
 		};
-		nodes = [...nodes, nuevo];
+		ponerNodo(nuevo, soltado, TAMANO_DE_CONSULTA);
 	}
 
 	/** Un valor final se puede poner las veces que haga falta (cada uno es un dato de la lista de la corrida) y su número no se reutiliza. */
 	let valoresFinalesPuestos = 0;
-	function agregarValorFinal(posicion: Posicion) {
+	function agregarValorFinal(posicion: Posicion, soltado = false) {
 		valoresFinalesPuestos += 1;
 		const nuevo: Node<DatosNodoValorFinal> = {
 			id: `valor-final-${valoresFinalesPuestos}`,
@@ -511,18 +604,18 @@
 			position: libre(posicion),
 			data: { nombre: '', a: '' }
 		};
-		nodes = [...nodes, nuevo];
+		ponerNodo(nuevo, soltado);
 	}
 
 	/** El resultado es UNO por proceso: si ya está, no se duplica, se enfoca (como un tipo documental). */
-	function agregarResultado(posicion: Posicion) {
+	function agregarResultado(posicion: Posicion, soltado = false) {
 		if (nodes.some((n) => n.type === NODO_RESULTADO)) {
 			const existente = nodes.find((n) => n.type === NODO_RESULTADO);
 			if (existente) fitView({ nodes: [{ id: existente.id }], duration: 300, maxZoom: 1 });
 			return;
 		}
 		const nuevo: Node<DatosNodoResultado> = { id: ID_NODO_RESULTADO, type: NODO_RESULTADO, position: libre(posicion), data: { ...TEXTOS_DEL_RESULTADO } };
-		nodes = [...nodes, nuevo];
+		ponerNodo(nuevo, soltado);
 	}
 
 	/** Un clic en la paleta: el nodo aparece en el centro de lo que se ve, escalonado para que varios no queden encimados. */
@@ -570,33 +663,33 @@
 		const tipoId = e.dataTransfer?.getData(MIME_TIPO_DOCUMENTAL);
 		if (tipoId) {
 			e.preventDefault();
-			agregar(tipoId, posicion);
+			agregar(tipoId, posicion, true);
 			return;
 		}
 		const operador = e.dataTransfer?.getData(MIME_OPERADOR);
 		if (operador) {
 			e.preventDefault();
-			agregarOperador(operador, posicion);
+			agregarOperador(operador, posicion, true);
 			return;
 		}
 		if (e.dataTransfer?.getData(MIME_CONSTANTE)) {
 			e.preventDefault();
-			agregarConstante(posicion);
+			agregarConstante(posicion, true);
 			return;
 		}
 		if (e.dataTransfer?.getData(MIME_CONSULTA)) {
 			e.preventDefault();
-			agregarConsulta(posicion);
+			agregarConsulta(posicion, true);
 			return;
 		}
 		if (e.dataTransfer?.getData(MIME_VALOR_FINAL)) {
 			e.preventDefault();
-			agregarValorFinal(posicion);
+			agregarValorFinal(posicion, true);
 			return;
 		}
 		if (e.dataTransfer?.getData(MIME_RESULTADO)) {
 			e.preventDefault();
-			agregarResultado(posicion);
+			agregarResultado(posicion, true);
 		}
 	}
 
@@ -752,6 +845,12 @@
 	const repetidas = $derived(reglasRepetidas(nodes));
 	const puedeGuardar = $derived(sucio && faltaParaGuardar({ nombre }) === null && repetidas.size === 0);
 	const biblioteca = $derived(estadoBiblioteca.cargada ? tiposDocumentales : null);
+	/** NEX-678: qué tipos documentales se verifican al cargar con este proceso; se dice antes de eliminarlo, porque sus documentos dejarían de verificarse. */
+	const avisoDeVerificacion = $derived.by(() => {
+		const nombres = tiposDocumentales.filter((t) => t.verificacionAlCargar?.procesoId === procesoId).map((t) => `«${t.nombre}»`);
+		if (!nombres.length) return '';
+		return ` Con él se verifican al cargar los documentos de ${new Intl.ListFormat('es').format(nombres)}: sin él quedarán «Sin verificar» hasta que elijas otro proceso.`;
+	});
 	const motivos = $derived(motivosDeInactividad({ nodos: nodes, aristas: edges }, biblioteca));
 	/** El dibujo tal como está GUARDADO (al abrir y tras cada guardado): de él sale el estado efectivo de lo guardado. */
 	let dibujoGuardado = $state<{ nodos: unknown[]; aristas: unknown[] }>({ nodos: [], aristas: [] });
@@ -770,6 +869,9 @@
 		// proceso no debe aparecer con cambios sin que nadie los haya hecho. Un `tipoExpedienteVirtualId` viejo en `p.datos` no entra a nada.
 		const { dibujo, foto } = abrirProceso(p.datos);
 		clasesVistas.clear();
+		puestasPorElLienzo.clear();
+		medidas.clear();
+		sinPintar.clear();
 		nodes = dibujo.nodes;
 		edges = dibujo.edges;
 		operadoresPuestos = dibujo.operadoresPuestos;
@@ -1187,7 +1289,7 @@
 <ConfirmarAccion
 	abierto={dialogo?.tipo === 'borrar'}
 	titulo="Eliminar el proceso"
-	mensaje="«{nombre.trim()}» se eliminará de la organización y no se puede deshacer."
+	mensaje="«{nombre.trim()}» se eliminará de la organización y no se puede deshacer.{avisoDeVerificacion}"
 	etiquetaConfirmar="Eliminar"
 	onConfirmar={() => {
 		dialogo = null;

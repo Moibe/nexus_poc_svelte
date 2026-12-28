@@ -9,12 +9,15 @@
  * vez, así que agregar NO lo saca de los que ya tenía. Quien organiza (Administrador, Supervisor, Analista y Operador) puede; a los
  * demás roles nexus_back les responde 403 `sin_permiso`, y 404 si el expediente o el documento no existen en esta organización; aquí
  * se reenvía tal cual. El tenant lo fija el servidor desde la sesión (`tenantDe`), nunca el navegador (HU11).
+ *
+ * Desde el 2026-12-24 (NEX-678), si el documento entró ahora y su tipo documental tiene «Verificación al cargar», aquí empieza su verificación, como al subirlo.
  */
 
 import { json, type RequestHandler } from '@sveltejs/kit';
 
 import { mensajeDeError, tenantDe, urlNexus } from '$lib/server/nexus';
 import { cabecerasConSesion } from '$lib/server/sesion';
+import { verificarTrasExtraer } from '$lib/server/verificacion';
 
 const ESPERA_MS = 30_000;
 
@@ -32,6 +35,7 @@ async function reenviar(metodo: 'PUT' | 'DELETE', { cookies, locals, params }: P
 	if (!respuesta.ok) {
 		return json({ mensaje: mensajeDeError(cuerpo, respuesta.status) }, { status: respuesta.status });
 	}
+	if (metodo === 'PUT') verificarTrasExtraer(cookies, tenantDe(locals), params.id ?? '', cuerpo, params.documentoId);
 	return json(cuerpo, { headers: { 'Cache-Control': 'no-store' } });
 }
 

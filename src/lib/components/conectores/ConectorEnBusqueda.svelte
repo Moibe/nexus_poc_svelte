@@ -14,7 +14,7 @@
 	import CancelSquareIcon from '$lib/components/icons/CancelSquareIcon.svelte';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Checkbox } from '$lib/components/ui/checkbox/index.js';
-	import type { Conector, PanelDeBusqueda } from '$lib/conectores/conectores';
+	import { esPost, type Conector, type PanelDeBusqueda } from '$lib/conectores/conectores';
 
 	let {
 		open = $bindable(false),
@@ -44,6 +44,8 @@
 	let guardando = $state(false);
 	let error = $state('');
 
+	/** Las POST del conector (NEX-680): no se ofrecen aquí, y se dice por qué. */
+	const cuantasPost = $derived((conector?.operaciones ?? []).filter(esPost).length);
 	const permitidas = $derived((panel?.operaciones ?? []).filter((o) => o.permitida).map((o) => o.id));
 	const cambio = $derived(permitidas.length !== elegidas.size || permitidas.some((id) => !elegidas.has(id)));
 
@@ -162,6 +164,15 @@
 
 			<div class="min-h-0 flex-1 overflow-y-auto px-6 pt-3 pb-4">
 				{#if panel}
+					{#if cuantasPost > 0}
+						<!-- NEX-680: la Búsqueda pregunta por su cuenta, sin nadie que revise cada llamada, así que se queda con las de lectura. -->
+						<p class="mb-3 text-xs text-muted-foreground" data-testid="post-fuera-de-la-busqueda">
+							{panel.operaciones.length === 0
+								? 'Este conector solo expone operaciones POST, y la Búsqueda usa solo operaciones de lectura (GET): sirven en los procesos del Motor de reglas.'
+								: `La Búsqueda usa solo operaciones de lectura (GET): ${cuantasPost === 1 ? 'la operación POST de este conector sirve' : `las ${cuantasPost} operaciones POST de este conector sirven`} en los procesos del Motor de reglas.`}
+						</p>
+					{/if}
+					{#if panel.operaciones.length > 0}
 					<ul class="divide-y divide-border rounded-lg border border-border">
 						{#each panel.operaciones as op (op.id)}
 							{@const sinSaber = op.datos.length === 0}
@@ -183,6 +194,7 @@
 							</li>
 						{/each}
 					</ul>
+					{/if}
 					<div class="mt-4 space-y-1.5 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground" data-testid="nota-busqueda">
 						<p>
 							Para preguntarle, Biblioratum le manda a esta API el dato que haga falta de tus documentos, como un RFC. Lo que conteste lo ve cualquiera que

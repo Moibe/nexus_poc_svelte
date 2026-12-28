@@ -50,8 +50,8 @@
 	// y 'procesando' nombran el tipo documental identificado, así que dependen
 	// del documento y no solo de su estado.
 	const etiqueta = $derived(etiquetaDe(documento));
-	/** Lo que dice el renglón en rojo: el error concreto si lo hay; sin tipo porque parece una hoja que solo transcribe los datos de un documento
-	 *  (2026-12-21), ese motivo; si no, la etiqueta del estado. */
+	/** Lo que dice el renglón en rojo: el error concreto si lo hay; si quedó sin tipo aunque el clasificador reconoció uno (2026-12-21), el motivo; si no, la
+	 *  etiqueta del estado. */
 	const textoDeError = $derived(
 		documento.error ?? (documento.estado === 'no_configurado' && documento.motivoSinTipo ? documento.motivoSinTipo : etiqueta.texto)
 	);

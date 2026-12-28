@@ -22,8 +22,11 @@
 	import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
 
 	type Documento = DocumentoDeExpediente & { expedientes: { id: string; nombre: string }[] };
-	/** `agregados`: los que entraron ahora; `yaEstaban`: los que ya estaban en ese expediente (agregar es idempotente). */
-	export type ResultadoAgregar = { expediente: Expediente; agregados: number; yaEstaban: number };
+	/**
+	 * `agregados`: los que entraron ahora; `yaEstaban`: los que ya estaban en ese expediente (agregar es idempotente). `porVerificar`: de los que entraron, los
+	 * que se están verificando porque su tipo documental tiene «Verificación al cargar» (NEX-678).
+	 */
+	export type ResultadoAgregar = { expediente: Expediente; agregados: number; yaEstaban: number; porVerificar: number };
 
 	let {
 		documentos,
@@ -55,6 +58,7 @@
 		error = '';
 		let agregados = 0;
 		let yaEstaban = 0;
+		let porVerificar = 0;
 		try {
 			for (const d of documentos) {
 				const r = await fetch(`/api/expedientes/${encodeURIComponent(e.id)}/documentos/${encodeURIComponent(d.id)}`, { method: 'PUT' });
@@ -63,13 +67,14 @@
 					// Lo que ya entró, entró: se dice cuántos y qué falló, y la pantalla se refresca igual.
 					const hechos = agregados + yaEstaban;
 					error = `${hechos ? `Se agregaron ${hechos} de ${documentos.length}. ` : ''}No se pudo agregar «${d.nombreOriginal}»: ${mensajeDeFallo(datos, r.status, 'al agregar')}`;
-					if (hechos) onAgregado({ expediente: e, agregados, yaEstaban });
+					if (hechos) onAgregado({ expediente: e, agregados, yaEstaban, porVerificar });
 					return;
 				}
 				if (datos?.agregado) agregados += 1;
 				else yaEstaban += 1;
+				if (datos?.verificacionAlCargar) porVerificar += 1;
 			}
-			onAgregado({ expediente: e, agregados, yaEstaban });
+			onAgregado({ expediente: e, agregados, yaEstaban, porVerificar });
 		} catch {
 			error = 'No se pudo contactar al servidor. Revisa tu conexión e intenta de nuevo.';
 		} finally {

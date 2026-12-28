@@ -14,6 +14,9 @@
 	 *   · al pie, el dato que salió con los valores de ejemplo (el lienzo le pregunta a la API de verdad, tras una pausa) o por qué no hay.
 	 *
 	 * Del conector y la operación el nodo guarda una FOTO (nombres y parámetros): si el conector se borra o cambia, el nodo lo dice y se sigue leyendo.
+	 *
+	 * Una operación que ENVÍA información (POST, NEX-680) no se consulta sola con los ejemplos: el pie ofrece «Consultar con los ejemplos». Y un parámetro que
+	 * pide un ARCHIVO no lleva un valor sino el documento: se le conecta el punto «Documento» de un tipo documental, y se manda al ejecutar.
 	 */
 	import { Handle, Position, useEdges, useSvelteFlow, useUpdateNodeInternals, type Node, type NodeProps } from '@xyflow/svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -37,7 +40,8 @@
 		parametrosDeConsulta,
 		rutasDeRespuesta,
 		type DatosNodoConsulta,
-		type EvaluadoDelLienzo
+		type EvaluadoDelLienzo,
+		type ParametroDeConsulta
 	} from '$lib/reglas/reglas';
 
 	let { id, data, selected }: NodeProps<Node<DatosNodoConsulta>> = $props();
@@ -78,7 +82,7 @@
 
 	/** Pone el conector y la operación (o los quita) y deja solo los parámetros nuevos: sus cables y ejemplos; los de antes se van. */
 	function poner(c: Conector | undefined, op: Operacion | undefined) {
-		const nuevos = op ? op.parametros.map((p) => ({ nombre: p.nombre, requerido: p.requerido })) : [];
+		const nuevos: ParametroDeConsulta[] = op ? op.parametros.map((p) => ({ nombre: p.nombre, requerido: p.requerido, ...(p.archivo ? { archivo: true as const } : {}) })) : [];
 		const puntos = new Set(nuevos.map((p) => handleDeParametro(p.nombre)));
 		const sobran = cables.current.filter((e) => e.target === id && !puntos.has(e.targetHandle ?? ''));
 		if (sobran.length > 0) void deleteElements({ edges: sobran.map((e) => ({ id: e.id })) });
@@ -117,6 +121,10 @@
 	const llave = $derived(ev?.llave);
 	const consultando = $derived(!!llave && (evaluado.consultando?.has(llave) ?? false));
 	const errorDeConsulta = $derived(llave ? evaluado.erroresDeConsulta?.[llave] : undefined);
+	/** Envía información a la API: con los ejemplos la pide la persona (NEX-680). */
+	const aMano = $derived(!!llave && !consultando && !errorDeConsulta && (evaluado.consultasAMano?.has(llave) ?? false));
+	/** La API no contestó, no pudo o no aceptó la credencial: se puede volver a intentar. */
+	const reintentable = $derived(!!errorDeConsulta || ev?.porQue === 'sin_respuesta' || ev?.porQue === 'credencial');
 	/** Las rutas que trae la respuesta de ejemplo, para sugerirlas al escribir la del dato. */
 	const rutas = $derived(ev?.respuesta?.json !== undefined && ev?.respuesta?.json !== null ? rutasDeRespuesta(ev.respuesta.json) : []);
 
@@ -125,6 +133,7 @@
 		if (ev?.estado === 'listo') return `= ${ev.valor}`;
 		if (errorDeConsulta) return errorDeConsulta;
 		if (ev?.motivo) return ev.motivo;
+		if (aMano) return 'Envía información a la API: no se consulta sola con los ejemplos.';
 		if (ev?.estado === 'sin_valores') return 'Por consultar…';
 		return 'Elige el conector y la operación';
 	});
@@ -223,17 +232,20 @@
 	</div>
 
 	<!-- Un punto de entrada por parámetro: los obligatorios a la vista y los opcionales en un grupo que empieza plegado -->
-	{#snippet renglon(p: { nombre: string; requerido: boolean })}
+	{#snippet renglon(p: ParametroDeConsulta)}
 		{@const punto = handleDeParametro(p.nombre)}
-		<div class="relative border-b border-border px-3 py-2.5" data-testid="parametro-consulta" data-parametro={p.nombre} data-requerido={p.requerido}>
-			<Handle type="target" position={Position.Left} id={punto} />
-			<p class="truncate font-mono text-[11px] font-medium text-muted-foreground" title={descripcionDe(p.nombre)}>{p.nombre}</p>
+		<div class="relative border-b border-border px-3 py-2.5" data-testid="parametro-consulta" data-parametro={p.nombre} data-requerido={p.requerido} data-archivo={p.archivo ?? false}>
+			<Handle type="target" position={Position.Left} id={punto} class={p.archivo ? 'forma-documento' : undefined} />
+			<p class="flex min-w-0 items-baseline gap-1.5 text-[11px] text-muted-foreground" title={descripcionDe(p.nombre)}>
+				<span class="truncate font-mono font-medium">{p.nombre}</span>
+				{#if p.archivo}<span class="shrink-0" data-testid="parametro-de-archivo">· lleva un archivo</span>{/if}
+			</p>
 			<OrigenDeEntrada
-				entrada={{ id: punto, etiqueta: p.nombre, acepta: 'valor' }}
+				entrada={{ id: punto, etiqueta: p.nombre, acepta: p.archivo ? 'documento' : 'valor' }}
 				origen={origenDe(punto)}
 				ejemplo={String(data[punto as `p:${string}`] ?? '')}
 				alEscribir={(texto) => updateNodeData(id, { [punto]: texto })}
-				sinOrigen="Conecta un campo, un valor fijo o una regla"
+				sinOrigen={p.archivo ? 'Conecta el punto «Documento» de un tipo documental' : 'Conecta un campo, un valor fijo o una regla'}
 			/>
 		</div>
 	{/snippet}
@@ -343,15 +355,23 @@
 		</span>
 		<span class="min-w-0 flex-1" data-testid="consulta-resultado" data-estado={consultando ? 'consultando' : (ev?.estado ?? 'sin_conexion')} data-valor={listo ? (ev?.valor ?? '') : ''}>
 			<span class="line-clamp-3 break-words">{textoDelPie}</span>
-			{#if ev?.respuesta?.estatus != null && !consultando}
+			<!-- Si lo que se dice arriba es que la API respondió con un error, su código ya va ahí. -->
+			{#if ev?.respuesta?.estatus != null && !consultando && (listo || ev.respuesta.ok)}
 				<span class="mt-0.5 block text-xs font-normal text-muted-foreground" data-testid="consulta-estatus">La API respondió {ev.respuesta.estatus}</span>
 			{/if}
-			{#if errorDeConsulta && llave && !consultando}
+			{#if reintentable && llave && !consultando}
 				<button
 					type="button"
 					class="nodrag mt-0.5 block text-xs font-medium text-primary hover:underline"
 					data-testid="consulta-reintentar"
 					onclick={() => evaluado.reintentarConsulta(llave)}>Reintentar</button
+				>
+			{:else if aMano && llave}
+				<button
+					type="button"
+					class="nodrag mt-0.5 block text-xs font-medium text-primary hover:underline"
+					data-testid="consulta-a-mano"
+					onclick={() => evaluado.consultarAhora(llave)}>Consultar con los ejemplos</button
 				>
 			{/if}
 		</span>

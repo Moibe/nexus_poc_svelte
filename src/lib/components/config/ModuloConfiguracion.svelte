@@ -22,6 +22,17 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
+	import {
+		AYUDA_DEL_TOTAL,
+		AYUDA_SIN_VALIDACION,
+		SIN_VALIDACION,
+		VALIDACIONES,
+		VALIDACION_AUTOMATICA,
+		ayudaDeValidacion,
+		campoDelTotal,
+		etiquetaDeValidacion,
+		validacionPorNombre
+	} from '$lib/documentos/validacionDeDatos';
 	import { Input } from '$lib/components/ui/input/index.js';
 	import { Textarea } from '$lib/components/ui/textarea/index.js';
 	import { Label } from '$lib/components/ui/label/index.js';
@@ -46,6 +57,8 @@
 	import FlaskConical from '@lucide/svelte/icons/flask-conical';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Layers from '@lucide/svelte/icons/layers';
+	import ShieldCheck from '@lucide/svelte/icons/shield-check';
+	import FileCheck from '@lucide/svelte/icons/file-check';
 	import Share2 from '@lucide/svelte/icons/share-2';
 	import Calendar from '@lucide/svelte/icons/calendar';
 	import Clock from '@lucide/svelte/icons/clock';
@@ -76,10 +89,12 @@
 	import SubcamposGrupo from './SubcamposGrupo.svelte';
 	import GenerarCamposDesdeDocumento from './GenerarCamposDesdeDocumento.svelte';
 	import ProbarExtraccion from './ProbarExtraccion.svelte';
+	import VerificacionAlCargarModal from './VerificacionAlCargarModal.svelte';
+	import VerificacionDeFormatoModal from './VerificacionDeFormatoModal.svelte';
 	import HistorialVersiones from './HistorialVersiones.svelte';
 	import { formatearTamano } from '$lib/state/bandeja.svelte';
 	import { cargarProcesos, estadoProcesos, procesosQueUsanElTipo } from '$lib/state/procesos.svelte';
-	import type { TipoDocumentalGuardado, Recorte, CampoPropuesto } from '$lib/state/configuracion.svelte';
+	import type { TipoDocumentalGuardado, Recorte, CampoBorrador, CampoPropuesto } from '$lib/state/configuracion.svelte';
 	import {
 		borradorTipoDocumental,
 		agregarCampoEnCaptura,
@@ -263,17 +278,17 @@
 	// El tipo sobre el que se picó el switch mientras el aviso de "pocos
 	// ejemplos" está abierto — se necesita el id (para activar) y el nombre
 	// (si algún día el aviso lo muestra), igual que `campoAQuitar` de arriba.
-	let tipoPocosEjemplos = $state<{ id: string; nombre: string } | null>(null);
+	let tipoPocosEjemplos = $state<{ id: string; nombre: string; ejemplos: number } | null>(null);
 
 	/** Onclick del switch "Ejemplo documental": apagarlo siempre es directo
-	 *  (no hay nada que recomendar al quitar la marca de "listo"). Prenderlo
+	 *  (no hay nada que recomendar al quitarlo). Prenderlo
 	 *  con menos de `MINIMO_EJEMPLOS_RECOMENDADO` instancias abre el aviso en
 	 *  vez de activar de una vez — el usuario decide ahí si seguir o ir
 	 *  primero a Calibración. */
 	function intentarAlternarEjemploDocumental(tipo: TipoDocumentalGuardado) {
 		const activando = !tipo.ejemploDocumental;
 		if (activando && tipo.documentosEjemplo.length < MINIMO_EJEMPLOS_RECOMENDADO) {
-			tipoPocosEjemplos = { id: tipo.id, nombre: tipo.nombre };
+			tipoPocosEjemplos = { id: tipo.id, nombre: tipo.nombre, ejemplos: tipo.documentosEjemplo.length };
 			return;
 		}
 		alternarEjemploDocumental(tipo.id, activando);
@@ -511,6 +526,38 @@
 	const etiquetaTipo = (valor: string) => TIPOS_DE_DATO.find((t) => t.value === valor)?.label;
 	const etiquetaRegla = (valor: string) =>
 		REGLAS_TRANSFORMACION.find((r) => r.value === valor)?.label;
+
+	// ── «Validación del dato» (NEX-675): qué se le revisa a lo leído para decir «esto no puede ser», aunque se haya leído al 100 % ──
+	/** El campo que el servidor toma por el total del documento y comprueba contra sus partes (o ninguno, si el tipo no permite la cuenta). */
+	const idDelTotal = $derived(campoDelTotal(borrador.campos)?.id ?? null);
+
+	/** Lo que el desplegable dice cerrado: la regla elegida o, en automático, la que le toca por su nombre. */
+	function validacionEnPalabras(campo: CampoBorrador): string {
+		const elegida = campo.validacion ?? VALIDACION_AUTOMATICA;
+		if (elegida === SIN_VALIDACION) return 'Sin validación';
+		if (elegida !== VALIDACION_AUTOMATICA) return etiquetaDeValidacion(elegida) ?? elegida;
+		const porNombre = validacionPorNombre(campo.nombre, campo.tipoDato);
+		return porNombre ? `Automática · ${etiquetaDeValidacion(porNombre)}` : campo.id === idDelTotal ? 'Automática · Total' : 'Automática';
+	}
+
+	/** Lo que se lee bajo el desplegable: qué se le va a revisar a este campo, con un ejemplo. */
+	function ayudaDeLaValidacion(campo: CampoBorrador): string {
+		const elegida = campo.validacion ?? VALIDACION_AUTOMATICA;
+		if (elegida === SIN_VALIDACION) return AYUDA_SIN_VALIDACION;
+		if (elegida !== VALIDACION_AUTOMATICA) return ayudaDeValidacion(elegida) ?? '';
+		const porNombre = validacionPorNombre(campo.nombre, campo.tipoDato);
+		if (porNombre) return `Por el nombre del campo, se revisa como «${etiquetaDeValidacion(porNombre)}». ${ayudaDeValidacion(porNombre) ?? ''}`;
+		// Al total no le toca una regla propia: su ayuda (la cuenta contra sus partes) va aparte.
+		return campo.id === idDelTotal
+			? ''
+			: 'Por su nombre, a este campo no se le revisa nada. Elige una regla si trae un RFC, una CURP, un folio fiscal, una clave de elector o una fecha.';
+	}
+
+	/** «Automática» no se guarda: es no traer `validacion`, y así un tipo que nunca la tocó se sigue guardando idéntico. */
+	function ponerValidacion(campo: CampoBorrador, valor: string) {
+		if (!valor || valor === VALIDACION_AUTOMATICA) delete campo.validacion;
+		else campo.validacion = valor;
+	}
 	const etiquetaCardinalidad = (valor: string) =>
 		CARDINALIDADES.find((c) => c.value === valor)?.label;
 
@@ -1049,6 +1096,32 @@
 			return;
 		}
 		tiposExpandidos.add(idTipo);
+		// El detalle dice con qué proceso se verifica al cargar (NEX-678): del tipo solo se tiene el id, y el nombre está en la lista de procesos.
+		if (tiposDocumentales.find((t) => t.id === idTipo)?.verificacionAlCargar && !estadoProcesos.cargada) void cargarProcesos();
+	}
+
+	/** El tipo al que se le está eligiendo su «Verificación al cargar» (NEX-678); `null` con la ventana cerrada. */
+	let verificacionDeId = $state<string | null>(null);
+	const tipoPorVerificar = $derived(verificacionDeId ? (tiposDocumentales.find((t) => t.id === verificacionDeId) ?? null) : null);
+
+	/** El tipo del que se está viendo su «Verificación de formato» (NEX-677); `null` con la ventana cerrada. */
+	let formatoDeId = $state<string | null>(null);
+	const tipoPorFormato = $derived(formatoDeId ? (tiposDocumentales.find((t) => t.id === formatoDeId) ?? null) : null);
+
+	/** Si el formato de los documentos de un tipo se compara con sus ejemplos, como lo dice el detalle de su tarjeta. */
+	function textoDeFormato(tipo: TipoDocumentalGuardado): string {
+		const n = tipo.documentosEjemplo.length;
+		if (n === 0) return 'No se compara: el tipo no tiene ejemplos de referencia.';
+		if (!tipo.ejemploDocumental) return `No se compara: tiene ${n === 1 ? '1 ejemplo' : `${n} ejemplos`}, pero «Ejemplo documental» está apagado.`;
+		return `Se compara con ${n === 1 ? 'su ejemplo de referencia' : `sus ${n} ejemplos de referencia`}; tiene que coincidir al menos ${tipo.umbralFormato} %.`;
+	}
+
+	/** Con qué proceso se verifican los documentos de un tipo, como lo dice el detalle de su tarjeta. */
+	function textoDeVerificacion(procesoId: string): string {
+		const proceso = estadoProcesos.lista.find((p) => p.id === procesoId);
+		if (proceso) return `Con el proceso «${proceso.datos.nombre}».`;
+		if (estadoProcesos.cargada) return 'El proceso con que se verificaba ya no existe: elige otro en el menú de la tarjeta.';
+		return estadoProcesos.error ? 'No se pudo leer con qué proceso.' : 'Cargando…';
 	}
 
 	// Arrastrar-y-soltar para reordenar los tipos documentales (pedido explícito
@@ -1778,7 +1851,8 @@
 										     Los rótulos no están en el volcado —son instancias de
 										     componente— así que salen de la captura que compartió el
 										     usuario. -->
-										<DropdownMenu.Content align="end" class="w-64.75 p-3">
+										<!-- 20 rem: con menos, el interruptor de «Admite varios por expediente» salía cortado. -->
+										<DropdownMenu.Content align="end" class="w-80 p-3">
 											<!-- No está en el frame de Figma (1077:65931 solo trae los cuatro
 											     renglones de abajo): se agregó a petición explícita, para editar un
 											     tipo documental SOLO mientras nunca se ha activado (no existe el
@@ -1871,9 +1945,9 @@
 
 											<!-- Picar el texto/ícono del renglón sigue llevando a Calibración
 											     (2026-09-02). El switch, en cambio, ya NO es decorativo
-											     (cambio pedido el 2026-09-03): ahora es un interruptor real
-											     de "estoy listo" — un estado local, reversible, SIN ningún
-											     envío detrás todavía. `stopPropagation()` en su propio click
+											     (cambio pedido el 2026-09-03): desde el 2026-12-25 (NEX-677)
+											     activa la verificación de formato contra los ejemplos.
+											     `stopPropagation()` en su propio click
 											     evita que también dispare el `onSelect` del `Item` (que
 											     abriría Calibración además de alternar el switch); verificado
 											     con Playwright que ambos gestos quedan independientes.
@@ -1918,8 +1992,8 @@
 																	role="switch"
 																	aria-checked={tipo.ejemploDocumental}
 																	aria-label={tipo.ejemploDocumental
-																		? `Quitar la marca de listo de ${tipo.nombre}`
-																		: `Marcar ${tipo.nombre} como listo`}
+																		? `Dejar de comparar el formato de los documentos de ${tipo.nombre} con sus ejemplos`
+																		: `Comparar el formato de los documentos de ${tipo.nombre} con sus ejemplos`}
 																	class="ml-auto inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors {tipo.ejemploDocumental
 																		? 'bg-primary'
 																		: 'bg-input'}"
@@ -1951,7 +2025,7 @@
 														     normal sin importar el orden, así que una `pointer-events-none`
 														     sin el modificador de Tailwind v4 no hace nada aquí. -->
 														<Tooltip.Content side="bottom" class="pointer-events-none!">
-															{tipo.ejemploDocumental ? 'Quitar la marca de listo' : 'Marcar como listo'}
+															{tipo.ejemploDocumental ? 'Dejar de comparar el formato con estos ejemplos' : 'Comparar el formato de los documentos con estos ejemplos'}
 														</Tooltip.Content>
 													</Tooltip.Root>
 												</Tooltip.Provider>
@@ -1976,6 +2050,22 @@
 												>
 													<span class="size-4 rounded-full bg-background shadow-sm transition-transform {tipo.admiteVarios ? 'translate-x-4.5' : 'translate-x-0.5'}"></span>
 												</span>
+											</DropdownMenu.Item>
+
+											<!-- «Verificación de formato» (NEX-677, 2026-12-25): la coincidencia mínima con los ejemplos y quién la ha cambiado. La palomita dice que
+											     hoy se está comparando. También se cambia con el tipo activo. -->
+											<DropdownMenu.Item class="h-11.5 gap-3 px-2 whitespace-nowrap" data-testid="verificacion-de-formato" onSelect={() => (formatoDeId = tipo.id)}>
+												<FileCheck class="size-4 text-muted-foreground" />
+												<span>Verificación de formato</span>
+												{#if tipo.ejemploDocumental && tipo.documentosEjemplo.length > 0}<Check class="ml-auto size-4 text-primary" aria-label="activada" />{/if}
+											</DropdownMenu.Item>
+
+											<!-- «Verificación al cargar» (NEX-678, 2026-12-24): con qué proceso se verifica solo un documento de este tipo al terminar de
+											     extraerse. Como «Admite varios», no es parte de la definición: se cambia con el tipo activo. -->
+											<DropdownMenu.Item class="h-11.5 gap-3 px-2 whitespace-nowrap" data-testid="verificacion-al-cargar" onSelect={() => (verificacionDeId = tipo.id)}>
+												<ShieldCheck class="size-4 text-muted-foreground" />
+												<span>Verificación al cargar</span>
+												{#if tipo.verificacionAlCargar}<Check class="ml-auto size-4 text-primary" aria-label="activada" />{/if}
 											</DropdownMenu.Item>
 
 											<!-- Habilitado SOLO con historial real (mismo criterio que
@@ -2087,6 +2177,18 @@
 											</p>
 										</div>
 
+										<div data-testid="detalle-formato">
+											<p class="text-xs font-medium text-muted-foreground">Verificación de formato</p>
+											<p class="mt-1 text-sm break-words text-foreground">{textoDeFormato(tipo)}</p>
+										</div>
+
+										{#if tipo.verificacionAlCargar}
+											<div data-testid="detalle-verificacion">
+												<p class="text-xs font-medium text-muted-foreground">Verificación al cargar</p>
+												<p class="mt-1 text-sm break-words text-foreground">{textoDeVerificacion(tipo.verificacionAlCargar.procesoId)}</p>
+											</div>
+										{/if}
+
 										<div>
 											<p class="text-xs font-medium text-muted-foreground">Campos</p>
 											{#if tipo.campos.length === 0}
@@ -2174,7 +2276,8 @@
 				     dice lo que hacen: etiquetar y medir. Que también sirvan para entrenar es el paso siguiente, que se decide aparte. -->
 				<p class="mt-1.5 max-w-2xl text-sm text-muted-foreground">
 					Carga documentos de ejemplo y etiquétalos: Biblioratum lee cada uno y tú confirmas o corriges lo que leyó. Con ellos se mide cuántos
-					campos acierta el tipo, y si una descripción nueva lo mejora.
+					campos acierta el tipo, y si una descripción nueva lo mejora. Con «Ejemplo documental» encendido, además, el formato de cada documento nuevo se
+					compara con estos ejemplos: agrega uno de cada formato que pueda llegar.
 				</p>
 
 				{#if tipoEnCalibracion}
@@ -3011,6 +3114,44 @@
 												{/if}
 											{/if}
 										</div>
+
+										{#if campo.tipoDato !== 'grupo'}
+											<!-- NEX-675: un dato puede leerse al 100 % y no poder ser (un RFC con una fecha que no existe, un folio fiscal de puros ceros, un
+											     total que no cuadra). Sin elegir nada, el servidor decide por el NOMBRE del campo qué revisarle; aquí se dice cuál le tocó, y se
+											     puede cambiar o apagar. En un grupo no aplica: a sus campos se les revisa por su nombre. -->
+											{@const ayuda = ayudaDeLaValidacion(campo)}
+											<div class="space-y-2" data-testid="validacion-del-dato">
+												<Label for="validacion-{campo.id}">Validación del dato</Label>
+												<Select.Root
+													type="single"
+													value={campo.validacion ?? VALIDACION_AUTOMATICA}
+													onValueChange={(v) => ponerValidacion(campo, v)}
+												>
+													<Select.Trigger id="validacion-{campo.id}" class="w-full">
+														<span class="truncate">{validacionEnPalabras(campo)}</span>
+													</Select.Trigger>
+													<Select.Content>
+														<Select.Item value={VALIDACION_AUTOMATICA} label="Automática (por el nombre del campo)" />
+														<Select.Item value={SIN_VALIDACION} label="Sin validación" />
+														{#each VALIDACIONES as v (v.value)}
+															<Select.Item value={v.value} label={v.label} />
+														{/each}
+													</Select.Content>
+												</Select.Root>
+												{#if ayuda}
+													<p class="text-xs text-muted-foreground" data-testid="ayuda-validacion">{ayuda}</p>
+												{/if}
+												{#if campo.id === idDelTotal}
+													<p class="text-xs text-muted-foreground" data-testid="ayuda-validacion-total">{AYUDA_DEL_TOTAL}</p>
+												{/if}
+												{#if yaSePublico}
+													<p class="text-xs text-muted-foreground" data-testid="aviso-validacion">
+														Se aplica desde que la cambias, también a los documentos ya procesados. La excepción son los que se procesaron antes de que
+														Biblioratum tuviera esta función: esos se revisan al volver a procesarlos.
+													</p>
+												{/if}
+											</div>
+										{/if}
 									</div>
 
 									{#if campo.tipoDato === 'lista'}
@@ -3394,6 +3535,7 @@
 
 <RecomendacionEjemplos
 	abierto={tipoPocosEjemplos !== null}
+	ejemplos={tipoPocosEjemplos?.ejemplos ?? 0}
 	onAgregarMas={irACalibracionDesdeAviso}
 	onContinuar={confirmarActivacionConPocosEjemplos}
 	onCerrar={() => (tipoPocosEjemplos = null)}
@@ -3404,6 +3546,17 @@
 	tipo={tipoEnPrueba}
 	archivosIniciales={pruebaDeId ? ejemplosDeTipo(pruebaDeId) : []}
 	onCerrar={() => (pruebaDeId = null)}
+/>
+
+<VerificacionAlCargarModal tipo={tipoPorVerificar} onCerrar={() => (verificacionDeId = null)} />
+
+<VerificacionDeFormatoModal
+	tipo={tipoPorFormato}
+	onCerrar={() => (formatoDeId = null)}
+	onVerEjemplos={(id) => {
+		formatoDeId = null;
+		abrirCalibracion(id);
+	}}
 />
 
 <GenerarCamposDesdeDocumento

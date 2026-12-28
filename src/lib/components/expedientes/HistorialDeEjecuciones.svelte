@@ -38,6 +38,7 @@
 		cuantosSinRevisar,
 		resultadoFinal,
 		fechaYHora,
+		leerEjecucion,
 		textoDeDesactualizada,
 		type AccionesDeEjecucion,
 		type EjecucionCompleta,
@@ -117,14 +118,9 @@
 		modalEjecucion = null;
 		modalError = '';
 		modalAbierto = true;
-		try {
-			const respuesta = await fetch(`/api/ejecuciones/${encodeURIComponent(id)}`);
-			const cuerpo = await respuesta.json().catch(() => null);
-			if (!respuesta.ok) throw new Error(cuerpo?.mensaje ?? 'No se pudo abrir la ejecución.');
-			modalEjecucion = cuerpo as EjecucionCompleta;
-		} catch (e) {
-			modalError = e instanceof Error ? e.message : 'No se pudo abrir la ejecución.';
-		}
+		const salida = await leerEjecucion(id);
+		if (salida.ok) modalEjecucion = salida.ejecucion;
+		else modalError = salida.mensaje;
 	}
 
 	// NEX-612: «Abrir» en un renglón de la búsqueda que sale de una ejecución llega aquí con `?ejecucion=<id>`: se abre al cargar (una vez por id).
@@ -202,6 +198,11 @@
 								<!-- Solo una ejecución VIEJA (de antes del 2026-11-05) trae su expediente virtual: se nombra, tenue, como segunda línea. -->
 								{#if e.virtual}
 									<span class="block truncate text-xs text-muted-foreground" title="Expediente virtual: «{e.virtual.nombre}»" data-testid="celda-virtual-viejo">Expediente virtual: «{e.virtual.nombre}»</span>
+								{/if}
+								<!-- NEX-678: la verificación de un documento (la que corre sola al cargarlo, o su reintento) dice de cuál es. -->
+								{#if e.documento}
+									{@const dice = `Verificación de «${e.documento.nombre ?? 'un documento'}»`}
+									<span class="block truncate text-xs text-muted-foreground" title={dice} data-testid="celda-documento-verificado">{dice}</span>
 								{/if}
 							</td>
 							<td class="py-3 pr-4" data-testid="celda-resultado">

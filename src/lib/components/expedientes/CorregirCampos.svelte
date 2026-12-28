@@ -4,8 +4,8 @@
 	 * Revisar y corregir los datos extraídos de un documento (HU073 del Figma, «corregir campos», 2026-11-26; Moibe: «va, haz la pantalla de corrección con el
 	 * HU073»). Vive como pestaña del detalle de datos extraídos (`DatosExtraidosModal`), que es donde nuestro modelo ya enseña lo extraído.
 	 *
-	 * Arriba, los campos que piden revisión (`revisionDeCampos`: sin valor, o con confianza menor al «Umbral de confianza» del campo en el paso 3; 75 % si no
-	 * tiene), cada uno en la tarjeta del diseño: su motivo, la
+	 * Arriba, los campos que piden revisión (`revisionDeCampos`: sin valor, con un dato que no puede ser, o con confianza menor al «Umbral de confianza» del
+	 * campo en el paso 3; 75 % si no tiene), cada uno en la tarjeta del diseño: su motivo, la
 	 * confianza obtenida, «Valor extraído *» con lo leído y «Guardar», que se vuelve una palomita al quedar guardado. Debajo, plegados, los demás campos, que
 	 * también se pueden corregir. Cada corrección se guarda aparte del dato extraído (que no se toca), con quién, cuándo y un motivo opcional; desde ese momento
 	 * es el valor vigente: lo usan las ejecuciones de procesos y la búsqueda («¿qué se corrigió y quién?»).
@@ -23,6 +23,12 @@
 	 * Con el documento ya «Revisado» (`revisado`; 2026-12-14, Moibe: «que deje de decir «por revisar» cuando ya está Revisado»), nada se presenta como
 	 * pendiente: los campos que pedían revisión siguen arriba, con «Pedía revisión» en vez de «Motivo» y sin el aviso ámbar ni «Está bien» (marcar el
 	 * documento ya dio por buenos sus datos). Se pueden seguir corrigiendo; «Reabrir» los vuelve a poner en duda.
+	 *
+	 * «Dato no válido» (NEX-675, 2026-12-23): un campo también pide revisión si lo que se leyó no puede ser —un RFC, una CURP, un folio fiscal, una clave de
+	 * elector o una fecha imposibles, o un total que no cuadra con sus partes—, aunque se haya leído al 100 %. La tarjeta dice por qué (`alerta`), al lado de
+	 * la confianza con que se leyó: son dos cosas distintas. El recuadro sigue mientras el valor de hoy sea imposible, también después de un «Está bien», y en
+	 * cualquier campo (uno corregido a mano a un valor imposible lo trae). El total se juzga con los valores de hoy: si se corrige el subtotal mal leído y ya
+	 * cuadra, su tarjeta dice «Ya no pide revisión» en vez de ofrecer «Está bien».
 	 */
 	import BadgeCheck from '@lucide/svelte/icons/badge-check';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -34,6 +40,7 @@
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { Input } from '$lib/components/ui/input/index.js';
 	import {
+		alertaDe,
 		MAX_MOTIVO_CORRECCION,
 		nombreDeCampo,
 		problemaDeCorreccion,
@@ -195,15 +202,18 @@
 	{#if b}
 	{@const cambio = b.valor.trim() !== (c.valor ?? '').trim()}
 	{@const idInput = `corregir-${documentoId}-${c.ruta}`}
+	{@const alerta = alertaDe(c)}
+	<!-- Estaba entre los pendientes al abrir y el servidor dice que ya no pide revisión (un total que volvió a cuadrar al corregir otra de sus partes). -->
+	{@const yaNoPide = !!motivoRevision && c.pideRevision === null}
 	<section class="rounded-xl border border-border bg-muted/40 p-3 dark:bg-muted/20" data-testid="campo-corregir" data-ruta={c.ruta}>
 		<p class="px-1 text-xs font-medium text-foreground">{nombreDeCampo(c.ruta)}</p>
 		<div class="mt-2 rounded-lg border border-border bg-card p-3">
 			{#if motivoRevision}
 				<div class="mb-3 grid grid-cols-2 gap-3" data-testid="campo-corregir-motivo">
 					<div class="border-r border-border pr-3">
-						<p class="text-xs text-muted-foreground">{revisado ? 'Pedía revisión' : 'Motivo'}</p>
+						<p class="text-xs text-muted-foreground">{revisado || yaNoPide ? 'Pedía revisión' : 'Motivo'}</p>
 						<p class="mt-0.5 flex items-center gap-1.5 text-sm text-foreground">
-							{#if !revisado}
+							{#if !revisado && !yaNoPide}
 								<TriangleAlert class="size-3.5 shrink-0 fill-amber-300 text-amber-600 dark:fill-amber-400/30 dark:text-amber-300" aria-hidden="true" />
 							{/if}
 							{motivoRevision}
@@ -217,6 +227,16 @@
 						</p>
 					</div>
 				</div>
+			{/if}
+			{#if alerta}
+				<!-- NEX-675: qué tiene de imposible el dato de hoy. Aparte de la confianza: se pudo leer al 100 %. -->
+				<p
+					class="mb-3 flex items-start gap-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs leading-relaxed text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100"
+					data-testid="campo-alerta"
+				>
+					<TriangleAlert class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+					<span><span class="sr-only">Dato no válido: </span>{alerta}</span>
+				</p>
 			{/if}
 			<label for={idInput} class="text-sm font-medium text-foreground">Valor extraído <span aria-hidden="true">*</span></label>
 			<div class="mt-1.5 flex items-center gap-2">
@@ -254,6 +274,16 @@
 						<BadgeCheck class="size-4" aria-hidden="true" />
 						Está bien
 					</span>
+				{:else if yaNoPide && !cambio && !c.revision && !revisado}
+					<!-- NEX-675: con los valores de ahora ya no hay nada que dar por bueno. -->
+					<span
+						class="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-sm font-medium text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-200"
+						title="Con los valores de ahora, este campo ya no pide revisión"
+						data-testid="campo-ya-no-pide"
+					>
+						<BadgeCheck class="size-4" aria-hidden="true" />
+						Ya no pide revisión
+					</span>
 				{:else}
 					{#if motivoRevision && !cambio && !c.revision && !revisado}
 						<!-- HU 3 de HITL: el valor (o su ausencia) es correcto; no cambia nada. -->
@@ -262,7 +292,11 @@
 							variant="outline"
 							class="h-9 shrink-0 gap-1.5 px-3"
 							disabled={b.estado === 'confirmando'}
-							title={c.valor === null || c.valor === '' ? 'El documento no trae este dato: dejarlo vacío' : 'El valor leído es correcto: dejarlo como está'}
+							title={c.valor === null || c.valor === ''
+								? 'El documento no trae este dato: dejarlo vacío'
+								: alerta
+									? 'Así viene en el documento: dejarlo como está'
+									: 'El valor leído es correcto: dejarlo como está'}
 							data-testid="campo-esta-bien"
 							onclick={() => confirmar(c)}
 						>

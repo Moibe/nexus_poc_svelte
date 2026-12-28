@@ -3,6 +3,7 @@
 	import favicon from '$lib/assets/favicon.svg';
 	import TopBar from '$lib/components/TopBar.svelte';
 	import AvisosFlotantes from '$lib/components/AvisosFlotantes.svelte';
+	import AvisoDeCredenciales from '$lib/components/conectores/AvisoDeCredenciales.svelte';
 	import { invalidateAll } from '$app/navigation';
 	import { page } from '$app/state';
 	import { tema } from '$lib/tema.svelte';
@@ -72,6 +73,8 @@
 {:else}
 	<div class="flex min-h-screen flex-col bg-background">
 		<TopBar usuario={data.usuario} />
+		<!-- Conectores con la credencial por vencer (NEX-679): solo a quien administra. -->
+		<AvisoDeCredenciales usuario={data.usuario} />
 
 		<!-- Bajo 640 px, 16 px a los lados como la barra de arriba (2026-11-26): el contenido empieza donde el logo. -->
 		<main class="mx-auto w-full max-w-360 flex-1 px-4 py-8 sm:px-6">

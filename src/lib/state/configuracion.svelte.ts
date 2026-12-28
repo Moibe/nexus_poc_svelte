@@ -12,6 +12,7 @@
 
 import { browser } from '$app/environment';
 import { borrarConversacionesGuardadas } from '$lib/busqueda/busqueda';
+import { VALORES_DE_VALIDACION } from '$lib/documentos/validacionDeDatos';
 
 /**
  * Los seis tipos que ofrece el desplegable en Figma (frame 972:53474) y, desde el 2026-10-16, un séptimo que NO está en el
@@ -164,6 +165,8 @@ export type SubcampoBorrador = {
 	tipoDato: string;
 	descripcion: string;
 	obligatorio: boolean;
+	/** La «Validación del dato» (NEX-675), si alguien se la puso por la API: el asistente no la edita en un subcampo, pero tampoco la tira al guardar. */
+	validacion?: string;
 };
 
 export type CampoBorrador = {
@@ -188,6 +191,12 @@ export type CampoBorrador = {
 	umbralConfianza: string;
 	/** Regla de normalización a aplicar. Vacío = ninguna. */
 	reglaTransformacion: string;
+	/**
+	 * «Validación del dato» (NEX-675): qué se le revisa a lo leído para decir «esto no puede ser» aunque se haya leído al 100 % (`rfc`, `curp`,
+	 * `curp_digito`, `folio_fiscal`, `clave_elector`, `fecha`), o `ninguna` para apagarla. AUSENTE = automática: el servidor decide por el nombre del
+	 * campo (`$lib/documentos/validacionDeDatos`). Es opcional a propósito: un tipo que nunca la tocó se sigue guardando idéntico.
+	 */
+	validacion?: string;
 	/** `unico` | `multiple`. Con `obligatorio` arma el occurrenceType. */
 	cardinalidad: string;
 	/**
@@ -425,8 +434,14 @@ function leerSubcampo(c: unknown): SubcampoBorrador | null {
 		nombre: typeof d.nombre === 'string' ? d.nombre : '',
 		tipoDato: typeof d.tipoDato === 'string' && VALORES_SUBTIPO.includes(d.tipoDato) ? d.tipoDato : '',
 		descripcion: typeof d.descripcion === 'string' ? d.descripcion : '',
-		obligatorio: d.obligatorio === true
+		obligatorio: d.obligatorio === true,
+		...leerValidacion(d)
 	};
+}
+
+/** La `validacion` de un campo guardado, solo si es una de las que existen (cualquier otra cosa es como no traerla: decide el nombre). */
+function leerValidacion(d: Record<string, unknown>): { validacion?: string } {
+	return typeof d.validacion === 'string' && VALORES_DE_VALIDACION.includes(d.validacion) ? { validacion: d.validacion } : {};
 }
 
 /** Normaliza un campo venido de localStorage. `null` si no es ni un objeto. */
@@ -460,6 +475,7 @@ function leerCampo(c: unknown): CampoBorrador | null {
 		subcampos: Array.isArray(d.subcampos)
 			? (d.subcampos.map(leerSubcampo).filter(Boolean) as SubcampoBorrador[])
 			: [],
+		...leerValidacion(d),
 		...(d.cardinalidadSugerida === true ? { cardinalidadSugerida: true } : {})
 	};
 }
@@ -1004,16 +1020,25 @@ export type TipoDocumentalGuardado = {
 	 *  FIJARLA en cada extracción: la default de Google cambia sin aviso y la
 	 *  reproducibilidad ya nos mordió una vez. */
 	procesadorVersion: string;
-	/** El interruptor "Ejemplo documental" del menú de la tarjeta. Todavía no
-	 *  hace nada más que recordarse: no hay ejemplo que adjuntar ni a dónde
-	 *  mandarlo. Se persiste para que el interruptor no mienta al reabrir. */
+	/**
+	 * El interruptor «Ejemplo documental» del menú de la tarjeta. Desde el 2026-12-25 (NEX-677) hace algo: encendido, y con al menos un documento de ejemplo, el
+	 * FORMATO de cada documento que se lee con este tipo se compara con los ejemplos (lo hace nexus_back). Antes solo se recordaba.
+	 */
 	ejemploDocumental: boolean;
+	/** Cuánto tiene que coincidir ese formato para darlo por bueno, entero de 1 a 100 (NEX-677). Se cambia también con el tipo activo; aplica a lo que se lea después. */
+	umbralFormato: number;
 	/**
 	 * «Admite varios por expediente» (HU 4 de HITL, NEX-621, 2026-12-14): apagado (lo de siempre), un expediente con dos o más documentos de este tipo
 	 * tiene un «tipo documental repetido» y los procesos que lo usan no se ejecutan hasta elegir cuál se usa. Encendido, varios no es una duda: el proceso
 	 * toma el agregado más recientemente al expediente y la ejecución dice cuál. No es parte de la definición, así que se cambia también con el tipo activo.
 	 */
 	admiteVarios: boolean;
+	/**
+	 * «Verificación al cargar» (NEX-678, 2026-12-24): el proceso que corre solo cuando un documento de este tipo termina de extraerse dentro de un expediente;
+	 * cómo termine es el veredicto del documento. `null` (lo de siempre): no se verifica al cargar. Como `admiteVarios`, no es parte de la definición: se cambia
+	 * también con el tipo activo.
+	 */
+	verificacionAlCargar: { procesoId: string } | null;
 	/** ISO-8601 de cuándo se publicó la versión VIGENTE (`version`, arriba).
 	 *  Es lo que pasa a `publicadoEn` en `historialVersiones` el día que esta
 	 *  versión se reemplace por una nueva. `null` mientras nunca se ha
@@ -1059,6 +1084,9 @@ export type TipoDocumentalGuardado = {
 	 */
 	recortesPorDocumento: Record<string, Record<string, EjemploGuardado>>;
 };
+
+/** La coincidencia mínima de formato de fábrica: la misma `UMBRAL_FORMATO` de nexus_back (`servicios/tipos_documentales_comun.py`). */
+export const UMBRAL_FORMATO = 60;
 
 /** Donde vivía la biblioteca, en el `localStorage` de cada navegador, hasta el 2026-10-15. Ya no se lee: se borra al cargar. */
 const LLAVE_BIBLIOTECA_ANTIGUA = 'nexusdoc:tipos-documentales:v1';
@@ -1243,6 +1271,12 @@ function leerDocumentosEjemplo(d: unknown): DocumentoEjemploInstancia[] {
 	});
 }
 
+/** El proceso de «Verificación al cargar» de un tipo. Lo que no traiga un proceso escrito es que no se verifica. */
+function leerVerificacionAlCargar(v: unknown): { procesoId: string } | null {
+	const procesoId = (v as { procesoId?: unknown } | null | undefined)?.procesoId;
+	return typeof procesoId === 'string' && procesoId !== '' ? { procesoId } : null;
+}
+
 /**
  * Un tipo tal como lo guardó el servidor, normalizado. `null` si lo que llegó no es ni un objeto con nombre.
  *
@@ -1269,7 +1303,9 @@ function leerTipoGuardado(crudo: unknown): TipoDocumentalGuardado | null {
 		procesadorId: typeof d.procesadorId === 'string' ? d.procesadorId : '',
 		procesadorVersion: typeof d.procesadorVersion === 'string' ? d.procesadorVersion : '',
 		ejemploDocumental: d.ejemploDocumental === true,
+		umbralFormato: Number.isInteger(d.umbralFormato) && (d.umbralFormato as number) >= 1 && (d.umbralFormato as number) <= 100 ? (d.umbralFormato as number) : UMBRAL_FORMATO,
 		admiteVarios: d.admiteVarios === true,
+		verificacionAlCargar: leerVerificacionAlCargar(d.verificacionAlCargar),
 		activadoEn: typeof d.activadoEn === 'string' ? d.activadoEn : null,
 		historialVersiones: Array.isArray(d.historialVersiones)
 			? (d.historialVersiones.map(leerVersionPublicada).filter(Boolean) as VersionPublicada[])
@@ -1798,7 +1834,9 @@ export function guardarTipoDocumental(): string | null {
 			procesadorId: '',
 			procesadorVersion: '',
 			ejemploDocumental: false,
+			umbralFormato: UMBRAL_FORMATO,
 			admiteVarios: false,
+			verificacionAlCargar: null,
 			activadoEn: null,
 			historialVersiones: [],
 			versionEnEdicion: null,
@@ -2180,13 +2218,9 @@ export function cancelarNuevaVersion(id: string): boolean {
  * (Hasta el 2026-11-06 aquí vivía `marcarCalibrado`, que cerraba la «calibración de prompts» y era lo que dejaba la tarjeta en «Activado» y al tipo
  * en condiciones de extraer. Se quitó con el paso «Calibrar»: ver `ModuloConfiguracion.svelte`.)
  *
- * El switch "Ejemplo documental" del menú `⋮` — vuelve a estar en uso desde
- * el 2026-09-03, con un significado nuevo: "estoy listo" (una marca local,
- * reversible, del usuario). Picar el texto/ícono del renglón sigue abriendo
- * la pantalla de ejemplos (`abrirCalibracion`); el switch en sí NO dispara ningún envío
- * todavía — eso es a propósito, queda pendiente de que se defina qué lo va
- * a provocar. Apagarlo NO deshace nada que se haya enviado a Document AI
- * (cuando exista ese envío): es solo la marca local la que se quita.
+ * El switch "Ejemplo documental" del menú `⋮`. Picar el texto/ícono del renglón abre la pantalla de ejemplos (`abrirCalibracion`); el switch activa o
+ * desactiva la verificación de formato (NEX-677, 2026-12-25): con él encendido, cada documento que se lea con este tipo se compara con sus ejemplos de
+ * referencia. Hasta ese día era solo una marca de «estoy listo». Apagarlo no cambia lo ya leído, y nexus_back anota quién lo movió.
  */
 export function alternarEjemploDocumental(id: string, valor: boolean) {
 	const tipo = tiposDocumentales.find((t) => t.id === id);
@@ -2200,6 +2234,22 @@ export function alternarAdmiteVarios(id: string, valor: boolean) {
 	const tipo = tiposDocumentales.find((t) => t.id === id);
 	if (!tipo) return;
 	tipo.admiteVarios = valor;
+	guardarBiblioteca();
+}
+
+/** Cuánto tiene que coincidir el formato de los documentos de un tipo con sus ejemplos (NEX-677): ver `TipoDocumentalGuardado.umbralFormato`. */
+export function ponerUmbralFormato(id: string, umbral: number) {
+	const tipo = tiposDocumentales.find((t) => t.id === id);
+	if (!tipo) return;
+	tipo.umbralFormato = umbral;
+	guardarBiblioteca();
+}
+
+/** Con qué proceso se verifican al cargarse los documentos de un tipo (`null`: no se verifican): ver `TipoDocumentalGuardado.verificacionAlCargar`. */
+export function ponerVerificacionAlCargar(id: string, procesoId: string | null) {
+	const tipo = tiposDocumentales.find((t) => t.id === id);
+	if (!tipo) return;
+	tipo.verificacionAlCargar = procesoId ? { procesoId } : null;
 	guardarBiblioteca();
 }
 
