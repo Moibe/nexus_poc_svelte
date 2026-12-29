@@ -30,8 +30,9 @@ import {
 import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
 import { leerFormato } from '$lib/documentos/formatoDelDocumento';
 import { leerMetadatos, type MetadatosDeArchivo } from '$lib/documentos/metadatosDeArchivo';
+import { estadoEnUnRenglon, estaRevisado, type DocumentoEnLista, type TonoDeEstado } from '$lib/expedientes/expedientes';
 import type { ResultadoIne } from '$lib/types/ine';
-import { anotarEstado, type EventoDeEstado } from './historialEstados';
+import { anotarEstado, type EventoDeEstado, type TonoDeEtiqueta } from './historialEstados';
 import { avisarSiTermino } from './avisosWebhook';
 
 export type EstadoPipeline =
@@ -45,6 +46,9 @@ export type EstadoPipeline =
 	| 'pendiente_revision' // no_configurado + el usuario eligió seguir sin configurar el tipo
 	| 'no_soportado' // formato que Document AI no procesa (DOCX, XLSX)
 	| 'fallido'; // error de red, timeout o error del servicio
+
+/** En qué estado está un documento según el servidor (`GET /api/documentos/estados`): con lo mismo que lo dicen «Archivos procesados» y su expediente. */
+export type EstadoEnElServidor = Pick<DocumentoEnLista, 'tipoDocumental' | 'verificacion' | 'clasificacion' | 'generico'>;
 
 export type DocumentoEnPipeline = {
 	id: string;
@@ -89,6 +93,10 @@ export type DocumentoEnPipeline = {
 	enviadoEn: Date;
 	terminadoEn: Date | null;
 	resultado: ResultadoIne | null;
+	/** Su estado según el servidor. Se pide al terminar de leerlo, antes de decir nada en pantalla, y otra vez al volver aquí, porque alguien pudo
+	 *  revisarlo en otra pantalla. Sin él, una factura con campos por revisar decía «Listo» aquí y «En duda» en «Archivos procesados» (QA, 2026-12-28).
+	 *  `undefined`: aún no se pide, no se pudo leer o el servidor es anterior. */
+	enElServidor?: EstadoEnElServidor;
 	error: string | null;
 	/** Toda su historia de estados, incluida la que trae de la bandeja. Se anota
 	 *  al momento del cambio; ver `historialEstados.ts`. */
@@ -612,7 +620,7 @@ async function procesarRespuestaExtraccion(id: string, promesa: Promise<Response
 			datos = null;
 		}
 
-		const vivo = documentosEnPipeline.find((d) => d.id === id);
+		let vivo = documentosEnPipeline.find((d) => d.id === id);
 		if (!vivo) return; // lo quitaron mientras se procesaba
 
 		vivo.terminadoEn = new Date();
@@ -624,6 +632,14 @@ async function procesarRespuestaExtraccion(id: string, promesa: Promise<Response
 		}
 
 		vivo.resultado = datos as ResultadoIne;
+		// Que se haya leído no quiere decir que esté «Listo»: puede haber quedado «En duda». Se pregunta ANTES de decirlo, para que no diga primero una
+		// cosa y luego otra, y para que su historia guarde lo que de verdad pasó. Si no contesta, sigue como siempre.
+		if (vivo.documentoId) {
+			const estados = await leerEstados([vivo.documentoId]);
+			vivo = documentosEnPipeline.find((d) => d.id === id);
+			if (!vivo) return; // lo quitaron mientras se preguntaba
+			vivo.enElServidor = estados.get(vivo.documentoId ?? '');
+		}
 		// `quality_alert` no es un error: la API funcionó y su respuesta es que
 		// el extractor no reconoció ninguno de los campos que su esquema
 		// esperaba. Se distingue de `fallido` para que el usuario sepa que no
@@ -640,6 +656,65 @@ async function procesarRespuestaExtraccion(id: string, promesa: Promise<Response
 		vivo.error = err instanceof Error ? err.message : 'Error desconocido al llamar a la API.';
 	}
 }
+
+/** Cuántos documentos admite una consulta de estados, el tope del servidor. */
+const MAX_ESTADOS = 100;
+/** Lo que se espera por esa consulta: es corta, y al terminar un documento la cola la espera para seguir. */
+const ESPERA_ESTADOS_MS = 5_000;
+
+/** Le pregunta al servidor en qué estado están unos documentos. Si no contesta, los que falten no vienen: no se afirma nada de ellos. */
+async function leerEstados(documentos: string[]): Promise<Map<string, EstadoEnElServidor>> {
+	const estados = new Map<string, EstadoEnElServidor>();
+	for (let i = 0; i < documentos.length; i += MAX_ESTADOS) {
+		const pedidos = new URLSearchParams(documentos.slice(i, i + MAX_ESTADOS).map((id) => ['ids', id]));
+		try {
+			const respuesta = await fetch(`/api/documentos/estados?${pedidos}`, { signal: AbortSignal.timeout(ESPERA_ESTADOS_MS) });
+			if (!respuesta.ok) continue;
+			const cuerpo: { documentos?: (EstadoEnElServidor & { id: string })[] } | null = await respuesta.json();
+			for (const { id, ...estado } of cuerpo?.documentos ?? []) estados.set(id, estado);
+		} catch {
+			// Sin respuesta, la pantalla se queda con lo que ya decía; al volver a ella se pregunta otra vez.
+		}
+	}
+	return estados;
+}
+
+let refrescando = false;
+
+/**
+ * Vuelve a preguntar por los documentos con los que el pipeline ya terminó: su estado pudo cambiar en otra pantalla (se revisó, se le eligió un tipo…). La
+ * llama el panel al aparecer y cuando se vuelve a esta ventana. No se anota en su historia, que es la de lo que pasó aquí.
+ */
+export async function refrescarEstados(): Promise<void> {
+	if (refrescando) return;
+	const conocidos = documentosEnPipeline.filter(sePuedeQuitar).flatMap((d) => d.documentoId ?? []);
+	if (conocidos.length === 0) return;
+	refrescando = true;
+	try {
+		const estados = await leerEstados([...new Set(conocidos)]);
+		for (const d of documentosEnPipeline) {
+			const estado = d.documentoId ? estados.get(d.documentoId) : undefined;
+			if (estado && sePuedeQuitar(d)) d.enElServidor = estado;
+		}
+	} finally {
+		refrescando = false;
+	}
+}
+
+/**
+ * Lo que dice el servidor, si manda sobre lo que dejó el pipeline: siempre, cuando aquí se leyó. De uno que aquí NO se leyó (sin tipo, falló…) solo cuenta que
+ * después se haya leído o aceptado en otra pantalla; mientras no, el renglón dice qué pasó y ofrece sus salidas.
+ */
+function vigenteEnElServidor(d: DocumentoEnPipeline): EstadoEnElServidor | null {
+	const s = d.enElServidor;
+	if (!s || !sePuedeQuitar(d)) return null;
+	if (d.estado === 'procesado') return s;
+	const seLeyo = !!s.verificacion && s.verificacion.estado !== 'no_se_pudo_leer';
+	return seLeyo && (estaRevisado(s.verificacion) || s.tipoDocumental?.estado !== 'no_reconocido') ? s : null;
+}
+
+/** Aquí no se pudo leer y después se resolvió en otra pantalla: ni sus salidas ni «Reintentar» hacen falta ya. */
+export const seResolvioFuera = (d: DocumentoEnPipeline): boolean => d.estado !== 'procesado' && vigenteEnElServidor(d) !== null;
 
 export function alternarSeleccionPipeline(id: string) {
 	const doc = documentosEnPipeline.find((d) => d.id === id);
@@ -671,7 +746,7 @@ export function quitarDelPipeline(id: string) {
  *  ahí»). Fuera quedan `no_soportado` (Document AI no lee ese formato: reintentar sería pagar por el mismo «no»), `procesado`
  *  (ya tiene resultado) y lo que todavía está en camino. */
 const SE_PUEDE_REINTENTAR: readonly EstadoPipeline[] = ['fallido', 'no_configurado', 'pendiente_revision', 'no_reconocido'];
-export const sePuedeReintentar = (doc: DocumentoEnPipeline) => SE_PUEDE_REINTENTAR.includes(doc.estado);
+export const sePuedeReintentar = (doc: DocumentoEnPipeline) => SE_PUEDE_REINTENTAR.includes(doc.estado) && !seResolvioFuera(doc);
 
 /** Lo que todavía está en camino no se quita: el worker lo está procesando y lo buscaría después. */
 const EN_CAMINO: readonly EstadoPipeline[] = ['en_cola', 'clasificando', 'clasificado', 'procesando'];
@@ -691,6 +766,7 @@ export async function reintentarPipeline() {
 		d.error = null;
 		d.tipoDetectado = null;
 		d.resultado = null;
+		d.enElServidor = undefined;
 		d.terminadoEn = null;
 		d.enviadoEn = new Date();
 		pasarA(d, 'en_cola');
@@ -708,7 +784,7 @@ export function quitarSeleccionadosDelPipeline(): number {
 
 /** Texto y color de cada estado, en un solo lugar, para que la fila y el modal
  *  de detalle no se contradigan. */
-export const ETIQUETA_ESTADO: Record<EstadoPipeline, { texto: string; tono: 'ok' | 'error' | 'proceso' }> = {
+export const ETIQUETA_ESTADO: Record<EstadoPipeline, { texto: string; tono: TonoDeEtiqueta }> = {
 	en_cola: { texto: 'En cola', tono: 'proceso' },
 	clasificando: { texto: 'Clasificando', tono: 'proceso' },
 	// Los textos de estos dos son el CASO SIN TIPO, que en la práctica no se
@@ -728,6 +804,8 @@ export const ETIQUETA_ESTADO: Record<EstadoPipeline, { texto: string; tono: 'ok'
 	fallido: { texto: 'Falló el procesamiento', tono: 'error' }
 };
 
+const TONO_DEL_ESTADO: Record<TonoDeEstado, TonoDeEtiqueta> = { duda: 'duda', revisado: 'ok', procesado: 'ok', sin_leer: 'error' };
+
 /**
  * La etiqueta de un documento CONCRETO: igual que `ETIQUETA_ESTADO`, salvo
  * que nombra el tipo documental identificado cuando lo hay (2026-09-07, a
@@ -742,12 +820,16 @@ export const ETIQUETA_ESTADO: Record<EstadoPipeline, { texto: string; tono: 'ok'
  */
 export function etiquetaDe(documento: DocumentoEnPipeline): {
 	texto: string;
-	tono: 'ok' | 'error' | 'proceso';
+	tono: TonoDeEtiqueta;
 } {
 	const base = ETIQUETA_ESTADO[documento.estado];
-	// NEX-677: sus datos están, pero no tiene la forma de su tipo: no es un «Listo». El estado sigue siendo `procesado` (el pipeline sí terminó, y es lo que
-	// se le avisa al cliente); en «Archivos procesados» el documento queda «En duda».
-	if (documento.estado === 'procesado' && leerFormato(documento.resultado?._metadata?.formato)?.estado === 'distinto') return { texto: 'En duda: formato distinto', tono: 'error' };
+	// Lo que dice el servidor, con las palabras de «Archivos procesados» (2026-12-28). El estado sigue siendo `procesado`: el pipeline sí terminó, y es lo que
+	// se le avisa al cliente. Uno sin nada pendiente dice «Listo», como siempre.
+	const vigente = vigenteEnElServidor(documento);
+	const dicho = vigente && estadoEnUnRenglon(vigente);
+	if (dicho) return dicho.tono === 'procesado' ? ETIQUETA_ESTADO.procesado : { texto: dicho.texto, tono: TONO_DEL_ESTADO[dicho.tono] };
+	// NEX-677: aunque no se haya podido preguntar, la extracción misma ya dijo que no tiene la forma de su tipo: no es un «Listo».
+	if (documento.estado === 'procesado' && leerFormato(documento.resultado?._metadata?.formato)?.estado === 'distinto') return { texto: 'En duda: formato distinto', tono: 'duda' };
 	const tipo = documento.tipoDetectado;
 	if (!tipo) return base;
 	if (documento.estado === 'clasificado') return { ...base, texto: `Clasificado: ${tipo}` };

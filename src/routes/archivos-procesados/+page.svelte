@@ -16,7 +16,8 @@
 	 *
 	 * Lo pendiente (HU 2 de HITL, NEX-619, 2026-12-11): cada documento dice su «Estado» (el de la HU 1) y su «Motivo», y la lista se filtra en «Todos»,
 	 * «Requieren revisión» (En duda o No se pudo leer) y «Revisados» (con la fecha en que se revisó). Se ordena también por motivo y por confianza. Desde la
-	 * lista filtrada, el detalle de un pendiente sigue con los demás («Siguiente pendiente») sin volver aquí.
+	 * lista filtrada, el detalle de un pendiente sigue con los demás («Siguiente pendiente») sin volver aquí. Desde el 2026-12-28 también dice «En duda» uno sin
+	 * tipo documental o de clasificación dudosa, como su expediente (QA: salía sin estado ni motivo); eso se resuelve allá, y la ayuda lo dice.
 	 */
 	import List from '@lucide/svelte/icons/list';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
@@ -42,16 +43,20 @@
 		formatearTamano,
 		formatoDe,
 		formatoPorConfirmar,
-		motivoDeEstado,
+		motivoDelDocumento,
 		normalizar,
 		requiereRevision,
+		requiereRevisionEnExpediente,
+		sinTipoPorResolver,
+		textoDeClasificacionDudosa,
 		OPCIONES_ORDEN_DOCUMENTOS,
 		ordenAlPicar,
 		ordenarDocumentos,
 		ordenarExpedientes,
 		SIN_FILTROS,
 		type ColumnaExpedientes,
-		type DocumentoDeExpediente,
+		type DocumentoEnLista,
+		type DondeSeVe,
 		type FiltroDeRevision,
 		type OrdenDocumentos,
 		type OrdenExpedientes
@@ -75,18 +80,31 @@
 	const POR_PAGINA = 10;
 	/** Cuántos hay en cada filtro (sin el buscador): van junto a su nombre. */
 	const cuantosPorFiltro = $derived(Object.fromEntries(FILTROS_DE_REVISION.map((f) => [f.valor, filtrarPorRevision(data.documentos, f.valor).length])) as Record<FiltroDeRevision, number>);
+	/** Los que piden revisión, también por su tipo documental: al ordenar por motivo van antes que los demás. */
+	const idsPorRevisar = $derived(new Set(data.documentos.filter(requiereRevisionEnExpediente).map((d) => d.id)));
 	const documentosVisibles = $derived.by(() => {
 		const q = normalizar(busquedaDocumentos);
 		const coinciden = q
 			? conId.filter((d) => normalizar(`${d.nombreOriginal} ${d.tipoDocumental?.nombre ?? ''} ${d.expedientes.map((e) => e.nombre).join(' ')}`).includes(q))
 			: conId;
-		return ordenarDocumentos(filtrarPorRevision(coinciden, filtroRevision), ordenDocumentos);
+		return ordenarDocumentos(filtrarPorRevision(coinciden, filtroRevision), ordenDocumentos, idsPorRevisar);
 	});
 	const paginaDeDocumentos = $derived(documentosVisibles.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA));
-	/** Los pendientes de lo que se ve (todas las páginas, en su orden): el detalle de uno de ellos sigue con los demás (HU 2 de HITL). */
-	const colaDePendientes = $derived(
-		documentosVisibles.filter((d) => requiereRevision(d.verificacion)).map((d) => ({ id: d.id, nombre: d.nombreOriginal, detalle: d }))
-	);
+	type Fila = DocumentoEnLista & { expedientes: { id: string; nombre: string }[] };
+	/** Dónde se resuelve la duda de su tipo documental: en su expediente o, si no está en ninguno, agregándolo a uno. */
+	const dondeSeVe = (d: Fila): DondeSeVe => (d.expedientes.length ? 'fuera' : 'sin_expediente');
+	/** Lo que necesita el detalle para abrir un documento. La duda de su clasificación va como aviso, porque aquí no se resuelve. */
+	const paraAbrir = (d: Fila) => ({
+		id: d.id,
+		nombre: d.nombreOriginal,
+		detalle: { ...d, generico: null },
+		dudaDeTipo: d.clasificacion?.dudosa ? { titulo: 'Clasificación dudosa', texto: textoDeClasificacionDudosa(d.clasificacion, dondeSeVe(d)) } : undefined
+	});
+	/**
+	 * Los pendientes de lo que se ve (todas las páginas, en su orden): el detalle de uno de ellos sigue con los demás (HU 2 de HITL). Solo los que piden revisar
+	 * sus datos, que es lo que se hace en el detalle; uno que nada más tiene en duda su tipo documental se resuelve en su expediente.
+	 */
+	const colaDePendientes = $derived(documentosVisibles.filter((d) => requiereRevision(d.verificacion)).map(paraAbrir));
 	function elegirFiltro(f: FiltroDeRevision) {
 		filtroRevision = f;
 		pagina = 1;
@@ -98,7 +116,7 @@
 	const paginaCompleta = $derived(paginaDeDocumentos.length > 0 && paginaDeDocumentos.every((d) => elegidos.has(d.id)));
 	let panelAbierto = $state(false);
 	/** El documento cuyos datos extraídos se están viendo. */
-	let datosDe = $state<{ id: string; nombre: string; detalle?: DocumentoDeExpediente; vista?: 'revisar' } | null>(null);
+	let datosDe = $state<(ReturnType<typeof paraAbrir> & { vista?: 'revisar' }) | null>(null);
 	let aviso = $state('');
 	function alternarPagina(marcar: boolean) {
 		for (const d of paginaDeDocumentos) {
@@ -299,7 +317,7 @@
 												type="button"
 												class="text-left text-primary underline-offset-2 hover:underline"
 												title={d.tipoDocumental.origen === 'clasificacion' ? 'Clasificado, sin datos extraídos todavía' : 'Ver los datos extraídos'}
-												onclick={() => (datosDe = { id: d.id, nombre: d.nombreOriginal, detalle: d })}
+												onclick={() => (datosDe = paraAbrir(d))}
 												data-testid="ver-datos">{d.tipoDocumental.nombre}</button
 											>
 											{#if d.tipoDocumental.origen === 'clasificacion'}
@@ -312,10 +330,16 @@
 										{/if}
 									</td>
 									<td class="py-3 pr-4" data-testid="documento-verificacion" data-estado={d.verificacion?.estado ?? 'sin_datos'}>
-										<EstadoDeDocumento verificacion={d.verificacion} />
+										<EstadoDeDocumento
+											verificacion={d.verificacion}
+											clasificacionDudosa={d.clasificacion?.dudosa ? d.clasificacion : null}
+											sinTipo={sinTipoPorResolver(d)}
+											motivoSinTipo={d.clasificacion?.motivo ?? null}
+											donde={dondeSeVe(d)}
+										/>
 										{#if d.verificacion?.formato}<div class="mt-0.5"><FormatoDeDocumento formato={d.verificacion.formato} tipo={d.tipoDocumental?.nombre} confirmado={!formatoPorConfirmar(d.verificacion)} /></div>{/if}
 									</td>
-									<td class="max-w-56 py-3 pr-4 text-xs text-muted-foreground" data-testid="documento-motivo">{motivoDeEstado(d.verificacion) || '—'}</td>
+									<td class="max-w-56 py-3 pr-4 text-xs text-muted-foreground" data-testid="documento-motivo">{motivoDelDocumento(d) || '—'}</td>
 									{#if filtroRevision === 'revisados'}
 										<td class="py-3 pr-4 text-xs text-muted-foreground" data-testid="documento-revisado-el" title={d.verificacion?.verificadoPorNombre ? `Por ${d.verificacion.verificadoPorNombre}` : undefined}>
 											{d.verificacion?.verificadoEn ? fechaCorta(d.verificacion.verificadoEn) : '—'}

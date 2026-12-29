@@ -34,7 +34,7 @@
 	import VistaJson from './VistaJson.svelte';
 	import FiltrosAvanzados from './FiltrosAvanzados.svelte';
 	import { formatearTamano } from '$lib/state/bandeja.svelte';
-	import { etiquetaDe, type DocumentoEnPipeline } from '$lib/state/pipeline.svelte';
+	import { etiquetaDe, seResolvioFuera, type DocumentoEnPipeline } from '$lib/state/pipeline.svelte';
 	import { avisoDeAusentes, calidadDe } from '$lib/types/ine';
 	import { construirInforme, fechaHora, fechaHoraIso } from '$lib/documentos/informeDocumento';
 	import { usarVistaPrevia } from '$lib/hooks/usarVistaPrevia.svelte';
@@ -294,9 +294,11 @@
 							<span
 								class="size-1.5 shrink-0 rounded-full {etiqueta?.tono === 'ok'
 									? 'bg-green-500'
-									: etiqueta?.tono === 'error'
-										? 'bg-red-500'
-										: 'bg-primary'}"
+									: etiqueta?.tono === 'duda'
+										? 'bg-amber-500'
+										: etiqueta?.tono === 'error'
+											? 'bg-red-500'
+											: 'bg-primary'}"
 							></span>
 							{etiqueta?.texto}
 						</span>
@@ -416,7 +418,7 @@
 						</div>
 					{/if}
 
-					{#if documento.estado === 'no_configurado'}
+					{#if documento.estado === 'no_configurado' && !seResolvioFuera(documento)}
 						<div class="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-3">
 							<p class="text-sm font-medium text-amber-800">{documento.motivoSinTipo ? 'Sin tipo documental' : 'Tipo documental no configurado'}</p>
 							<p class="mt-1 text-xs text-amber-700">
@@ -430,7 +432,7 @@
 						</div>
 					{/if}
 
-					{#if documento.estado === 'pendiente_revision'}
+					{#if documento.estado === 'pendiente_revision' && !seResolvioFuera(documento)}
 						<div class="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-3">
 							<p class="text-sm font-medium text-amber-800">Pendiente de revisión humana</p>
 							<p class="mt-1 text-xs text-amber-700">

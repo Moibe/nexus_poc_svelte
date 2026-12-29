@@ -7,13 +7,29 @@
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import { goto } from '$app/navigation';
-	import { documentosEnPipeline } from '$lib/state/pipeline.svelte';
+	import { documentosEnPipeline, refrescarEstados } from '$lib/state/pipeline.svelte';
+	import { untrack } from 'svelte';
 
 	// La píldora de acciones de esta bandeja ya no se monta aquí: flota al pie de
 	// la ventana y la arma `BarrasAccionesFlotantes` (2026-10-01). Dentro de la
 	// columna no cabía. `espacioParaBarra` es lo único que queda de ella aquí: el
 	// hueco al final de la lista para que la píldora no tape el último renglón.
 	let { espacioParaBarra = false }: { espacioParaBarra?: boolean } = $props();
+
+	// Lo que ya se procesó pudo cambiar en otra pantalla (alguien lo revisó, o le eligió un tipo): se pregunta al llegar aquí y al volver a esta
+	// ventana, para que el renglón no se quede diciendo «En duda» de algo ya revisado.
+	$effect(() => {
+		const consultar = () => {
+			if (document.visibilityState === 'visible') void refrescarEstados();
+		};
+		untrack(consultar);
+		document.addEventListener('visibilitychange', consultar);
+		window.addEventListener('focus', consultar);
+		return () => {
+			document.removeEventListener('visibilitychange', consultar);
+			window.removeEventListener('focus', consultar);
+		};
+	});
 </script>
 
 <div class="flex h-full flex-col gap-2.5 rounded-2xl border-2 border-border bg-card p-6">

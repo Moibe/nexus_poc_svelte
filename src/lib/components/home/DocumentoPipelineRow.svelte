@@ -36,6 +36,7 @@
 		alternarSeleccionPipeline,
 		continuarSinConfiguracion,
 		etiquetaDe,
+		seResolvioFuera,
 		type DocumentoEnPipeline
 	} from '$lib/state/pipeline.svelte';
 
@@ -62,7 +63,8 @@
 	);
 
 	// Figma muestra en las filas duplicadas SOLO el renglón rojo, sin el "Listo"
-	// verde: la nota de que se procesó a propósito pesa más que el resultado.
+	// verde: la nota de que se procesó a propósito pesa más que el resultado. Si
+	// quedó «En duda» sí se dice, debajo: es algo que hay que atender.
 	const esDuplicadoProcesado = $derived(documento.eraDuplicado && documento.estado === 'procesado');
 
 	function fechaCorta(fecha: Date): string {
@@ -117,10 +119,24 @@
 
 		{#if esDuplicadoProcesado}
 			<p class="mt-0.5 text-xs text-red-500">Duplicado procesado de forma explícita</p>
-		{:else if etiqueta.tono === 'ok'}
-			<p class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-				<span class="size-1.5 rounded-full bg-green-500"></span>
-				{etiqueta.texto}
+		{/if}
+		{#if etiqueta.tono === 'ok'}
+			{#if !esDuplicadoProcesado}
+				<p class="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground" data-testid="listo-documento-pipeline">
+					<span class="size-1.5 rounded-full bg-green-500"></span>
+					{etiqueta.texto}
+				</p>
+			{/if}
+		{:else if etiqueta.tono === 'duda'}
+			<!-- Se leyó, pero alguien lo tiene que revisar (2026-12-28): el mismo estado y
+			     el mismo motivo que en «Archivos procesados», y en ámbar como allá. -->
+			<p
+				class="mt-0.5 flex items-start gap-1.5 text-xs text-amber-700 dark:text-amber-300"
+				title="{etiqueta.texto}. Se revisa en «Archivos procesados»."
+				data-testid="duda-documento-pipeline"
+			>
+				<span class="mt-1.25 size-1.5 shrink-0 rounded-full bg-amber-500"></span>
+				<span class="line-clamp-2">{etiqueta.texto}</span>
 			</p>
 		{:else if etiqueta.tono === 'error'}
 			<!-- El mensaje concreto le gana a la etiqueta del estado cuando existe:
@@ -181,7 +197,7 @@
 	     llegar a quien deben, cosa que ya mordió dos veces en este proyecto.
 	     Ese riesgo desapareció el 2026-09-10, cuando la fila dejó de ser
 	     clicable; se deja escrito por si algún día se vuelve a envolver. -->
-	{#if documento.estado === 'no_configurado'}
+	{#if documento.estado === 'no_configurado' && !seResolvioFuera(documento)}
 		<div class="flex items-center justify-end gap-3 border-t border-border px-3 py-2">
 			<button
 				type="button"

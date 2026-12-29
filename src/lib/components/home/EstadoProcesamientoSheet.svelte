@@ -28,7 +28,8 @@
 	 *     huella y verificando", "Procesando INE", "Listo"…). El día que exista
 	 *     `audit_event`, los nombres vendrán de ahí.
 	 *   · **Los puntos se colorean por resultado**, no todos en verde: verde si
-	 *     salió bien, rojo si falló, gris mientras va en camino. El frame los
+	 *     salió bien, ámbar si se leyó pero quedó «En duda», rojo si falló, gris
+	 *     mientras va en camino. El frame los
 	 *     pinta todos verdes porque solo dibuja un recorrido feliz, y pintar un
 	 *     fallo en verde sería mentira.
 	 *   · Se dice en qué bandeja estaba el documento en cada tramo, que es
@@ -66,6 +67,7 @@
 
 	const PUNTO: Record<EventoDeEstado['tono'], string> = {
 		ok: 'bg-green-500',
+		duda: 'bg-amber-500',
 		error: 'bg-red-500',
 		proceso: 'bg-muted-foreground/40'
 	};
