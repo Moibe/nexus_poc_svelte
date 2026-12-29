@@ -90,6 +90,9 @@ export type DocumentoEnPipeline = {
 	/** Venía marcado como duplicado en la bandeja y aun así se mandó a procesar.
 	 *  Figma lo etiqueta "Duplicado procesado de forma explícita". */
 	eraDuplicado: boolean;
+	/** Quién lo mandó a procesar: el nombre de la sesión en ese momento, el mismo de la barra de arriba. Se guarda aquí, y no se lee de la sesión al
+	 *  enseñarlo, para que siga diciendo a la persona correcta aunque después entre otra. `null` si no se sabe: entonces el renglón no sale. */
+	procesadoPor: string | null;
 	enviadoEn: Date;
 	terminadoEn: Date | null;
 	resultado: ResultadoIne | null;
@@ -191,8 +194,10 @@ export function sePuedeProcesar(doc: DocumentoEnBandeja): boolean {
  * la cola y el worker que ya está trabajando los recoge. Es la diferencia con
  * la versión anterior, que rechazaba la llamada entera mientras hubiera algo
  * en curso.
+ *
+ * `procesadoPor` es el nombre de quien está en la sesión: lo dicen «Detalle» y los informes en PDF.
  */
-export async function iniciarPipeline() {
+export async function iniciarPipeline(procesadoPor: string | null) {
 	const elegibles = documentosEnBandeja.filter((d) => d.seleccionado && sePuedeProcesar(d));
 	if (elegibles.length === 0) return;
 
@@ -217,6 +222,7 @@ export async function iniciarPipeline() {
 			estado: 'en_cola',
 			tipoDetectado: null,
 			eraDuplicado: doc.estado === 'duplicado',
+			procesadoPor,
 			enviadoEn: new Date(),
 			terminadoEn: null,
 			resultado: null,

@@ -69,6 +69,8 @@
 		sePuedeReintentar
 	} from '$lib/state/pipeline.svelte';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+	import { page } from '$app/state';
+	import type { Usuario } from '$lib/server/sesion';
 
 	let {
 		alAbrirDetalle,
@@ -128,7 +130,7 @@
 					{
 						etiqueta: `Iniciar pipeline (${procesables.length})`,
 						icono: Play,
-						alHacerClic: iniciarPipeline,
+						alHacerClic: () => iniciarPipeline((page.data.usuario as Usuario | null | undefined)?.nombre || null),
 						testid: 'accion-iniciar-pipeline'
 					}
 				]

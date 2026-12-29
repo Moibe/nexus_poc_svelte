@@ -22,10 +22,6 @@ import { etiquetaDe, type DocumentoEnPipeline } from '$lib/state/pipeline.svelte
 import { avisoDeAusentes, calidadDe, camposDe, type CampoExtraido } from '$lib/types/ine';
 import type { AvisoInforme, Informe, SeccionInforme } from './descargar';
 
-/** Placeholder, igual que en los paneles: no hay autenticación todavía, así
- *  que "el usuario que procesó este documento" no existe como dato real. */
-const USUARIO = 'Moisés Briseño Estrello';
-
 export function fechaHora(fecha: Date | null | undefined): string {
 	if (!fecha) return '—';
 	const dia = String(fecha.getDate()).padStart(2, '0');
@@ -155,7 +151,8 @@ export function construirInforme(documento: DocumentoEnPipeline, titulo: string)
 					{ etiqueta: 'Tamaño del archivo', valor: formatearTamano(documento.tamanioBytes) },
 					{ etiqueta: 'Formato', valor: documento.extension },
 					{ etiqueta: 'Hash SHA-256', valor: documento.hashSha256 ?? '—' },
-					{ etiqueta: 'Usuario', valor: USUARIO }
+					// Quien lo mandó a procesar. Si no se sabe, el renglón sobra: nunca se inventa un nombre.
+					...(documento.procesadoPor ? [{ etiqueta: 'Usuario', valor: documento.procesadoPor }] : [])
 				]
 			},
 			{

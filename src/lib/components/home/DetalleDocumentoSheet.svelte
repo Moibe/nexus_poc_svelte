@@ -81,12 +81,6 @@
 	/** El modal de "Filtros avanzados", que abre el reloj de la banda. */
 	let filtrosAbiertos = $state(false);
 
-	/** Placeholder mientras no hay autenticación (ver la nota en el cuerpo,
-	 *  donde se pinta). Vive en una constante porque desde el 2026-09-11 se
-	 *  usa en dos lados —la pantalla y el PDF—, y escribirlo dos veces era
-	 *  garantizar que un día dijeran nombres distintos. */
-	const USUARIO = 'Moisés Briseño Estrello';
-
 	/** Lo que este panel muestra, serializable. `resultado` va VERBATIM: es la
 	 *  respuesta del extractor tal como llegó, que es la parte que sirve para
 	 *  pegar en un reporte. El `File` NO va: stringify de un File da `{}`. */
@@ -326,13 +320,11 @@
 					{/snippet}
 					{@render dato('Hash SHA-256', valorHash)}
 
-					<!-- Sigue siendo un placeholder, igual que el del TopBar: no hay
-					     autenticación todavía, así que no existe "el usuario que procesó
-					     este documento" como dato real. El nombre del volcado de Figma
-					     (Benjamin Leon Galvez) se reemplazó por el del usuario real a
-					     pedido explícito, para no ver un nombre ajeno en las demos. -->
-					{#snippet valorUsuario()}{USUARIO}{/snippet}
-					{@render dato('Usuario', valorUsuario)}
+					<!-- Quien lo mandó a procesar. Hasta el 2026-12-29 era un nombre fijo, el mismo para todas las personas. -->
+					{#if documento.procesadoPor}
+						{#snippet valorUsuario()}<span data-testid="detalle-usuario">{documento.procesadoPor}</span>{/snippet}
+						{@render dato('Usuario', valorUsuario)}
+					{/if}
 
 					<h3 class="mt-6 mb-1 text-base font-medium text-foreground">Procesamiento OCR</h3>
 
