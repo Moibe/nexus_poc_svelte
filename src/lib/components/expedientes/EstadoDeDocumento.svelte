@@ -1,8 +1,8 @@
 <script lang="ts">
 	/**
-	 * El ESTADO de un documento dentro de un expediente, como insignia (HU 1 de HITL, NEX-618; Moibe, 2026-12-11): «Procesado», «En duda · N»,
-	 * «No se pudo leer» o «Revisado», con su ayuda al pasar el cursor (cuántos campos, quién y cuándo, el motivo). Sale igual en la lista y en el
-	 * mosaico. Un documento que nunca se intentó extraer dice «Sin procesar» si de los demás de su expediente sí se intentó algo (`sinProcesar`, NEX-665); si no
+	 * El ESTADO de un documento, como insignia (HU 1 de HITL, NEX-618; Moibe, 2026-12-11): «Procesado», «En duda · N», «No se pudo leer» o «Revisado», con
+	 * su ayuda al pasar el cursor (cuántos campos, quién y cuándo, el motivo). Sale igual en la lista y en el mosaico de un expediente y en «Archivos
+	 * procesados». Un documento que nunca se intentó extraer dice «Sin procesar» si de los demás de su expediente sí se intentó algo (`sinProcesar`, NEX-665); si no
 	 * se ha procesado ninguno no hay estado: una raya en la lista y nada en la tarjeta (`sinRaya`). «En duda» sin número es que no le falta ningún campo: lo que
 	 * hay que confirmar es su tipo documental, que se eligió a mano (NEX-676) o cuyo formato no coincide con los ejemplos (NEX-677); la ayuda lo dice.
 	 */
@@ -12,7 +12,15 @@
 	import FileClock from '@lucide/svelte/icons/file-clock';
 	import FileX from '@lucide/svelte/icons/file-x';
 
-	import { AYUDA_SIN_PROCESAR, ayudaDeClasificacionDudosa, ayudaSinTipo, ayudaDeTipoRepetido, textoDeVerificacion, type VerificacionDeDocumento } from '$lib/expedientes/expedientes';
+	import {
+		AYUDA_SIN_PROCESAR,
+		ayudaDeClasificacionDudosa,
+		ayudaSinTipo,
+		ayudaDeTipoRepetido,
+		textoDeVerificacion,
+		type DondeSeVe,
+		type VerificacionDeDocumento
+	} from '$lib/expedientes/expedientes';
 
 	/**
 	 * `recortar`: solo en la tarjeta del mosaico, donde el ancho es fijo, la etiqueta se corta con «…». En una tabla no: la columna se encogía al
@@ -26,7 +34,8 @@
 		clasificacionDudosa = null,
 		sinTipo = false,
 		motivoSinTipo = null,
-		sinProcesar = false
+		sinProcesar = false,
+		donde = 'expediente'
 	}: {
 		verificacion: VerificacionDeDocumento | null | undefined;
 		sinRaya?: boolean;
@@ -44,6 +53,8 @@
 		motivoSinTipo?: string | null;
 		/** NEX-665: nunca se intentó extraer y el expediente ya tiene otros procesados (`documentosSinProcesar`). Cuenta como pendiente. */
 		sinProcesar?: boolean;
+		/** Desde dónde se ve: fuera de un expediente la duda de su tipo no se resuelve en su Detalle, y la ayuda dice dónde sí. */
+		donde?: DondeSeVe;
 	} = $props();
 
 	/** Por qué está en duda, si no es por sus campos: el tipo repetido manda (hay que elegir cuál se usa antes que nada). */
@@ -52,9 +63,9 @@
 		tipoRepetido !== null
 			? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: ayudaDeTipoRepetido(tipoRepetido) }
 			: clasificacionDudosa
-				? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: ayudaDeClasificacionDudosa(clasificacionDudosa) }
+				? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: ayudaDeClasificacionDudosa(clasificacionDudosa, donde) }
 				: sinTipo
-					? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: ayudaSinTipo(motivoSinTipo) }
+					? { etiqueta: 'En duda', tono: 'duda' as const, ayuda: ayudaSinTipo(motivoSinTipo, donde) }
 					: sinProcesar
 						? { etiqueta: 'Sin procesar', tono: 'duda' as const, ayuda: AYUDA_SIN_PROCESAR }
 						: textoDeVerificacion(verificacion)

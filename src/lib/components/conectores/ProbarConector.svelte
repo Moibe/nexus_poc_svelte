@@ -74,6 +74,8 @@
 	const operacion = $derived(conector?.operaciones.find((o) => o.id === operacionId) ?? null);
 	/** OAuth2: no se consiguió el token, así que a la API ni se le llamó. */
 	const sinToken = $derived(resultado?.token?.estado === 'fallo');
+	/** Manda su propia cabecera Authorization, escrita a mano: ante un 401, lo primero que hay que revisar es que lleve la palabra «Bearer» (NEX-686). */
+	const authorizationAMano = $derived(conector?.auth.tipo === 'header' && conector.auth.nombre.trim().toLowerCase() === 'authorization');
 	const sinLlenar = $derived(operacion ? faltantes(operacion, valores, archivos) : []);
 	/** Lo que se mandó, para el renglón de los parámetros plegados: solo los que llevan valor (de un archivo, su nombre). */
 	const enviados = $derived(
@@ -380,6 +382,7 @@
 									{#if resultado.credencialVencida && resultado.estatus === 401}
 										<p class="px-3 pt-2 text-sm text-amber-700 last:pb-2 dark:text-amber-400" data-testid="credencial-rechazada">
 											La API rechazó la credencial (401): puede estar vencida. Actualízala con «Editar» en la tarjeta del conector.
+											{#if authorizationAMano}Si pide un token «Bearer», elige ahí «Token Bearer» y pega solo el token.{/if}
 										</p>
 									{/if}
 									{#if resultado.cuerpo}

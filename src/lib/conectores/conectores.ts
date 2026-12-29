@@ -8,6 +8,9 @@
  * autoriza como operaciones de CONSULTA: mandan un cuerpo (JSON, formulario o multipart) y, si la operación lo pide, un archivo. Después cada operación se puede PROBAR: el servidor la llama y se ve la respuesta. La credencial
  * entra y no vuelve a salir del servidor: aquí solo se sabe si hay una.
  *
+ * «Token Bearer» (NEX-686, 2026-12-28): se pega solo el token y el servidor arma la cabecera «Authorization: Bearer …» al llamar. Lo que venga pegado con
+ * él (la palabra «Bearer», espacios, saltos de línea) lo limpia el servidor. Con «Una cabecera» había que escribirla a mano, y olvidarlo daba un 401.
+ *
  * OAuth2 con client credentials (NEX-660, 2026-12-16): se dan la dirección del token, el client id, el secret y los permisos, y el servidor pide el
  * token, lo reutiliza y lo renueva solo. El token tampoco pasa por aquí: al probar solo se dice si es nuevo y cuánto le queda.
  *
@@ -18,7 +21,7 @@
 
 export type DondeViaja = 'path' | 'query' | 'header' | 'body';
 export type TipoDeParametro = 'string' | 'integer' | 'number' | 'boolean';
-export type TipoDeAuth = 'none' | 'header' | 'query' | 'basic' | 'oauth2';
+export type TipoDeAuth = 'none' | 'bearer' | 'header' | 'query' | 'basic' | 'oauth2';
 
 export type Parametro = {
 	nombre: string;
@@ -75,6 +78,8 @@ export type Analisis = {
 	ignoradas: number;
 	/** Lo que la especificación declara de su OAuth2 con client credentials, para no escribirlo; null si no lo declara. `urlToken` puede venir vacía. */
 	oauth2?: { urlToken: string; permisos: { nombre: string; descripcion: string }[] } | null;
+	/** La especificación dice que a la API se entra con un token Bearer, y con nada más. */
+	bearer?: boolean;
 	/** Solo cuando se analizó desde una URL: el texto descargado, que es lo que se guarda. */
 	spec?: string;
 };
@@ -88,7 +93,8 @@ export type Conector = {
 	operaciones: Operacion[];
 	/** Los id de las operaciones que puede usar la Búsqueda. */
 	busqueda?: string[];
-	/** `urlToken` y `permisos`, solo en OAuth2; ahí `nombre` viene vacío: el client id se guarda cifrado con el secret y tampoco se enseña. */
+	/** `urlToken` y `permisos`, solo en OAuth2; ahí `nombre` viene vacío: el client id se guarda cifrado con el secret y tampoco se enseña. En «Token Bearer»
+	 *  también viene vacío: no hay nada que nombrar. */
 	auth: { tipo: TipoDeAuth; nombre: string; configurada: boolean; urlToken?: string; permisos?: string; vencimiento?: Vencimiento | null };
 	creadoEn: string | null;
 	actualizadoEn: string | null;
@@ -143,11 +149,18 @@ export const MAX_DESCRIPCION_CONECTOR = 500;
 
 export const OPCIONES_AUTH: { valor: TipoDeAuth; etiqueta: string; nombre: string; ejemploNombre: string; secreto: string }[] = [
 	{ valor: 'none', etiqueta: 'Sin autenticación', nombre: '', ejemploNombre: '', secreto: '' },
-	{ valor: 'header', etiqueta: 'Una cabecera', nombre: 'Nombre de la cabecera', ejemploNombre: 'X-API-Key o Authorization', secreto: 'Valor de la cabecera' },
+	{ valor: 'bearer', etiqueta: 'Token Bearer', nombre: '', ejemploNombre: '', secreto: 'Token' },
+	{ valor: 'header', etiqueta: 'Una cabecera', nombre: 'Nombre de la cabecera', ejemploNombre: 'X-API-Key', secreto: 'Valor de la cabecera' },
 	{ valor: 'query', etiqueta: 'Un parámetro en la dirección', nombre: 'Nombre del parámetro', ejemploNombre: 'api_key', secreto: 'Valor del parámetro' },
 	{ valor: 'basic', etiqueta: 'Usuario y contraseña', nombre: 'Usuario', ejemploNombre: '', secreto: 'Contraseña' },
 	{ valor: 'oauth2', etiqueta: 'OAuth2 (client credentials)', nombre: 'Client id', ejemploNombre: '', secreto: 'Client secret' }
 ];
+
+/**
+ * El token que hay en lo escrito, sin lo que suele venir pegado con él: espacios, saltos de línea, la palabra «Bearer» y el nombre de la cabecera. Vacío:
+ * no hay token. Aquí solo sirve para decir que falta antes de guardar; lo que se manda es lo escrito, y quien lo limpia es nexus_back (`_auth_bearer`).
+ */
+export const soloElToken = (escrito: string): string => escrito.trim().replace(/^(?:authorization\s*:\s*)?(?:bearer(?:\s+|$))*/i, '');
 
 /** El servidor de una dirección («https://auth.ejemplo.com:8443»), o null si todavía no es una dirección completa. */
 export function servidorDe(url: string | undefined): string | null {
@@ -165,6 +178,8 @@ export const permisosDe = (texto: string): string[] => [...new Set(texto.split(/
 /** Cómo se dice la autenticación de un conector en su tarjeta. */
 export function textoDeAuth(auth: Conector['auth']): string {
 	switch (auth.tipo) {
+		case 'bearer':
+			return 'Token Bearer';
 		case 'header':
 			return `Cabecera ${auth.nombre}`;
 		case 'query':

@@ -34,7 +34,7 @@
 	import VistaJson from './VistaJson.svelte';
 	import FiltrosAvanzados from './FiltrosAvanzados.svelte';
 	import { formatearTamano } from '$lib/state/bandeja.svelte';
-	import { etiquetaDe, type DocumentoEnPipeline } from '$lib/state/pipeline.svelte';
+	import { etiquetaDe, seResolvioFuera, type DocumentoEnPipeline } from '$lib/state/pipeline.svelte';
 	import { avisoDeAusentes, calidadDe } from '$lib/types/ine';
 	import { construirInforme, fechaHora, fechaHoraIso } from '$lib/documentos/informeDocumento';
 	import { usarVistaPrevia } from '$lib/hooks/usarVistaPrevia.svelte';
@@ -80,12 +80,6 @@
 
 	/** El modal de "Filtros avanzados", que abre el reloj de la banda. */
 	let filtrosAbiertos = $state(false);
-
-	/** Placeholder mientras no hay autenticación (ver la nota en el cuerpo,
-	 *  donde se pinta). Vive en una constante porque desde el 2026-09-11 se
-	 *  usa en dos lados —la pantalla y el PDF—, y escribirlo dos veces era
-	 *  garantizar que un día dijeran nombres distintos. */
-	const USUARIO = 'Moisés Briseño Estrello';
 
 	/** Lo que este panel muestra, serializable. `resultado` va VERBATIM: es la
 	 *  respuesta del extractor tal como llegó, que es la parte que sirve para
@@ -294,9 +288,11 @@
 							<span
 								class="size-1.5 shrink-0 rounded-full {etiqueta?.tono === 'ok'
 									? 'bg-green-500'
-									: etiqueta?.tono === 'error'
-										? 'bg-red-500'
-										: 'bg-primary'}"
+									: etiqueta?.tono === 'duda'
+										? 'bg-amber-500'
+										: etiqueta?.tono === 'error'
+											? 'bg-red-500'
+											: 'bg-primary'}"
 							></span>
 							{etiqueta?.texto}
 						</span>
@@ -324,13 +320,11 @@
 					{/snippet}
 					{@render dato('Hash SHA-256', valorHash)}
 
-					<!-- Sigue siendo un placeholder, igual que el del TopBar: no hay
-					     autenticación todavía, así que no existe "el usuario que procesó
-					     este documento" como dato real. El nombre del volcado de Figma
-					     (Benjamin Leon Galvez) se reemplazó por el del usuario real a
-					     pedido explícito, para no ver un nombre ajeno en las demos. -->
-					{#snippet valorUsuario()}{USUARIO}{/snippet}
-					{@render dato('Usuario', valorUsuario)}
+					<!-- Quien lo mandó a procesar. Hasta el 2026-12-29 era un nombre fijo, el mismo para todas las personas. -->
+					{#if documento.procesadoPor}
+						{#snippet valorUsuario()}<span data-testid="detalle-usuario">{documento.procesadoPor}</span>{/snippet}
+						{@render dato('Usuario', valorUsuario)}
+					{/if}
 
 					<h3 class="mt-6 mb-1 text-base font-medium text-foreground">Procesamiento OCR</h3>
 
@@ -416,7 +410,7 @@
 						</div>
 					{/if}
 
-					{#if documento.estado === 'no_configurado'}
+					{#if documento.estado === 'no_configurado' && !seResolvioFuera(documento)}
 						<div class="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-3">
 							<p class="text-sm font-medium text-amber-800">{documento.motivoSinTipo ? 'Sin tipo documental' : 'Tipo documental no configurado'}</p>
 							<p class="mt-1 text-xs text-amber-700">
@@ -430,7 +424,7 @@
 						</div>
 					{/if}
 
-					{#if documento.estado === 'pendiente_revision'}
+					{#if documento.estado === 'pendiente_revision' && !seResolvioFuera(documento)}
 						<div class="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-3">
 							<p class="text-sm font-medium text-amber-800">Pendiente de revisión humana</p>
 							<p class="mt-1 text-xs text-amber-700">

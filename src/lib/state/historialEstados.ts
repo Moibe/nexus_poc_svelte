@@ -34,6 +34,9 @@
 
 export type FaseDocumento = 'bandeja' | 'pipeline';
 
+/** Verde cuando salió bien, ámbar cuando se leyó pero está «En duda» (2026-12-28), rojo cuando no se pudo, gris mientras va en camino. */
+export type TonoDeEtiqueta = 'ok' | 'duda' | 'error' | 'proceso';
+
 export type EventoDeEstado = {
 	/** El estado crudo, tal como lo guarda el documento (`listo`, `procesado`…).
 	 *  Se conserva además de la etiqueta para poder filtrar o colorear sin
@@ -43,17 +46,16 @@ export type EventoDeEstado = {
 	etiqueta: string;
 	/** En qué bandeja estaba el documento cuando pasó. */
 	fase: FaseDocumento;
-	/** El mismo tono que usa el renglón: verde cuando salió bien, rojo cuando
-	 *  no, gris mientras va en camino. El diseño pinta todos los puntos verdes,
-	 *  pero sus frames solo dibujan un recorrido feliz; un fallo en verde sería
-	 *  mentira. */
-	tono: 'ok' | 'error' | 'proceso';
+	/** El mismo tono que usa el renglón. El diseño pinta todos los puntos
+	 *  verdes, pero sus frames solo dibujan un recorrido feliz; un fallo en
+	 *  verde sería mentira. */
+	tono: TonoDeEtiqueta;
 	en: Date;
 };
 
 /** Los estados de la bandeja, dichos en palabras. Son los mismos que ya
  *  aparecen en su renglón; aquí se nombran para la línea de tiempo. */
-export const ETIQUETA_BANDEJA: Record<string, { texto: string; tono: 'ok' | 'error' | 'proceso' }> = {
+export const ETIQUETA_BANDEJA: Record<string, { texto: string; tono: TonoDeEtiqueta }> = {
 	en_cola: { texto: 'En espera de lectura', tono: 'proceso' },
 	subiendo: { texto: 'Calculando huella y verificando', tono: 'proceso' },
 	listo: { texto: 'Listo para procesar', tono: 'ok' },
@@ -80,7 +82,7 @@ export function anotarEstado(
 		estado: string;
 		etiqueta: string;
 		fase: FaseDocumento;
-		tono: 'ok' | 'error' | 'proceso';
+		tono: TonoDeEtiqueta;
 		en?: Date;
 	}
 ): void {

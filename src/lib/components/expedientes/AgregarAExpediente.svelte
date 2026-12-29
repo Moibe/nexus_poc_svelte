@@ -18,10 +18,10 @@
 
 	import FileIcon from '$lib/components/icons/FileIcon.svelte';
 	import SearchIcon from '$lib/components/icons/SearchIcon.svelte';
-	import { formatearTamano, formatoDe, normalizar, type DocumentoDeExpediente, type Expediente } from '$lib/expedientes/expedientes';
+	import { formatearTamano, formatoDe, normalizar, type DocumentoEnLista, type Expediente } from '$lib/expedientes/expedientes';
 	import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
 
-	type Documento = DocumentoDeExpediente & { expedientes: { id: string; nombre: string }[] };
+	type Documento = DocumentoEnLista & { expedientes: { id: string; nombre: string }[] };
 	/**
 	 * `agregados`: los que entraron ahora; `yaEstaban`: los que ya estaban en ese expediente (agregar es idempotente). `porVerificar`: de los que entraron, los
 	 * que se están verificando porque su tipo documental tiene «Verificación al cargar» (NEX-678).

@@ -84,7 +84,15 @@
 	 * `contexto` es de dónde se abrió, para la migaja de arriba («Archivos procesados» por omisión) y, si viene, el expediente que sale en el informe. `detalle` es el documento
 	 * tal como lo trae la lista (su tamaño, su canal, su huella…): el informe lo dice; sin él se arma con lo único que hay, el nombre.
 	 */
-	type DocumentoAbierto = { id: string; nombre: string; contexto?: string; detalle?: DocumentoDeExpediente; vista?: 'revisar' };
+	type DocumentoAbierto = {
+		id: string;
+		nombre: string;
+		contexto?: string;
+		detalle?: DocumentoDeExpediente;
+		vista?: 'revisar';
+		/** La duda de su tipo documental que desde donde se abrió no se puede resolver («Archivos procesados», 2026-12-28): se avisa, y qué hacer con ella. */
+		dudaDeTipo?: { titulo: string; texto: string };
+	};
 	let {
 		documento = $bindable(),
 		puedeCorregir = false,
@@ -189,7 +197,8 @@
 			if (datos.verificacion !== undefined) verificacion = datos.verificacion;
 			if (estaRevisado(verificacion) && !estaRevisado(antes)) {
 				atendidos.add(doc.id);
-				avisarExito('Documento revisado', `«${doc.nombre}» quedó como «Revisado»: ya no queda ningún campo por revisar.`);
+				if (doc.dudaDeTipo) avisarExito('Datos revisados', `Ya no queda ningún campo por revisar en «${doc.nombre}». ${FALTA_SU_TIPO}`);
+				else avisarExito('Documento revisado', `«${doc.nombre}» quedó como «Revisado»: ya no queda ningún campo por revisar.`);
 				void invalidateAll();
 			}
 		} catch {
@@ -250,9 +259,12 @@
 					faltaElFormato ? { id: 'formato-distinto', aviso: avisoDeFormatoDistinto(verificacion, nombreDelTipo) } : null
 				].flatMap((a) => (a?.aviso ? [{ id: a.id, ...a.aviso }] : []))
 	);
+	/** Con la clasificación dudosa, revisar los datos no basta: el documento sigue «En duda» hasta que se confirme su tipo, y no se dice que quedó «Revisado». */
+	const FALTA_SU_TIPO = 'El documento queda «En duda» hasta que se confirme su tipo documental.';
 	/** Qué da por bueno «Marcar como verificado». */
 	const ayudaDeVerificar = $derived.by(() => {
 		const revision = `${porRevisar === 1 ? '1 campo pide' : `${porRevisar} campos piden`} revisión`;
+		if (documento?.dudaDeTipo) return `Da por buenos los datos${porRevisar > 0 ? `; ${revision}` : ''}. ${FALTA_SU_TIPO}`;
 		if (faltaElTipo || faltaElFormato)
 			return `Da por bueno el tipo documental, ${faltaElTipo ? 'que se eligió a mano' : 'aunque su formato no coincide con los ejemplos'}${porRevisar > 0 ? `, y los datos; ${revision}` : ': quedará como «Revisado»'}`;
 		return porRevisar > 0 ? `Da por buenos los datos; ${revision}` : 'Ningún campo pide revisión: quedará como «Revisado»';
@@ -280,16 +292,17 @@
 			const eraPendiente = posicionEnCola >= 0;
 			const otro = eraPendiente ? siguiente : null;
 			atendidos.add(documento.id);
-			const quedo =
-				verificacion.estado === 'verificado_sin_solicitud'
+			const quedo = documento.dudaDeTipo
+				? `Los datos de «${documento.nombre}» quedaron revisados. ${FALTA_SU_TIPO}`
+				: verificacion.estado === 'verificado_sin_solicitud'
 					? `«${documento.nombre}» quedó como «Revisado»: ningún campo pedía revisión.`
 					: `«${documento.nombre}» quedó como «Revisado».`;
 			const quedan = pendientesDeLaCola.length;
 			avisarExito(
-				'Documento revisado',
+				documento.dudaDeTipo ? 'Datos revisados' : 'Documento revisado',
 				otro
 					? `${quedo} Sigue «${otro.nombre}» (${quedan === 1 ? 'queda 1 pendiente' : `quedan ${quedan} pendientes`}).`
-					: eraPendiente
+					: eraPendiente && !documento.dudaDeTipo
 						? `${quedo} No quedan pendientes.`
 						: quedo
 			);
@@ -467,6 +480,16 @@
 	</div>
 {/snippet}
 
+{#snippet avisoDeDuda(id: string, titulo: string, texto: string)}
+	<div class="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-950/40" data-testid="aviso-{id}">
+		<p class="flex items-center gap-1.5 text-sm font-medium text-amber-900 dark:text-amber-100">
+			<CircleAlert class="size-4 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
+			{titulo}
+		</p>
+		<p class="mt-0.5 text-xs text-amber-800 dark:text-amber-200">{texto}</p>
+	</div>
+{/snippet}
+
 <DialogPrimitive.Root bind:open={abierto} onOpenChange={(v) => !v && pedirCerrar()}>
 	<DialogPrimitive.Portal>
 		<DialogPrimitive.Overlay class="supports-backdrop-filter:backdrop-blur-xs fixed inset-0 z-60 bg-black/10" />
@@ -526,19 +549,17 @@
 				<div class="max-h-[40%] shrink-0 overflow-y-auto pb-3" data-testid="datos-acciones">{@render acciones(documento)}</div>
 			{/if}
 
+			{#if datos && documento?.dudaDeTipo}
+				{@render avisoDeDuda('duda-de-tipo', documento.dudaDeTipo.titulo, documento.dudaDeTipo.texto)}
+			{/if}
 			{#each datos ? avisosPorConfirmar : [] as aviso, i (aviso.id)}
 				<!-- NEX-676 y NEX-677: por qué está «En duda» aunque sus campos vengan bien, donde no sale el recuadro que lo resuelve. Con los datos ya leídos, para que
 				     salga entero de una vez: qué hacer depende de si hay campos que revisar. -->
-				<div class="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-950/40" data-testid="aviso-{aviso.id}">
-					<p class="flex items-center gap-1.5 text-sm font-medium text-amber-900 dark:text-amber-100">
-						<CircleAlert class="size-4 shrink-0 text-amber-600 dark:text-amber-300" aria-hidden="true" />
-						{aviso.titulo}
-					</p>
-					<p class="mt-0.5 text-xs text-amber-800 dark:text-amber-200">
-						{aviso.texto}
-						{#if conRevisar && i === avisosPorConfirmar.length - 1}Si es correcto, usa «Marcar como verificado» en «Revisar campos»; si no, elígele otro tipo en el Detalle de su expediente.{/if}
-					</p>
-				</div>
+				{@const quehacer =
+					conRevisar && i === avisosPorConfirmar.length - 1
+						? ' Si es correcto, usa «Marcar como verificado» en «Revisar campos»; si no, elígele otro tipo en el Detalle de su expediente.'
+						: ''}
+				{@render avisoDeDuda(aviso.id, aviso.titulo, `${aviso.texto}${quehacer}`)}
 			{/each}
 
 			<!-- Dos pestañas: el PDF (lo que diría el informe) y el JSON. Sin datos no hay nada que cambiar. -->
@@ -667,7 +688,7 @@
 					<div class="mt-2 flex flex-col gap-1 text-xs">
 						{#if textoVerificacion && (verificacion?.estado === 'verificado' || verificacion?.estado === 'verificado_sin_solicitud')}
 							<p class="flex items-center gap-1 text-emerald-700 dark:text-emerald-300" data-testid="ya-verificado">
-								<BadgeCheck class="size-3.5 shrink-0" aria-hidden="true" />{textoVerificacion.etiqueta}. {textoVerificacion.ayuda}
+								<BadgeCheck class="size-3.5 shrink-0" aria-hidden="true" />{documento?.dudaDeTipo ? 'Datos revisados' : textoVerificacion.etiqueta}. {textoVerificacion.ayuda}
 							</p>
 						{/if}
 						{#if errorVerificar}

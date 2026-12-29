@@ -5,7 +5,7 @@
  * espacio (`tenantDe`).
  */
 
-import type { DocumentoDeExpediente, Expediente } from '$lib/expedientes/expedientes';
+import type { DocumentoEnLista, Expediente } from '$lib/expedientes/expedientes';
 import { leerDeNexus, listaDe } from '$lib/server/expediente';
 import { tenantDe } from '$lib/server/nexus';
 import { puedeOrganizar } from '$lib/usuarios/permisos';
@@ -19,7 +19,7 @@ export const load: PageServerLoad = async ({ cookies, locals, url }) => {
 		leerDeNexus(`/expedientes/?tenant=${tenant}`, sesion, 'No se pudieron cargar los expedientes.')
 	]);
 	return {
-		documentos: listaDe<DocumentoDeExpediente & { expedientes: { id: string; nombre: string }[] }>(documentos, 'documentos'),
+		documentos: listaDe<DocumentoEnLista & { expedientes: { id: string; nombre: string }[] }>(documentos, 'documentos'),
 		expedientes: listaDe<Expediente>(expedientes, 'expedientes'),
 		// Solo decide si se ofrecen las casillas y «Agregar a expediente»; nexus_back responde 403 igual (`roles.PUEDEN_ORGANIZAR`).
 		puedeOrganizar: puedeOrganizar(locals.usuario)

@@ -70,13 +70,19 @@ export type DocumentoDeExpediente = {
 	duplicado?: boolean;
 	/** Solo al ver UN expediente: su estado (la columna «Estado»; 0027, Moibe, 2026-12-08). `null` si nunca se intentó extraer; falta en un servidor anterior. */
 	verificacion?: VerificacionDeDocumento | null;
-	/** La última clasificación (HU 4 de HITL, 0031): solo en el detalle de un expediente. `dudosa` = del modelo con menos de 75 %. */
+	/** La última clasificación (HU 4 de HITL, 0031). `dudosa` = del modelo con menos de 75 %. Falta en un servidor anterior. */
 	clasificacion?: ClasificacionDeDocumento | null;
-	/** Lo detectado en un documento SIN tipo (HU 4 de HITL, 0032), y si se aceptó como genérico. Solo en el detalle de un expediente. */
+	/** Lo detectado en un documento SIN tipo (HU 4 de HITL, 0032), y si se aceptó como genérico. Solo en el detalle de un expediente (ver `DocumentoEnLista`). */
 	generico?: GenericoDeDocumento | null;
 	/** Su VEREDICTO en este expediente (NEX-678), si su tipo documental se verifica al cargar o alguna vez se verificó. Solo en el detalle de un expediente; falta en un servidor anterior o si no se pudo leer. */
 	verificacionAlCargar?: VerificacionAlCargar | null;
 };
+
+/**
+ * Un documento como viene en las listas de la organización («Archivos procesados» y el Pipeline de la pantalla de inicio): trae lo mismo para saber en qué
+ * estado está, y de lo detectado en uno sin tipo, solo si se aceptó.
+ */
+export type DocumentoEnLista = Omit<DocumentoDeExpediente, 'generico'> & { generico?: Pick<GenericoDeDocumento, 'aceptado'> | null };
 
 /** Los pares «campo: valor» que Gemini detectó en un documento sin tipo, y si alguien los aceptó como genéricos (quién y cuándo). */
 export type GenericoDeDocumento = {
@@ -89,11 +95,11 @@ export type GenericoDeDocumento = {
 };
 
 /** Un documento SIN tipo documental que nadie ha resuelto (HU 4 de HITL, criterio 1): ni aceptado como genérico. Solo cuenta si ya se intentó clasificar. */
-export const sinTipoPorResolver = (d: Pick<DocumentoDeExpediente, 'tipoDocumental' | 'generico' | 'clasificacion'>): boolean =>
+export const sinTipoPorResolver = (d: Pick<DocumentoEnLista, 'tipoDocumental' | 'generico' | 'clasificacion'>): boolean =>
 	!d.tipoDocumental && d.clasificacion !== undefined && d.clasificacion !== null && d.generico?.aceptado !== true;
 
-/** Lo que hace falta de un documento para saber si pide revisión dentro de su expediente. */
-type ParaRevisar = Pick<DocumentoDeExpediente, 'verificacion' | 'duplicado' | 'clasificacion' | 'tipoDocumental' | 'generico'>;
+/** Lo que hace falta de un documento para saber si pide revisión. */
+type ParaRevisar = Pick<DocumentoEnLista, 'verificacion' | 'duplicado' | 'clasificacion' | 'tipoDocumental' | 'generico'>;
 
 /** La ayuda del estado de un documento sin procesar. */
 export const AYUDA_SIN_PROCESAR = 'Todavía no se ha procesado: no tiene datos extraídos. En Detalle puedes procesarlo.';
@@ -106,9 +112,11 @@ export function ayudaSinClasificar(d: Pick<DocumentoDeExpediente, 'verificacion'
 	return 'Al subirlo no se reconoció como ninguno de los tipos documentales de tu organización.';
 }
 
-/** La ayuda del estado de un documento sin tipo. */
-export const AYUDA_SIN_TIPO =
-	'Sin tipo documental: no corresponde a ninguno de los tipos activos. En Detalle puedes detectar sus campos y aceptarlos como genéricos, elegirle un tipo o descartarlo.';
+/**
+ * Desde dónde se ve el estado de un documento: cambia dónde se resuelve la duda de su tipo documental, que solo se puede en el Detalle de un expediente.
+ * `expediente`: ahí mismo; `fuera`: en una lista de la organización, y está en alguno; `sin_expediente`: no está en ninguno.
+ */
+export type DondeSeVe = 'expediente' | 'fuera' | 'sin_expediente';
 
 /** Quita el punto final de un motivo y le pone minúscula al inicio, para seguir una frase con él. */
 function enMedioDeFrase(motivo: string): string {
@@ -116,9 +124,13 @@ function enMedioDeFrase(motivo: string): string {
 }
 
 /** La ayuda del estado de un documento sin tipo; con `motivo` (2026-12-21), por qué no se tomó el tipo que el clasificador sí reconoció. */
-export function ayudaSinTipo(motivo?: string | null): string {
-	if (!motivo?.trim()) return AYUDA_SIN_TIPO;
-	return `Sin tipo documental: ${enMedioDeFrase(motivo)}. En Detalle puedes elegirle el tipo si sí es el documento, detectar sus campos o descartarlo.`;
+export function ayudaSinTipo(motivo?: string | null, donde: DondeSeVe = 'expediente'): string {
+	const porQue = `Sin tipo documental: ${motivo?.trim() ? enMedioDeFrase(motivo) : 'no corresponde a ninguno de los tipos activos'}.`;
+	if (donde === 'fuera') return `${porQue} En el Detalle de su expediente puedes elegirle un tipo, detectar sus campos o descartarlo.`;
+	if (donde === 'sin_expediente') return `${porQue} Agrégalo a un expediente para elegirle un tipo, detectar sus campos o descartarlo.`;
+	return motivo?.trim()
+		? `${porQue} En Detalle puedes elegirle el tipo si sí es el documento, detectar sus campos o descartarlo.`
+		: `${porQue} En Detalle puedes detectar sus campos y aceptarlos como genéricos, elegirle un tipo o descartarlo.`;
 }
 
 /** Lo que dijo el clasificador de un documento, o quien decidió su tipo a mano (`porPersona`). `alternativas`: los tipos cercanos, del más al menos. */
@@ -138,9 +150,18 @@ export type ClasificacionDeDocumento = {
 };
 
 /** La ayuda del estado de un documento con clasificación dudosa: qué tan seguro estaba el clasificador y dónde se decide. */
-export function ayudaDeClasificacionDudosa(c: Pick<ClasificacionDeDocumento, 'tipoNombre' | 'confianza'>): string {
+export function ayudaDeClasificacionDudosa(c: Pick<ClasificacionDeDocumento, 'tipoNombre' | 'confianza'>, donde: DondeSeVe = 'expediente'): string {
+	return `Clasificación dudosa: ${enMedioDeFrase(textoDeClasificacionDudosa(c, donde))}.`;
+}
+
+/** Lo mismo sin el título, para el aviso del detalle: «Se reconoció como «INE» con 62 % de confianza. Confirma el tipo o elige otro en…». */
+export function textoDeClasificacionDudosa(c: Pick<ClasificacionDeDocumento, 'tipoNombre' | 'confianza'>, donde: DondeSeVe): string {
 	const conf = c.confianza !== null ? ` con ${confianzaCorta(c.confianza)} % de confianza` : '';
-	return `Clasificación dudosa: se reconoció como «${c.tipoNombre ?? 'un tipo'}»${conf}. Confirma el tipo o elige otro en Detalle.`;
+	const quehacer =
+		donde === 'sin_expediente'
+			? 'Agrégalo a un expediente para confirmar el tipo o elegir otro.'
+			: `Confirma el tipo o elige otro en ${donde === 'fuera' ? 'el Detalle de su expediente' : 'Detalle'}.`;
+	return `Se reconoció como «${c.tipoNombre ?? 'un tipo'}»${conf}. ${quehacer}`;
 }
 
 /**
@@ -283,6 +304,34 @@ export function motivoDeEstado(v: VerificacionDeDocumento | null | undefined): s
 	}
 }
 
+/**
+ * El MOTIVO de un documento donde se dice en una columna o en un renglón («Archivos procesados», el Pipeline de la pantalla de inicio): el de su estado
+ * (`motivoDeEstado`) y, antes, la duda de su tipo documental: «Sin tipo documental» (o por qué quedó sin él) y «Clasificación dudosa (62 %)». Sin esto, uno sin
+ * tipo salía en la lista sin estado ni motivo, y en su expediente «En duda» (QA, 2026-12-28).
+ */
+export function motivoDelDocumento(d: ParaRevisar): string {
+	const c = d.clasificacion;
+	const deSuTipo = c?.dudosa
+		? `Clasificación dudosa${c.confianza !== null ? ` (${confianzaCorta(c.confianza)} %)` : ''}`
+		: sinTipoPorResolver(d)
+			? (c?.motivo ?? '').trim().replace(/[.\s]+$/, '') || 'Sin tipo documental'
+			: '';
+	if (!deSuTipo) return motivoDeEstado(d.verificacion);
+	// Con la duda de su tipo, lo que ya se revisó de sus campos no es el motivo.
+	return [deSuTipo, requiereRevision(d.verificacion) ? motivoDeEstado(d.verificacion) : ''].filter(Boolean).join(' · ');
+}
+
+/**
+ * El estado de un documento en UN renglón, con su motivo («En duda: 2 sin valor · 1 con confianza baja»), para donde no hay dos columnas: el Pipeline de la
+ * pantalla de inicio. Son las reglas y las palabras de «Archivos procesados». `null` si nunca se intentó extraer y su tipo no está en duda.
+ */
+export function estadoEnUnRenglon(d: Omit<ParaRevisar, 'duplicado'>): { texto: string; tono: TonoDeEstado } | null {
+	const dicho = d.clasificacion?.dudosa || sinTipoPorResolver(d) ? { etiqueta: 'En duda', tono: 'duda' as const } : textoDeVerificacion(d.verificacion);
+	if (!dicho) return null;
+	const motivo = dicho.tono === 'duda' || dicho.tono === 'sin_leer' ? motivoDelDocumento(d) : '';
+	return { texto: motivo ? `${dicho.etiqueta}: ${enMedioDeFrase(motivo)}` : dicho.etiqueta, tono: dicho.tono };
+}
+
 /** Qué documentos enseña «Archivos procesados» (HU 2 de HITL): todos, los que requieren revisión o los ya revisados. */
 export type FiltroDeRevision = 'todos' | 'revision' | 'revisados';
 export const FILTROS_DE_REVISION: { valor: FiltroDeRevision; etiqueta: string }[] = [
@@ -290,9 +339,10 @@ export const FILTROS_DE_REVISION: { valor: FiltroDeRevision; etiqueta: string }[
 	{ valor: 'revision', etiqueta: 'Requieren revisión' },
 	{ valor: 'revisados', etiqueta: 'Revisados' }
 ];
-export function filtrarPorRevision<T extends Pick<DocumentoDeExpediente, 'verificacion'>>(lista: T[], filtro: FiltroDeRevision): T[] {
-	if (filtro === 'revision') return lista.filter((d) => requiereRevision(d.verificacion));
-	if (filtro === 'revisados') return lista.filter((d) => estaRevisado(d.verificacion));
+/** Uno «En duda» por su tipo documental requiere revisión aunque sus datos ya se hayan revisado: no sale entre los «Revisados». */
+export function filtrarPorRevision<T extends ParaRevisar>(lista: T[], filtro: FiltroDeRevision): T[] {
+	if (filtro === 'revision') return lista.filter(requiereRevisionEnExpediente);
+	if (filtro === 'revisados') return lista.filter((d) => estaRevisado(d.verificacion) && !requiereRevisionEnExpediente(d));
 	return lista;
 }
 
@@ -420,7 +470,8 @@ export function estadoDeExpediente(documentos: ParaRevisar[]): { etiqueta: 'List
 
 /**
  * ¿El documento necesita que alguien lo atienda DENTRO del expediente? Lo de `requiereRevision` y, además (HU 4 de HITL, NEX-621), ser de un tipo documental
- * repetido: el tipo admite uno solo y el expediente trae más de uno, así que alguien tiene que elegir cuál se usa.
+ * repetido: el tipo admite uno solo y el expediente trae más de uno, así que alguien tiene que elegir cuál se usa. En las listas de la organización vale igual
+ * (2026-12-28), sin lo del tipo repetido, que es de UN expediente y ahí no viene.
  */
 export const requiereRevisionEnExpediente = (d: ParaRevisar): boolean =>
 	d.duplicado === true || d.clasificacion?.dudosa === true || sinTipoPorResolver(d) || requiereRevision(d.verificacion);
@@ -702,7 +753,7 @@ export const OPCIONES_ORDEN_DOCUMENTOS: { valor: OrdenDocumentos; etiqueta: stri
 /**
  * Qué tan urgente es un documento para el orden «Motivo» (menor = antes): primero los que no se pudieron leer, luego los que piden revisión (más campos en
  * duda antes; después los que la piden por otra cosa: su tipo repetido, dudoso o ninguno, o que falta procesarlos), luego los revisados, los procesados y al
- * final los que nunca se intentaron extraer. `pide`: pide revisión aunque su extracción no lo diga (solo se sabe dentro de un expediente; NEX-667).
+ * final los que nunca se intentaron extraer. `pide`: pide revisión aunque su extracción no lo diga (NEX-667).
  */
 function urgencia(v: VerificacionDeDocumento | null | undefined, pide: boolean): [number, number] {
 	if (v?.estado === 'no_se_pudo_leer') return [0, 0];
@@ -720,7 +771,7 @@ function urgencia(v: VerificacionDeDocumento | null | undefined, pide: boolean):
 }
 
 /** La confianza con que se extrajo el documento (la de su última extracción, la que dice el detalle), o `null` si no se ha extraído. */
-const confianzaDe = (d: DocumentoDeExpediente): number | null =>
+const confianzaDe = (d: DocumentoEnLista): number | null =>
 	d.tipoDocumental?.origen === 'extraccion' && typeof d.tipoDocumental.confianza === 'number' ? d.tipoDocumental.confianza : null;
 
 const porNombre = (a: string, b: string) => a.localeCompare(b, 'es', { sensitivity: 'base', numeric: true });
@@ -881,9 +932,9 @@ export function filtrarExpedientes<T extends Filtrable>(lista: T[], f: FiltrosEx
 /**
  * Lo mismo para los documentos, que se llaman `nombreOriginal`; con «tamano», el más grande primero. «motivo» y «confianza» (HU 2 de HITL): ver
  * `urgencia`; la confianza de menor a mayor, y los que no tienen (sin extraer) al final. En un empate se queda el orden en que entraron.
- * `piden` (dentro de un expediente): los ids de los que piden revisión (`documentosPorRevisar`), que en «motivo» van antes que los que no.
+ * `piden`: los ids de los que piden revisión (`documentosPorRevisar` en un expediente), que en «motivo» van antes que los que no.
  */
-export function ordenarDocumentos<T extends DocumentoDeExpediente>(lista: T[], orden: OrdenDocumentos, piden?: ReadonlySet<string>): T[] {
+export function ordenarDocumentos<T extends DocumentoEnLista>(lista: T[], orden: OrdenDocumentos, piden?: ReadonlySet<string>): T[] {
 	if (orden === 'tamano') return [...lista].sort((a, b) => b.tamanoBytes - a.tamanoBytes);
 	if (orden === 'motivo')
 		return [...lista].sort((a, b) => {

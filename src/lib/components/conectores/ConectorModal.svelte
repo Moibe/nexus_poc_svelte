@@ -15,6 +15,11 @@
 	 * consulta («Autorizar y guardar»). Solo entonces viajan en `postAutorizadas`; sin eso, nexus_back las rechaza. Las que el conector ya exponía no
 	 * se vuelven a preguntar. PUT, PATCH y DELETE siguen sin ofrecerse.
 	 *
+	 * «Token Bearer» (NEX-686, 2026-12-28): se pega solo el token, sin nombre de cabecera ni la palabra «Bearer», que pone el servidor al llamar. Guardar sin
+	 * él no deshabilita el botón, como con los demás datos: se dice junto al campo que falta el token, también si solo escribieron «Bearer». Si la
+	 * especificación dice que se entra con un token Bearer (o con OAuth2), ya viene elegido; con otra especificación se vuelve a proponer, mientras nadie
+	 * haya tocado esa parte.
+	 *
 	 * Vencimiento (NEX-679): si la credencial tiene fecha de vencimiento, se anota aquí. Tres días antes quien administra ve el aviso, y pasada la
 	 * fecha los procesos que consulten este conector terminan en «Faltan datos» con «Credencial vencida». La credencial misma nunca se enseña.
 	 *
@@ -24,7 +29,7 @@
 	 * El formulario arranca limpio cada vez que se abre, y el efecto que lo limpia depende SOLO de `open` y del conector que se edita (la página
 	 * recarga sus datos cada 20 s; un efecto que leyera más vaciaría el formulario a media escritura: ver la memoria «formularios que se vaciaban»).
 	 */
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import FileUp from '@lucide/svelte/icons/file-up';
@@ -49,6 +54,7 @@
 		permisosDe,
 		queManda,
 		servidorDe,
+		soloElToken,
 		tituloDeOperacion,
 		vencimientoDe,
 		type Analisis,
@@ -97,6 +103,11 @@
 	let authPermisos = $state('');
 	/** Hasta qué día sirve la credencial (AAAA-MM-DD), si tiene vencimiento; vacío: no se anota. */
 	let authVence = $state('');
+	/** Esa autenticación la propuso la especificación y nadie la ha tocado: la de otra especificación la reemplaza. */
+	let authPropuesta = false;
+	/** Se quiso guardar sin token: se dice junto al campo mientras siga faltando. */
+	let avisarToken = $state(false);
+	let campoSecreto = $state<HTMLInputElement | null>(null);
 
 	let guardando = $state(false);
 	let error = $state('');
@@ -105,6 +116,7 @@
 	const editando = $derived(conector !== null);
 	const opcionAuth = $derived(OPCIONES_AUTH.find((o) => o.valor === authTipo) ?? OPCIONES_AUTH[0]);
 	const esOauth2 = $derived(authTipo === 'oauth2');
+	const esBearer = $derived(authTipo === 'bearer');
 	const hayGuardada = $derived(editando && conector?.auth.configurada === true && conector?.auth.tipo === authTipo);
 	/** La credencial de OAuth2 es de UN servidor de autorización: en otro no se conserva (nexus_back tampoco lo deja). */
 	const cambioDeServidor = $derived(hayGuardada && esOauth2 && servidorDe(authUrlToken) !== null && servidorDe(authUrlToken) !== servidorDe(conector?.auth.urlToken));
@@ -112,9 +124,11 @@
 	const cambioDeApi = $derived(hayGuardada && servidorDe(urlBase) !== null && servidorDe(urlBase) !== servidorDe(conector?.urlBase));
 	/** Al editar, con el mismo tipo de antes y una credencial guardada, dejar el campo vacío la conserva. */
 	const conservaSecreto = $derived(hayGuardada && !cambioDeServidor && !cambioDeApi);
-	/** En OAuth2 el client id se guarda con el secret: los dos vacíos se conservan, pero uno nuevo pide también el suyo. */
-	const pideNombre = $derived(!(esOauth2 && conservaSecreto));
+	/** En OAuth2 el client id se guarda con el secret: los dos vacíos se conservan, pero uno nuevo pide también el suyo. Un token Bearer no lleva nombre. */
+	const pideNombre = $derived(!esBearer && !(esOauth2 && conservaSecreto));
 	const pideSecreto = $derived(!conservaSecreto || (esOauth2 && authNombre.trim().length > 0));
+	/** No hay token que guardar: el campo vacío (y ninguno guardado que conservar), o con solo la palabra «Bearer». */
+	const faltaToken = $derived(esBearer && !soloElToken(authSecreto) && (pideSecreto || authSecreto.trim().length > 0));
 	const permisosDeclarados = $derived(analisis?.oauth2?.permisos ?? []);
 	const permisosElegidos = $derived(new Set(permisosDe(authPermisos)));
 	const opcionesAuth = $derived(cifradoDisponible ? OPCIONES_AUTH : OPCIONES_AUTH.filter((o) => o.valor === 'none' || o.valor === conector?.auth.tipo));
@@ -129,6 +143,7 @@
 			nombre.trim().length > 0 &&
 			elegidas.size > 0 &&
 			(authTipo === 'none' ||
+				esBearer || // sin token también se puede picar «Guardar»: ahí se dice que falta
 				((!pideNombre || authNombre.trim().length > 0) && (!pideSecreto || authSecreto.trim().length > 0) && (!esOauth2 || authUrlToken.trim().length > 0)))
 	);
 
@@ -150,12 +165,16 @@
 		authUrlToken = '';
 		authPermisos = '';
 		authVence = '';
+		authPropuesta = false;
+		avisarToken = false;
 		error = '';
 	}
 
 	/** Lo escrito para un tipo no sirve para otro (una cabecera no es un client id): se empieza de limpio, o de lo guardado si es el de antes. */
 	function elegirAuth(tipo: TipoDeAuth) {
+		authPropuesta = false;
 		if (tipo === authTipo) return;
+		avisarToken = false;
 		const guardada = conector?.auth.tipo === tipo ? conector.auth : null;
 		authTipo = tipo;
 		authNombre = guardada?.nombre ?? '';
@@ -165,7 +184,17 @@
 		authVence = guardada?.vencimiento?.fecha ?? '';
 	}
 
+	/** La especificación ya dice cómo se entra (OAuth2 o un token Bearer): se propone, sin pisar lo que la persona haya elegido o escrito. */
+	function proponerAuth(a: Analisis) {
+		if (authPropuesta) elegirAuth('none'); // la propuso la especificación anterior
+		if (authTipo === 'none') {
+			elegirAuth(a.oauth2 ? 'oauth2' : a.bearer ? 'bearer' : 'none');
+			authPropuesta = authTipo !== 'none';
+		} else if (esOauth2 && a.oauth2 && !authUrlToken.trim()) authUrlToken = a.oauth2.urlToken;
+	}
+
 	function alternarPermiso(permiso: string) {
+		authPropuesta = false;
 		const lista = permisosDe(authPermisos);
 		authPermisos = (lista.includes(permiso) ? lista.filter((p) => p !== permiso) : [...lista, permiso]).join(' ');
 	}
@@ -251,11 +280,7 @@
 			if (!nombre.trim() || nombre === sugeridoAntes) nombre = nombreSugerido(a);
 			if (!urlBase.trim() || !editando) urlBase = a.urlBaseSugerida;
 			analisis = a;
-			// La especificación ya dice que se autentica con OAuth2: se propone, sin pisar lo que la persona haya elegido.
-			if (!editando && cifradoDisponible && a.oauth2) {
-				if (authTipo === 'none') elegirAuth('oauth2');
-				else if (esOauth2 && !authUrlToken.trim()) authUrlToken = a.oauth2.urlToken;
-			}
+			if (!editando && cifradoDisponible) proponerAuth(a);
 			paso = 'datos';
 		} catch {
 			error = 'No se pudo contactar al servidor. Revisa tu conexión e intenta de nuevo.';
@@ -294,6 +319,13 @@
 	/** `autorizadas`: quien administra ya confirmó las POST nuevas en el paso «autorizar». Sin eso, guardar con POST nuevas lleva a ese paso. */
 	async function guardar(autorizadas = false) {
 		if (!listo || guardando || !analisis) return;
+		if (faltaToken) {
+			error = '';
+			avisarToken = true;
+			await tick();
+			campoSecreto?.focus();
+			return;
+		}
 		if (postPorAutorizar.length > 0 && !autorizadas) {
 			error = '';
 			paso = 'autorizar';
@@ -339,7 +371,7 @@
 
 	const etiquetaCampo = 'text-sm font-medium text-foreground';
 	const campoTexto =
-		'h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50';
+		'h-10 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40';
 </script>
 
 <DialogPrimitive.Root bind:open>
@@ -586,7 +618,7 @@
 							{/if}
 						</fieldset>
 
-						<fieldset class="flex flex-col gap-3" data-testid="autenticacion">
+						<fieldset class="flex flex-col gap-3" data-testid="autenticacion" oninput={() => (authPropuesta = false)}>
 							<legend class={etiquetaCampo}>Autenticación</legend>
 							<div class="flex flex-wrap gap-2">
 								{#each opcionesAuth as o (o.valor)}
@@ -610,7 +642,7 @@
 							{#if authTipo !== 'none'}
 								{#if cambioDeApi}
 									<p class="text-xs text-amber-700 dark:text-amber-400" data-testid="cambio-de-api">
-										La URL base cambió a otro servidor: escribe otra vez {esOauth2 ? 'el client id y el secret' : authTipo === 'basic' ? 'la contraseña' : 'la credencial'}.
+										La URL base cambió a otro servidor: escribe otra vez {esOauth2 ? 'el client id y el secret' : esBearer ? 'el token' : authTipo === 'basic' ? 'la contraseña' : 'la credencial'}.
 									</p>
 								{/if}
 								{#if esOauth2}
@@ -632,29 +664,44 @@
 										{/if}
 									</div>
 								{/if}
-								<div class="grid gap-4 sm:grid-cols-2">
-									<div class="flex flex-col gap-2">
-										<label for="auth-nombre" class={etiquetaCampo}>{opcionAuth.nombre}{pideNombre ? ' *' : ''}</label>
-										<input
-											id="auth-nombre"
-											bind:value={authNombre}
-											data-testid="auth-nombre"
-											autocomplete="off"
-											class="{campoTexto} font-mono text-xs"
-											placeholder={pideNombre ? opcionAuth.ejemploNombre : 'Vacío: se conserva el guardado'}
-										/>
-									</div>
+								<div class="grid gap-4 {esBearer ? '' : 'sm:grid-cols-2'}">
+									{#if !esBearer}
+										<div class="flex flex-col gap-2">
+											<label for="auth-nombre" class={etiquetaCampo}>{opcionAuth.nombre}{pideNombre ? ' *' : ''}</label>
+											<input
+												id="auth-nombre"
+												bind:value={authNombre}
+												data-testid="auth-nombre"
+												autocomplete="off"
+												class="{campoTexto} font-mono text-xs"
+												placeholder={pideNombre ? opcionAuth.ejemploNombre : 'Vacío: se conserva el guardado'}
+											/>
+										</div>
+									{/if}
 									<div class="flex flex-col gap-2">
 										<label for="auth-secreto" class={etiquetaCampo}>{opcionAuth.secreto}{pideSecreto ? ' *' : ''}</label>
 										<input
 											id="auth-secreto"
 											type="password"
+											bind:this={campoSecreto}
 											bind:value={authSecreto}
 											data-testid="auth-secreto"
 											autocomplete="new-password"
+											aria-invalid={avisarToken && faltaToken ? 'true' : undefined}
+											aria-describedby={avisarToken && faltaToken ? 'falta-token' : undefined}
 											class="{campoTexto} font-mono text-xs"
-											placeholder={pideSecreto ? '' : esOauth2 ? 'Vacío: se conserva el guardado' : 'Vacío: se conserva la guardada'}
+											placeholder={pideSecreto ? '' : esOauth2 || esBearer ? 'Vacío: se conserva el guardado' : 'Vacío: se conserva la guardada'}
 										/>
+										{#if avisarToken && faltaToken}
+											<p id="falta-token" class="text-xs text-red-700 dark:text-red-400" role="alert" data-testid="falta-token">
+												{#if !authSecreto.trim()}
+													Falta el token: pega el que te dio la API.
+												{:else}
+													Falta el token: solo está la palabra «Bearer», que Biblioratum ya agrega.
+													{pideSecreto ? 'Pega el que te dio la API.' : 'Pega el token nuevo, o deja el campo vacío para conservar el guardado.'}
+												{/if}
+											</p>
+										{/if}
 									</div>
 								</div>
 								{#if esOauth2}
@@ -697,13 +744,19 @@
 										Biblioratum pide el token cuando hace falta, lo reutiliza mientras sirve y lo renueva solo. El client id y el secret se guardan cifrados en
 										el servidor y no se vuelven a mostrar.
 									</p>
+								{:else if esBearer}
+									<p class="text-xs text-muted-foreground" data-testid="ayuda-bearer">
+										Pega solo el token: Biblioratum agrega la palabra «Bearer» al llamar a la API, y si ya viene escrita no la repite. Se guarda cifrado en el
+										servidor y no se vuelve a mostrar.
+									</p>
 								{:else}
-									<p class="text-xs text-muted-foreground">
-										Se guarda cifrada en el servidor y no se vuelve a mostrar{authTipo === 'header' ? '. Si la API pide «Bearer», escríbelo en el valor: Bearer …' : '.'}
+									<p class="text-xs text-muted-foreground" data-testid="ayuda-credencial">
+										Se guarda cifrada en el servidor y no se vuelve a mostrar.
+										{#if authTipo === 'header'}Si la API pide un token «Bearer», elige «Token Bearer»: así no tienes que escribir esa palabra.{/if}
 									</p>
 								{/if}
 								<div class="flex flex-col gap-2 sm:max-w-xs" data-testid="vencimiento">
-									<label for="auth-vence" class={etiquetaCampo}>{esOauth2 ? 'El client secret vence el' : 'La credencial vence el'}</label>
+									<label for="auth-vence" class={etiquetaCampo}>{esOauth2 ? 'El client secret vence el' : esBearer ? 'El token vence el' : 'La credencial vence el'}</label>
 									<span class="flex items-center gap-2">
 										<input id="auth-vence" type="date" bind:value={authVence} data-testid="auth-vence" class={campoTexto} />
 										{#if authVence}
@@ -715,15 +768,16 @@
 									<p class="text-xs text-amber-700 dark:text-amber-400" role="status" data-testid="aviso-vence">
 										{#if vencimiento.estado === 'vencida'}
 											Esa fecha ya pasó ({cuandoVence(vencimiento)}): con ella, los procesos que consulten este conector terminan en «Faltan datos» con el motivo
-											«Credencial vencida». Si ya tienes la credencial nueva, escríbela arriba y pon aquí su nueva fecha.
+											«Credencial vencida». Si ya tienes {esBearer ? 'el token nuevo, pégalo' : 'la credencial nueva, escríbela'} arriba y pon aquí su nueva fecha.
 										{:else}
-											La credencial {cuandoVence(vencimiento)} ({fechaLarga(vencimiento.fecha)}). Sirve hasta ese día, incluido.
+											{esBearer ? 'El token' : 'La credencial'}
+											{cuandoVence(vencimiento)} ({fechaLarga(vencimiento.fecha)}). Sirve hasta ese día, incluido.
 										{/if}
 									</p>
 								{:else}
 									<p class="text-xs text-muted-foreground">
-										Opcional. Si {esOauth2 ? 'el client secret' : 'la credencial'} tiene fecha de vencimiento, anótala: tres días antes, quien administra ve un aviso
-										con la fecha.
+										Opcional. Si {esOauth2 ? 'el client secret' : esBearer ? 'el token' : 'la credencial'} tiene fecha de vencimiento, anótala: tres días antes, quien
+										administra ve un aviso con la fecha.
 									</p>
 								{/if}
 							{/if}
