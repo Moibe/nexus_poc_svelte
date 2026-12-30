@@ -58,6 +58,7 @@
 	import { documentosEnPipeline } from '$lib/state/pipeline.svelte';
 	import { descargarPdf, sinExtension } from '$lib/documentos/descargar';
 	import { construirInforme } from '$lib/documentos/informeDocumento';
+	import { pedirCampos } from '$lib/documentos/datosNoValidos';
 
 	let {
 		open = $bindable(false),
@@ -84,7 +85,7 @@
 		if (!doc || descargandoId) return;
 		descargandoId = id;
 		try {
-			await descargarPdf(construirInforme(doc, 'Plantilla documental'), `${sinExtension(doc.nombre)}-plantilla.pdf`);
+			await descargarPdf(construirInforme(doc, 'Plantilla documental', await pedirCampos(doc.documentoId)), `${sinExtension(doc.nombre)}-plantilla.pdf`);
 		} catch (error) {
 			// No hay toasts en el proyecto: igual que en Detalle, la falla va a la
 			// consola en vez de perderse.

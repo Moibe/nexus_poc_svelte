@@ -11,7 +11,6 @@
 	import DashboardCircleIcon from '$lib/components/icons/DashboardCircleIcon.svelte';
 	import UserStatusIcon from '$lib/components/icons/UserStatusIcon.svelte';
 	import SearchIcon from '$lib/components/icons/SearchIcon.svelte';
-	import NotificationBellIcon from '$lib/components/icons/NotificationBellIcon.svelte';
 	import SettingGearIcon from '$lib/components/icons/SettingGearIcon.svelte';
 	import MoreVerticalIcon from '$lib/components/icons/MoreVerticalIcon.svelte';
 	import LogOut from '@lucide/svelte/icons/log-out';
@@ -206,8 +205,8 @@
 
 <!-- En pantallas angostas (2026-11-26): hasta entonces la barra medía lo mismo en un teléfono que en el escritorio y se salía de la pantalla
      (a 390 px llegaba a 411 con un Viewer, 557 con quien administra la organización y 690 con el de plataforma), dejando fuera el menú ⋮, que es
-     donde está «Cerrar sesión». Ahora, de lo más angosto a lo más ancho: bajo 640 px el logo enseña solo su ícono y no salen la lupa ni
-     Notificaciones (entonces no hacían nada; desde el 2026-11-30 la lupa abre el buscador de la barra); bajo 768 el nombre y el rol se leen arriba del menú ⋮; bajo 1024 la navegación va solo con íconos
+     donde está «Cerrar sesión». Ahora, de lo más angosto a lo más ancho: bajo 640 px el logo enseña solo su ícono y no sale la lupa
+     (que desde el 2026-11-30 abre el buscador de la barra); bajo 768 el nombre y el rol se leen arriba del menú ⋮; bajo 1024 la navegación va solo con íconos
      (su nombre queda para el lector de pantalla y al pasar el cursor). Desde 1024 la barra es la de siempre. -->
 <header class="sticky top-0 z-40 border-b border-border bg-card">
 	<div class="mx-auto flex h-16 max-w-360 items-center justify-between gap-3 px-4 sm:gap-6 sm:px-6">
@@ -296,13 +295,7 @@
 					<SearchIcon />
 				</button>
 			{/if}
-			<button
-				type="button"
-				aria-label="Notificaciones"
-				class="hidden size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-card transition-colors hover:bg-muted sm:flex"
-			>
-				<NotificationBellIcon />
-			</button>
+			<!-- Aquí iba la campana de notificaciones del diseño: se quitó (NEX-692) porque no hay notificaciones que abrir. -->
 			<!-- El engrane lo ve cualquiera que use el producto, pero cada opción solo a quien le toca (NEX-472, y desde el 2026-10-30 el
 			     módulo de uso, que es de todos): el servidor le responde 403 a los roles sin permiso, y enseñar una puerta cerrada no sirve de
 			     nada. Quién ve qué: `puedeVerOpcionDelEngrane` en permisos.ts, y la tabla «Roles» de Nexus Monitor. -->

@@ -18,6 +18,8 @@
 import { formatearTamano } from '$lib/state/bandeja.svelte';
 import { avisoDeFormatoLeido, leerFormato, renglonDeFormato } from './formatoDelDocumento';
 import { seccionDeMetadatos } from './metadatosDeArchivo';
+import { avisoDeNoValidos, notaDeNoValido, noValidosPorRuta, type DatoNoValido } from './datosNoValidos';
+import type { Campo } from '$lib/expedientes/datosExtraidos';
 import { etiquetaDe, type DocumentoEnPipeline } from '$lib/state/pipeline.svelte';
 import { avisoDeAusentes, calidadDe, camposDe, type CampoExtraido } from '$lib/types/ine';
 import type { AvisoInforme, Informe, SeccionInforme } from './descargar';
@@ -48,13 +50,14 @@ export function fechaHoraIso(iso: string | undefined): string | null {
  * manda null cuando Document AI no la reporta, y confundir "no lo sé" con
  * "cero" ya causó un incidente. El crudo sólo aparece cuando la normalización
  * lo cambió; si es idéntico, repetirlo es ruido.
+ * De un dato que no puede ser (NEX-689) se dice el motivo debajo, y su confianza va como lo que es, la de la lectura, sin «Buena».
  */
-function filaDeCampo(nombre: string, campo: CampoExtraido) {
+function filaDeCampo(nombre: string, campo: CampoExtraido, noValido: DatoNoValido | undefined) {
 	const valor = campo.value_normalized ?? campo.value_raw ?? '';
 	const partes = [valor || '—'];
 	if (campo.confianza !== null) {
 		const cal = calidadDe(campo.confianza);
-		partes.push(`${campo.confianza.toFixed(2)} %${cal ? ` · ${cal}` : ''}`);
+		partes.push(noValido ? `confianza de lectura: ${campo.confianza.toFixed(2)} %` : `${campo.confianza.toFixed(2)} %${cal ? ` · ${cal}` : ''}`);
 	}
 	if (
 		campo.value_raw !== null &&
@@ -63,13 +66,13 @@ function filaDeCampo(nombre: string, campo: CampoExtraido) {
 	) {
 		partes.push(`crudo: ${campo.value_raw}`);
 	}
-	return { etiqueta: nombre, valor: partes.join('  —  ') };
+	return { etiqueta: nombre, valor: partes.join('  —  '), ...(noValido ? { nota: notaDeNoValido(noValido) } : {}) };
 }
 
 /** Los mismos recuadros de aviso que pintan los paneles, en el mismo orden.
  *  Si se agrega uno en pantalla, va aquí también: el PDF sólo cuenta lo que
  *  esta lista traiga. */
-function avisosDe(documento: DocumentoEnPipeline): AvisoInforme[] {
+function avisosDe(documento: DocumentoEnPipeline, guardados: Campo[] | null): AvisoInforme[] {
 	const lista: AvisoInforme[] = [];
 	if (documento.error) {
 		lista.push({ titulo: 'No se pudo procesar', texto: documento.error });
@@ -84,6 +87,8 @@ function avisosDe(documento: DocumentoEnPipeline): AvisoInforme[] {
 	}
 	const formato = avisoDeFormatoLeido(leerFormato(documento.resultado?._metadata?.formato), documento.tipoDetectado);
 	if (formato) lista.push(formato);
+	const noValidos = documento.resultado ? avisoDeNoValidos(guardados, documento.enElServidor?.verificacion?.datoInvalido) : null;
+	if (noValidos) lista.push(noValidos);
 	const ausentes = avisoDeAusentes(documento.resultado?._metadata);
 	if (ausentes) lista.push(ausentes);
 	if (documento.estado === 'no_configurado') {
@@ -110,21 +115,23 @@ function avisosDe(documento: DocumentoEnPipeline): AvisoInforme[] {
 
 /** La sección de campos. Aparece aunque no haya ninguno: omitirla se leería
  *  como que se olvidó de ponerla, no como que no hubo nada que extraer. */
-function seccionCampos(documento: DocumentoEnPipeline): SeccionInforme[] {
+function seccionCampos(documento: DocumentoEnPipeline, guardados: Campo[] | null): SeccionInforme[] {
 	if (!documento.resultado) return [];
 	const campos = camposDe(documento.resultado);
+	const noValidos = noValidosPorRuta(guardados);
 	return [
 		{
 			titulo: campos.length > 0 ? `Campos extraídos (${campos.length})` : 'Campos extraídos',
 			filas:
 				campos.length > 0
-					? campos.map(([nombre, campo]) => filaDeCampo(nombre, campo))
+					? campos.map(([nombre, campo]) => filaDeCampo(nombre, campo, noValidos.get(nombre)))
 					: [{ etiqueta: 'Campos', valor: 'No se extrajo ningún campo de este documento.' }]
 		}
 	];
 }
 
-export function construirInforme(documento: DocumentoEnPipeline, titulo: string): Informe {
+/** `guardados`: los datos del documento en el servidor, que dicen cuáles no son válidos (`null` si no se tienen). */
+export function construirInforme(documento: DocumentoEnPipeline, titulo: string, guardados: Campo[] | null): Informe {
 	const etiqueta = etiquetaDe(documento);
 	const confianza = documento.resultado?.confianza_promedio ?? null;
 	const formato = leerFormato(documento.resultado?._metadata?.formato);
@@ -176,9 +183,9 @@ export function construirInforme(documento: DocumentoEnPipeline, titulo: string)
 					}
 				]
 			},
-			...seccionCampos(documento),
+			...seccionCampos(documento, guardados),
 			...seccionDeMetadatos(documento.metadatosArchivo)
 		],
-		avisos: avisosDe(documento)
+		avisos: avisosDe(documento, guardados)
 	};
 }

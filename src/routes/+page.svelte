@@ -86,7 +86,7 @@
 <div class="mt-2">
 	<h1 class="text-2xl font-semibold text-foreground">Bienvenido al centro operativo documental</h1>
 	<p class="mt-1.5 text-sm text-muted-foreground">
-		Administra los conectores de integración utilizados para, sincronizar y procesar diferentes
+		Administra los conectores de integración utilizados para sincronizar y procesar diferentes
 		repositorios.
 	</p>
 </div>

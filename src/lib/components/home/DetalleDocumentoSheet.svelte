@@ -38,6 +38,8 @@
 	import { avisoDeAusentes, calidadDe } from '$lib/types/ine';
 	import { construirInforme, fechaHora, fechaHoraIso } from '$lib/documentos/informeDocumento';
 	import { usarVistaPrevia } from '$lib/hooks/usarVistaPrevia.svelte';
+	import { usarCamposGuardados } from '$lib/hooks/usarCamposGuardados.svelte';
+	import { avisoDeNoValidos } from '$lib/documentos/datosNoValidos';
 	import {
 		descargarJson,
 		descargarPdf,
@@ -70,6 +72,9 @@
 	// hacen que funcione (revocar a mano, y depender del documento y no de
 	// `open`) están documentadas allá, y copiarlas garantizaba que divergieran.
 	const previa = usarVistaPrevia(() => documento);
+	// NEX-689: qué dato no puede ser y por qué; lo sabe el servidor, no la respuesta del extractor.
+	const guardados = usarCamposGuardados(() => documento, () => open);
+	const noValidos = $derived(avisoDeNoValidos(guardados.campos, guardados.sinPoderDecirCuales));
 	/** Cuál de las dos vistas está puesta: false = detalle, true = JSON. Vive
 	 *  por panel y NO se reinicia al cambiar de documento: quien se pasó a JSON
 	 *  está inspeccionando, y regresarlo al detalle en cada documento nuevo
@@ -110,7 +115,7 @@
 	 *  armado duplicado en dos archivos eso duraba hasta el primer cambio que
 	 *  alguien hiciera en uno solo. */
 	const informe = $derived<Informe | null>(
-		documento === null ? null : construirInforme(documento, 'Detalle de documento')
+		documento === null ? null : construirInforme(documento, 'Detalle de documento', guardados.campos)
 	);
 
 	/** Hay una descarga en curso. El PDF trae consigo cargar jsPDF, que la
@@ -129,6 +134,7 @@
 			if (modoJson) {
 				descargarJson(datosJson, `${base}-detalle.json`);
 			} else {
+				await guardados.listos();
 				await descargarPdf(informe, `${base}-detalle.pdf`);
 			}
 		} catch (error) {
@@ -400,6 +406,13 @@
 						<div class="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-3" data-testid="aviso-formato-distinto">
 							<p class="text-sm font-medium text-amber-800">{formatoDistinto.titulo}</p>
 							<p class="mt-1 text-xs text-amber-700">{formatoDistinto.texto}</p>
+						</div>
+					{/if}
+
+					{#if noValidos}
+						<div class="mt-6 rounded-lg border border-amber-200 bg-amber-50 p-3" data-testid="aviso-no-validos">
+							<p class="text-sm font-medium text-amber-800">{noValidos.titulo}</p>
+							<p class="mt-1 text-xs wrap-anywhere text-amber-700">{noValidos.texto}</p>
 						</div>
 					{/if}
 

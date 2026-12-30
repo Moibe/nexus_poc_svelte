@@ -51,6 +51,9 @@
 	import { type DocumentoEnPipeline } from '$lib/state/pipeline.svelte';
 	import { avisoDeAusentes, calidadDe, camposDe, type CampoExtraido } from '$lib/types/ine';
 	import { usarVistaPrevia } from '$lib/hooks/usarVistaPrevia.svelte';
+	import { usarCamposGuardados } from '$lib/hooks/usarCamposGuardados.svelte';
+	import { avisoDeNoValidos, INSIGNIA_DE_NO_VALIDO, noValidosPorRuta } from '$lib/documentos/datosNoValidos';
+	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import Download from '@lucide/svelte/icons/download';
 	import { descargarJson, descargarPdf, sinExtension, type Informe } from '$lib/documentos/descargar';
 	import { construirInforme } from '$lib/documentos/informeDocumento';
@@ -62,6 +65,10 @@
 	}: { open?: boolean; documento: DocumentoEnPipeline | null; modoJson?: boolean } = $props();
 
 	const previa = usarVistaPrevia(() => documento);
+	// NEX-689: qué dato no puede ser y por qué. Lo sabe el servidor; la respuesta del extractor, que es lo que pinta esta ventana, solo trae la confianza.
+	const guardados = usarCamposGuardados(() => documento, () => open);
+	const noValidos = $derived(noValidosPorRuta(guardados.campos));
+	const avisoNoValidos = $derived(avisoDeNoValidos(guardados.campos, guardados.sinPoderDecirCuales));
 	/** Cuál de las dos vistas está puesta: false = detalle, true = JSON. Vive
 	 *  por panel y NO se reinicia al cambiar de documento: quien se pasó a JSON
 	 *  está inspeccionando, y regresarlo al detalle en cada documento nuevo
@@ -77,7 +84,7 @@
 	 *  `informeDocumento.ts` y lo único que cambia es el título, que dice de
 	 *  dónde se bajó. */
 	const informe = $derived<Informe | null>(
-		documento === null ? null : construirInforme(documento, 'Registro de OT')
+		documento === null ? null : construirInforme(documento, 'Registro de OT', guardados.campos)
 	);
 
 	/** Hay una descarga en curso. El PDF trae consigo cargar jsPDF, que la
@@ -95,6 +102,7 @@
 			if (modoJson) {
 				descargarJson(datosJson, `${base}-registro-ot.json`);
 			} else {
+				await guardados.listos();
 				await descargarPdf(informe, `${base}-registro-ot.pdf`);
 			}
 		} finally {
@@ -401,6 +409,12 @@
 						</div>
 					{/if}
 
+					{#if avisoNoValidos}
+						<div data-testid="aviso-no-validos" class="wrap-anywhere">
+							{@render aviso('ambar', avisoNoValidos.titulo, avisoNoValidos.texto)}
+						</div>
+					{/if}
+
 					{#if ausentes}
 						<div data-testid="aviso-campos-ausentes">
 							{@render aviso('ambar', ausentes.titulo, ausentes.texto)}
@@ -430,10 +444,13 @@
 					{#if campos.length > 0}
 						<div class="flex flex-col gap-2">
 							{#each campos as [nombre, campo] (nombre)}
+								{@const noValido = noValidos.get(nombre)}
+								{@const marcado = !!noValido && noValido.como !== 'corregido'}
 								<div
-									class="rounded-lg border border-border bg-background px-3 py-2"
+									class="rounded-lg border bg-background px-3 py-2 {marcado ? 'border-amber-300 dark:border-amber-800' : 'border-border'}"
 									data-testid="ficha-campo-ot"
 									data-campo={nombre}
+									data-no-valido={marcado ? '' : undefined}
 								>
 									<div class="flex items-baseline justify-between gap-3">
 										<!-- El nombre se pinta CRUDO, en monoespaciada: llega en
@@ -448,7 +465,15 @@
 										<!-- Sin confianza NO se pinta nada, en vez de un "0 %": el
 										     back manda null cuando Document AI omite el dato, y
 										     confundir "no lo sé" con "cero" ya causó un incidente. -->
-										{#if campo.confianza !== null}
+										{#if noValido}
+											<!-- La confianza de la lectura va abajo y con su nombre: en verde y con «Buena» se leía como que el dato estaba bien. -->
+											<span
+												class="shrink-0 rounded-full border px-2 py-0.5 text-xs font-medium {marcado
+													? 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100'
+													: 'border-border text-muted-foreground'}"
+												data-testid="insignia-no-valido">{INSIGNIA_DE_NO_VALIDO[noValido.como]}</span
+											>
+										{:else if campo.confianza !== null}
 											<span
 												class="shrink-0 text-xs tabular-nums {claseConfianza(campo.confianza)}"
 											>
@@ -459,6 +484,20 @@
 									<p class="mt-0.5 text-sm break-words text-foreground">
 										{valorExtraido(campo) || '—'}
 									</p>
+									{#if noValido}
+										<p
+											class="mt-1 flex items-start gap-1.5 text-xs leading-relaxed {marcado ? 'text-amber-900 dark:text-amber-200' : 'text-foreground'}"
+											data-testid="motivo-no-valido"
+										>
+											{#if marcado}<TriangleAlert class="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />{/if}
+											<span class="min-w-0 wrap-anywhere">{noValido.motivo}</span>
+										</p>
+										{#if campo.confianza !== null}
+											<p class="mt-0.5 text-xs text-muted-foreground" data-testid="confianza-de-lectura">
+												Confianza de lectura: <span class="tabular-nums">{campo.confianza.toFixed(2)} %</span>
+											</p>
+										{/if}
+									{/if}
 									{#if difiereDelCrudo(campo)}
 										<p class="mt-0.5 text-xs text-muted-foreground">
 											Crudo: <span class="font-mono">{campo.value_raw}</span>
