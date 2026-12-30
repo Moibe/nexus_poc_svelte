@@ -5,6 +5,8 @@
  * Solo informa. Moibe, 2026-12-26: «yo no quiero que los metadatos sirvan para marcar, solo quiero que se extraigan»: nada de esto cambia el estado de un
  * documento ni pide revisión. Tampoco cuentan entre los «Campos extraídos (N)»: no los leyó el extractor, así que no tienen confianza, página ni corrección.
  *
+ * Desde el 2026-12-29 (NEX-694) se pueden usar en una regla del motor (`METADATOS_DEL_ARCHIVO` en reglas.ts). Quien la arma decide qué alertar.
+ *
  * Sin dependencias de Svelte, para poder probarlo suelto con `node --experimental-strip-types`.
  */
 import type { SeccionInforme } from './descargar';

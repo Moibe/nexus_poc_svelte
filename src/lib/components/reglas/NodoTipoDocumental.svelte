@@ -24,6 +24,8 @@
 	 *
 	 * Arriba de los campos va el punto del DOCUMENTO entero (un rombo): no es ningún dato, solo sirve para preguntarle al expediente si
 	 * lo trae («Existe documento»). Su id es `HANDLE_DOCUMENTO`, con arroba para no chocar con el nombre de un campo.
+	 *
+	 * El menú ofrece además, aparte de los campos, los metadatos del archivo (NEX-694): sus dos fechas y su programa. Se eligen y se conectan igual.
 	 */
 	import { Handle, Position, useNodeConnections, useSvelteFlow, type Node, type NodeProps } from '@xyflow/svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -40,7 +42,7 @@
 		type CampoBorrador
 	} from '$lib/state/configuracion.svelte';
 
-	import { HANDLE_DOCUMENTO, estadoDeTipoEnLienzo, porQueNoSeConecta, salidaDe, type DatosNodoTipo, type Salida } from '$lib/reglas/reglas';
+	import { HANDLE_DOCUMENTO, METADATOS_DEL_ARCHIVO, estadoDeTipoEnLienzo, porQueNoSeConecta, salidaDe, salidaDeMetadato, type DatosNodoTipo, type Salida } from '$lib/reglas/reglas';
 
 	let { id, data, selected }: NodeProps<Node<DatosNodoTipo>> = $props();
 
@@ -85,6 +87,10 @@
 				: [])
 		])
 	);
+
+	/** Los metadatos del archivo que todavía no se ven: no son campos del tipo, así que van aparte en el menú. */
+	const metadatosPorAgregar = $derived(METADATOS_DEL_ARCHIVO.filter((m) => !visibles.has(m.punto)));
+	const cuantosPorAgregar = $derived(porAgregar.length + metadatosPorAgregar.length);
 
 	function agregarCampo(punto: string) {
 		if (!visibles.has(punto)) updateNodeData(id, { campos: [...(data.campos ?? []), punto] });
@@ -258,6 +264,17 @@
 			{:else}
 				<li class="px-3 py-2 text-xs text-muted-foreground">Este tipo todavía no tiene campos.</li>
 			{/each}
+			{#each METADATOS_DEL_ARCHIVO as m (m.punto)}
+				{#if visibles.has(m.punto)}
+					{@const punto = salidaDelPunto(salidaDeMetadato(tipo.nombre, m))}
+					<li class="relative flex h-8 items-center gap-2 px-3 text-xs" data-testid="metadato-nodo" data-campo={m.punto}>
+						{@render esconder(m.punto, m.campo)}
+						<span class="min-w-0 flex-1 truncate font-medium" title={`${m.campo}: lo dice el archivo, no lo lee el extractor`}>{m.campo}</span>
+						<span class="shrink-0 text-[11px] text-muted-foreground">{etiquetaDeDato(m.tipoDato)}</span>
+						<Handle type="source" position={Position.Right} id={m.punto} isConnectable={punto.conectable} title={punto.titulo} class={punto.clase} />
+					</li>
+				{/if}
+			{/each}
 			{#if tipo.campos.length > 0 && visibles.size === 0}
 				<li class="px-3 py-1.5 text-xs text-muted-foreground" data-testid="nodo-sin-campos">Agrega los campos que vas a usar en las reglas.</li>
 			{/if}
@@ -268,14 +285,14 @@
 			<div class="border-t border-border p-2">
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger
-						disabled={porAgregar.length === 0}
+						disabled={cuantosPorAgregar === 0}
 						data-testid="agregar-campo"
 						class="nodrag flex h-8 w-full items-center gap-1.5 rounded-lg border border-dashed border-border px-2 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-border disabled:hover:bg-transparent"
 					>
 						<Plus class="size-3.5" />
-						<span class="min-w-0 flex-1 truncate text-left">{porAgregar.length === 0 ? 'Ya están todos los campos' : 'Agregar campo'}</span>
-						{#if porAgregar.length > 0}
-							<span class="text-[11px] font-normal" data-testid="agregar-campo-cuenta">{porAgregar.length}</span>
+						<span class="min-w-0 flex-1 truncate text-left">{cuantosPorAgregar === 0 ? 'Ya están todos los campos' : 'Agregar campo'}</span>
+						{#if cuantosPorAgregar > 0}
+							<span class="text-[11px] font-normal" data-testid="agregar-campo-cuenta">{cuantosPorAgregar}</span>
 						{/if}
 						<ChevronDown class="size-3.5" />
 					</DropdownMenu.Trigger>
@@ -286,6 +303,16 @@
 								<span class="shrink-0 text-[11px] text-muted-foreground">{c.dato}</span>
 							</DropdownMenu.Item>
 						{/each}
+						{#if metadatosPorAgregar.length > 0}
+							{#if porAgregar.length > 0}<DropdownMenu.Separator />{/if}
+							<DropdownMenu.Label class="text-[11px] font-medium text-muted-foreground" data-testid="menu-metadatos">Metadatos del archivo</DropdownMenu.Label>
+							{#each metadatosPorAgregar as m (m.punto)}
+								<DropdownMenu.Item class="gap-2 text-xs" data-testid="opcion-agregar-campo" data-punto={m.punto} onSelect={() => agregarCampo(m.punto)}>
+									<span class="min-w-0 flex-1 truncate">{m.etiqueta}</span>
+									<span class="shrink-0 text-[11px] text-muted-foreground">{etiquetaDeDato(m.tipoDato)}</span>
+								</DropdownMenu.Item>
+							{/each}
+						{/if}
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
 			</div>

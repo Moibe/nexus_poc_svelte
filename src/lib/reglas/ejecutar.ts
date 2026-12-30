@@ -30,6 +30,9 @@
  * Desde el 2026-12-24 (NEX-678, 679 y 680): una consulta que pide un ARCHIVO lleva el id del documento del expediente (los bytes los manda nexus_back); si la
  * API no contestó, no pudo o no aceptó la credencial, la ejecución se guarda igual, con «faltan datos» y su causa; el historial guarda además la operación
  * (método y ruta) y lo que respondió la API; y una ejecución puede ser la VERIFICACIÓN de un documento, la que corre sola al cargarlo (`verificacion`).
+ *
+ * Desde el 2026-12-29 (NEX-694) una regla puede usar los metadatos del archivo (`metadatos` del documento): entran como un valor más, por sus puntos
+ * (`METADATOS_DEL_ARCHIVO`). Si el archivo no los trae, la falta lo dice (`sin_metadatos`) y no se toma como que se alteró (`soloFaltanMetadatos`).
  */
 import {
 	CAMPO_ESTATUS,
@@ -58,6 +61,9 @@ import {
 	hidratarDibujo,
 	ignoraEscritura,
 	lineasDeEjemplo,
+	metadatoDe,
+	METADATOS_DEL_ARCHIVO,
+	soloFaltanMetadatos,
 	llaveDeParecido,
 	maximoDeAntiguedad,
 	nombreDeRegla,
@@ -89,6 +95,7 @@ import {
 	type Parecidos,
 	type Veredicto
 } from './reglas';
+import type { MetadatosDeArchivo } from '$lib/documentos/metadatosDeArchivo';
 import type { TipoDocumentalGuardado } from '$lib/state/configuracion.svelte';
 
 // ── Lo que entrega `GET /ejecuciones/preparar` ───────────────────────────────
@@ -117,6 +124,8 @@ export type DocumentoDeTipo = {
 	 */
 	encontrados: { id: string; nombre: string | null; origenTipo: string | null; estado?: string | null }[];
 	valores: Record<string, ValoresDeCampo> | null;
+	/** NEX-694: lo que el archivo del que se usa dice de sí mismo, solo si el proceso lo tiene conectado; `null` si no se pudo leer. */
+	metadatos?: MetadatosDeArchivo | null;
 };
 
 export type Duplicado = { tipoId: string; tipoNombre: string; documentos: { id: string; nombre: string | null }[] };
@@ -209,9 +218,9 @@ export type EvidenciaDeCorrida = {
  * Por qué faltó algo (HU 5 de HITL, NEX-622): el expediente no trae el documento (`ausente`), el documento no se pudo leer (`ilegible`), todavía no se
  * ha leído (`sin_leer`: solo se clasificó), el dato está en duda (`en_duda`: la extracción no lo encontró y nadie lo ha revisado), el documento no
  * lo trae sin que quede duda (`sin_dato`: un campo opcional que no apareció, o uno que se revisó y se dejó sin valor) o no se pudo consultar una API
- * (`consulta`).
+ * (`consulta`). `sin_metadatos` (NEX-694): el archivo no trae el metadato que usa una regla, o no se pudieron leer; no quiere decir que se haya alterado.
  */
-export type MotivoDeFalta = 'ausente' | 'ilegible' | 'sin_leer' | 'en_duda' | 'sin_dato' | 'consulta';
+export type MotivoDeFalta = 'ausente' | 'ilegible' | 'sin_leer' | 'en_duda' | 'sin_dato' | 'consulta' | 'sin_metadatos';
 
 /** Una falta de la corrida, para enseñarla con su motivo y lo que se puede hacer (cargar el documento o revisarlo). */
 export type FaltaDeCorrida = {
@@ -223,7 +232,7 @@ export type FaltaDeCorrida = {
 	documentoNombre: string | null;
 	/** Los datos que faltaron, por su nombre en el lienzo; vacío si faltó el documento entero. */
 	campos: string[];
-	/** Solo de una consulta: cómo se llama («Consulta a «Padrón SAT» #1»), por qué no hubo dato y de qué clase es ese porqué (las de antes no lo traen). */
+	/** De una consulta: cómo se llama («Consulta a «Padrón SAT» #1»), por qué no hubo dato y de qué clase es ese porqué (las de antes no lo traen). De unos metadatos, solo `detalle`. */
 	etiqueta?: string;
 	detalle?: string;
 	porQue?: PorQueSinDato;
@@ -317,6 +326,36 @@ export function muestraDeCampo(punto: string, doc: DocumentoDeTipo | undefined):
 	if (!v) return '';
 	if (v.forma === 'valor') return comoRenglon(v.valores[0] ?? '');
 	return v.valores.map(comoRenglon).filter(Boolean).join('\n');
+}
+
+/**
+ * El día de una fecha de los metadatos, como las demás fechas del motor («2026-03-10»). La que trae su desfase se pasa a la hora de México: la misma tarde
+ * escrita en hora universal ya es el día siguiente, y dos fechas del mismo momento no deben parecer de días distintos.
+ */
+const diaDeMetadato = (iso: string): string => {
+	const momento = /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(iso) ? new Date(iso) : null;
+	return momento && !Number.isNaN(momento.getTime()) ? fechaDeHoy(momento) : iso.slice(0, 10);
+};
+
+/** Los documentos con los metadatos de su archivo entre sus valores, cada uno por su punto (NEX-694). */
+function conMetadatos(documentos: readonly DocumentoDeTipo[]): DocumentoDeTipo[] {
+	return documentos.map((d) => {
+		if (!d.metadatos) return d;
+		const valores: Record<string, ValoresDeCampo> = { ...d.valores };
+		for (const m of METADATOS_DEL_ARCHIVO) {
+			const v = d.metadatos[m.llave];
+			valores[m.punto] = { forma: 'valor', valores: v ? [m.tipoDato === 'fecha' ? diaDeMetadato(v) : v] : [], confianza: null, pagina: null };
+		}
+		return { ...d, valores };
+	});
+}
+
+/** Por qué no hay un metadato: no se pudieron leer, el archivo no trae ninguno o no trae ese. */
+function faltaDeMetadatos(m: MetadatosDeArchivo | null | undefined): string {
+	if (!m) return 'No se pudieron leer los metadatos del archivo: está dañado, pide contraseña o no está disponible. No se marca como alterado por eso.';
+	return m.creadoEn || m.modificadoEn || m.programa
+		? 'El archivo no trae ese metadato: no hay con qué evaluarlo. No se marca como alterado por eso.'
+		: 'El archivo no trae metadatos: no hay con qué evaluarlo. No se marca como alterado por eso.';
 }
 
 type NodoDeLienzo = { id: string; type: string; position: { x: number; y: number }; data: Record<string, unknown> };
@@ -446,6 +485,7 @@ export function causaDe(detalle: Pick<DetalleDeCorrida, 'faltas' | 'faltantes' |
 }
 
 const TEXTO_SIN_VALORES = 'Faltan valores para decidirla';
+const TEXTO_SIN_METADATOS = 'No se evaluó: el archivo no trae los metadatos que usa';
 const TEXTO_INCOMPLETA = 'Le falta algo conectado';
 /** Cómo comparó un «Igual a» con su casilla activada (NEX-579): el renglón que se suma a sus entradas en el historial. */
 export const COMPARADO_SIN_ESCRITURA = 'Sin fijarse en mayúsculas, acentos, guiones ni espacios';
@@ -511,7 +551,7 @@ function entradasDe(n: NodoDeLienzo, cables: readonly CableDeLienzo[], nodos: re
 export function paresPorMedir(prep: Preparacion, consultas: Consultas = {}): { a: string; b: string }[] {
 	if (prep.duplicados.length > 0) return [];
 	const dibujo = hidratarDibujo(prep.proceso.datos);
-	const nodos = conValoresReales(dibujo.nodes, dibujo.edges, prep.documentos);
+	const nodos = conValoresReales(dibujo.nodes, dibujo.edges, conMetadatos(prep.documentos));
 	return evaluar(nodos, dibujo.edges, prep.tipos as unknown as TipoDocumentalGuardado[], {}, fechaDeHoy(), consultas).pendientes;
 }
 
@@ -523,7 +563,7 @@ export function paresPorMedir(prep: Preparacion, consultas: Consultas = {}): { a
 export function consultasPorPedir(prep: Preparacion, consultas: Consultas = {}): PedidoDeConsulta[] {
 	if (prep.duplicados.length > 0) return [];
 	const dibujo = hidratarDibujo(prep.proceso.datos);
-	const nodos = conValoresReales(dibujo.nodes, dibujo.edges, prep.documentos);
+	const nodos = conValoresReales(dibujo.nodes, dibujo.edges, conMetadatos(prep.documentos));
 	return evaluar(nodos, dibujo.edges, prep.tipos as unknown as TipoDocumentalGuardado[], {}, fechaDeHoy(), consultas).consultasPendientes;
 }
 
@@ -545,7 +585,8 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 
 	const dibujo = hidratarDibujo(prep.proceso.datos);
 	const aristas = dibujo.edges;
-	const nodos = conValoresReales(dibujo.nodes, aristas, prep.documentos);
+	const documentos = conMetadatos(prep.documentos);
+	const nodos = conValoresReales(dibujo.nodes, aristas, documentos);
 	// Los tipos llegan como `{id, nombre, campos}`: es lo único que `evaluar` lee de ellos.
 	const tipos = prep.tipos as unknown as TipoDocumentalGuardado[];
 	// «Antigüedad contra hoy» se cuenta hasta el día en que se ejecuta (en México): el dibujo guardado no trae ningún hoy de ejemplo.
@@ -657,7 +698,9 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 						: estado === 'listo'
 							? `Resultado: ${valor ?? ''}`
 							: estado === 'sin_valores'
-								? TEXTO_SIN_VALORES
+								? soloFaltanMetadatos(n.id, nodos, aristas, ev.estados, ev.consultas)
+									? TEXTO_SIN_METADATOS
+									: TEXTO_SIN_VALORES
 								: TEXTO_INCOMPLETA,
 			entradas
 		});
@@ -671,7 +714,7 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 		if (n.type !== NODO_TIPO) continue;
 		const tipoId = (n.data as DatosNodoTipo).tipoId;
 		const tipo = prep.tipos.find((t) => t.id === tipoId);
-		const doc = prep.documentos.find((d) => d.tipoId === tipoId);
+		const doc = documentos.find((d) => d.tipoId === tipoId);
 		if (!tipo || evidencia.some((e) => e.tipoId === tipoId)) continue;
 		const encontrado = doc?.encontrados[0] ?? null;
 		const usados = [
@@ -686,10 +729,13 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 					})
 			)
 		];
+		/** Un campo se nombra como en la biblioteca; un metadato del archivo, con su nombre y no con el de su punto. */
+		const nombreDelPunto = (punto: string) => metadatoDe(punto)?.campo ?? punto;
+		const sinMetadatos: string[] = [];
 		const usaDocumento = aristas.some((a) => a.source === n.id && a.sourceHandle === HANDLE_DOCUMENTO);
 		if (!encontrado && (usados.length > 0 || usaDocumento)) {
 			faltantes.push(`${tipo.nombre}: el expediente no trae el documento`);
-			faltas.push({ motivo: 'ausente', tipoId, tipoNombre: tipo.nombre, documentoId: null, documentoNombre: null, campos: usados });
+			faltas.push({ motivo: 'ausente', tipoId, tipoNombre: tipo.nombre, documentoId: null, documentoNombre: null, campos: usados.map(nombreDelPunto) });
 		}
 		// HU 5 de HITL (NEX-622): por qué falta cada dato. Si el documento no se pudo leer o todavía no se lee, es por el documento entero (una falta con
 		// todos sus datos); si no, el dato está en duda (la extracción no lo encontró y nadie lo ha revisado) o el documento no lo trae.
@@ -709,15 +755,22 @@ export function correr(prep: Preparacion, medidos: Parecidos = {}, hoy: string =
 		};
 		const campos = usados.map((punto) => {
 			const v = doc?.valores?.[punto];
-			if (encontrado && (!v || v.valores.length === 0)) {
+			if (encontrado && metadatoDe(punto)) {
+				if (!v?.valores.length) sinMetadatos.push(nombreDelPunto(punto));
+			} else if (encontrado && (!v || v.valores.length === 0)) {
 				const motivo = motivoDelDocumento ?? (v?.enDuda ? 'en_duda' : 'sin_dato');
 				faltantes.push(`${tipo.nombre} · ${punto}: ${TEXTO_DE_LA_FALTA[motivo as keyof typeof TEXTO_DE_LA_FALTA]}`);
 				porMotivo.set(motivo, [...(porMotivo.get(motivo) ?? []), punto]);
 			}
-			return { campo: punto, forma: v?.forma ?? 'valor', valores: v?.valores ?? [], confianza: v?.confianza ?? null, pagina: v?.pagina ?? null };
+			return { campo: nombreDelPunto(punto), forma: v?.forma ?? 'valor', valores: v?.valores ?? [], confianza: v?.confianza ?? null, pagina: v?.pagina ?? null };
 		});
 		for (const [motivo, puntos] of porMotivo)
 			faltas.push({ motivo, tipoId, tipoNombre: tipo.nombre, documentoId: encontrado?.id ?? null, documentoNombre: encontrado?.nombre ?? null, campos: puntos });
+		if (sinMetadatos.length) {
+			const detalle = faltaDeMetadatos(doc?.metadatos);
+			faltantes.push(`${tipo.nombre} · ${sinMetadatos.join(', ')}: ${detalle}`);
+			faltas.push({ motivo: 'sin_metadatos', tipoId, tipoNombre: tipo.nombre, documentoId: encontrado?.id ?? null, documentoNombre: encontrado?.nombre ?? null, campos: sinMetadatos, detalle });
+		}
 		evidencia.push({ tipoId, tipoNombre: tipo.nombre, documentoId: encontrado?.id ?? null, documentoNombre: encontrado?.nombre ?? null, origenTipo: encontrado?.origenTipo ?? null, campos });
 	}
 

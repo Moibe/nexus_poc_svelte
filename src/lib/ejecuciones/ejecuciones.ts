@@ -227,7 +227,8 @@ export const ETIQUETA_DE_FALTA: Record<MotivoDeFalta, string> = {
 	sin_leer: 'Sin leer',
 	en_duda: 'En duda',
 	sin_dato: 'No lo trae',
-	consulta: 'Sin respuesta'
+	consulta: 'Sin respuesta',
+	sin_metadatos: 'Sin metadatos'
 };
 
 /** Qué quiere decir cada motivo, en una frase. */
@@ -238,7 +239,8 @@ export const TEXTO_DE_FALTA: Record<MotivoDeFalta, string> = {
 	en_duda: 'La extracción no encontró el dato y nadie lo ha revisado.',
 	// Sin duda pendiente: un campo opcional que la extracción no encontró (no deja renglón) o uno que ya se revisó y se dejó sin valor.
 	sin_dato: 'El documento no trae el dato.',
-	consulta: 'La API no dio el dato.'
+	consulta: 'La API no dio el dato.',
+	sin_metadatos: 'El archivo no trae ese metadato: no hay con qué evaluarlo.'
 };
 
 /** Los colores de la insignia de cada motivo (clases completas de Tailwind). */
@@ -248,7 +250,8 @@ export const CLASE_DE_FALTA: Record<MotivoDeFalta, string> = {
 	sin_leer: 'bg-muted text-muted-foreground',
 	en_duda: 'bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-100',
 	sin_dato: 'bg-muted text-muted-foreground',
-	consulta: 'bg-muted text-muted-foreground'
+	consulta: 'bg-muted text-muted-foreground',
+	sin_metadatos: 'bg-muted text-muted-foreground'
 };
 
 /** De una consulta a una API, la insignia dice qué pasó (NEX-678 y 679): no es lo mismo que no contestara, que no se le pudiera preguntar o que no trajera el dato. */
