@@ -593,6 +593,23 @@ export const SALIDA_VALOR = 'valor';
  */
 export const HANDLE_DOCUMENTO = '@documento';
 
+/**
+ * Lo que un ARCHIVO dice de sí mismo, para usarlo en una regla (NEX-694, 2026-12-29): cuándo se creó, cuándo se modificó y con qué programa. Son puntos del
+ * nodo de un tipo documental, como sus campos, y entregan un valor suelto; llevan arroba por lo mismo que `HANDLE_DOCUMENTO`. Son iguales para todos los
+ * tipos: no están en la biblioteca, los trae el archivo. Espejo de `metadatos_archivo.SALIDAS` de nexus_back.
+ *
+ * Los metadatos siguen sin marcar nada por sí solos (Moibe, 2026-12-26): qué alertar lo decide quien arma la regla. Las fechas se comparan por DÍA, como
+ * todas las del motor: lo modificado el mismo día en que se creó no cuenta como un cambio.
+ */
+export const METADATOS_DEL_ARCHIVO = [
+	{ punto: '@archivo.creadoEn', llave: 'creadoEn', etiqueta: 'Fecha de creación', campo: 'Fecha de creación del archivo', tipoDato: 'fecha' },
+	{ punto: '@archivo.modificadoEn', llave: 'modificadoEn', etiqueta: 'Fecha de modificación', campo: 'Fecha de modificación del archivo', tipoDato: 'fecha' },
+	{ punto: '@archivo.programa', llave: 'programa', etiqueta: 'Programa o equipo', campo: 'Programa o equipo del archivo', tipoDato: 'texto' }
+] as const;
+
+/** El metadato del archivo que sale por ese punto; `undefined` si el punto es de un campo o del documento entero. */
+export const metadatoDe = (punto: string | null | undefined) => METADATOS_DEL_ARCHIVO.find((m) => m.punto === punto);
+
 /** Con qué llave el lienzo le ofrece a sus nodos lo que evaluó (`getContext`). */
 export const CLAVE_VEREDICTOS = 'nexusdoc-veredictos';
 
@@ -1367,6 +1384,16 @@ export function salidaDe(nombreTipo: string, campo: CampoDeTipo, sub?: CampoDeTi
 	return salida;
 }
 
+/** La salida de un metadato del archivo (NEX-694): un valor suelto. */
+export const salidaDeMetadato = (nombreTipo: string, m: (typeof METADATOS_DEL_ARCHIVO)[number]): Salida => ({
+	tipo: nombreTipo,
+	campo: m.campo,
+	tipoDato: m.tipoDato,
+	seRepite: false,
+	forma: 'valor',
+	familia: familiaDe(m.tipoDato)
+});
+
 /** La salida a la que apunta el punto `handleId` de un nodo de tipo. Se compara por nombre completo, sin partirlo por el punto: un campo puede llamarse «no. de folio». */
 export function salidaDeCampo(tipos: readonly TipoDocumentalGuardado[], tipoId: string, handleId: string): Salida | null {
 	const tipo = tipos.find((t) => t.id === tipoId);
@@ -1374,6 +1401,8 @@ export function salidaDeCampo(tipos: readonly TipoDocumentalGuardado[], tipoId: 
 	if (handleId === HANDLE_DOCUMENTO) {
 		return { tipo: tipo.nombre, campo: 'Documento', tipoDato: 'documento', seRepite: false, forma: 'documento', familia: null };
 	}
+	const metadato = metadatoDe(handleId);
+	if (metadato) return salidaDeMetadato(tipo.nombre, metadato);
 	for (const c of tipo.campos) {
 		if (c.nombre === handleId) return salidaDe(tipo.nombre, c);
 		if (c.tipoDato === 'grupo') {
@@ -2376,7 +2405,8 @@ export type EvaluacionDelResultado = {
 	/**
 	 * NEX-650 «BS-25»: el veredicto de la regla conectada a «Alerta»; `null` si esa entrada no tiene cable. Solo cuenta cuando la condición pasa: si
 	 * no pasa o faltan datos, manda la condición. Con la condición en «pasa», esta regla en «no pasa» o «sin valores» da el caso `alerta`, y con una
-	 * regla incompleta (`sin_conexion`) no se sabe cómo termina (`caso` null), igual que si la incompleta fuera la de la condición.
+	 * regla incompleta (`sin_conexion`) no se sabe cómo termina (`caso` null), igual que si la incompleta fuera la de la condición. Si a esta regla SOLO
+	 * le faltan metadatos que el archivo no trae (NEX-694, `soloFaltanMetadatos`), no da alerta: no traerlos es lo normal, no una señal de nada.
 	 */
 	alerta: Veredicto | null;
 	caso: CasoDelResultado | null;
@@ -2506,6 +2536,41 @@ export function causasDelVeredicto(
 	};
 	bajar(desde);
 	return nodos.filter((n) => causas.has(n.id)).map((n) => nombreDeRegla(n.id, n.data as DatosNodoOperador));
+}
+
+/**
+ * ¿La regla `id` se quedó sin valores SOLO porque el archivo no trae los metadatos que usa (NEX-694)? Se siguen sus cables hacia atrás por las reglas que
+ * también quedaron sin valores: todo lo que falta tiene que ser un metadato. Si falta además otra cosa (un campo, un valor fijo, una consulta) o ninguna
+ * entrada está vacía (falta medir un «Parecido a»), no. Así un archivo sin metadatos, que es de lo más normal (WhatsApp y las capturas no los traen), no
+ * sale con alerta como si se hubiera alterado.
+ */
+export function soloFaltanMetadatos(
+	id: string,
+	nodos: readonly NodoMinimo[],
+	aristas: readonly Conexion[],
+	estados: Readonly<Record<string, Estado>>,
+	consultas: Readonly<Record<string, Pick<EvaluacionDeConsulta, 'estado'>>>
+): boolean {
+	const vistas = new Set<string>();
+	let faltaUno = false;
+	const revisar = (reglaId: string): boolean => {
+		if (vistas.has(reglaId)) return true;
+		vistas.add(reglaId);
+		const regla = nodos.find((n) => n.id === reglaId);
+		return aristas
+			.filter((a) => a.target === reglaId)
+			.every((a) => {
+				const origen = nodos.find((n) => n.id === a.source);
+				if (origen?.type === NODO_OPERADOR) return estados[origen.id] !== 'sin_valores' || revisar(origen.id);
+				if (origen?.type === NODO_CONSULTA) return consultas[origen.id]?.estado === 'listo';
+				const valor = origen?.type === NODO_CONSTANTE ? (origen.data as DatosNodoConstante).valor : regla?.data[a.targetHandle ?? ''];
+				if (String(valor ?? '').trim()) return true;
+				if (origen?.type !== NODO_TIPO || !metadatoDe(a.sourceHandle)) return false;
+				faltaUno = true;
+				return true;
+			});
+	};
+	return estados[id] === 'sin_valores' && revisar(id) && faltaUno;
 }
 
 /**
@@ -2805,7 +2870,8 @@ export function evaluar(
 		const condicion = principal.veredicto;
 		const alerta: Veredicto | null = deAlerta.cable ? deAlerta.veredicto : null;
 		let caso: CasoDelResultado | null = condicion === 'pasa' ? 'si' : condicion === 'no_pasa' ? 'no' : condicion === 'sin_valores' ? 'sin' : null;
-		if (caso === 'si' && alerta !== null && alerta !== 'pasa') caso = alerta === 'sin_conexion' ? null : 'alerta';
+		if (caso === 'si' && alerta !== null && alerta !== 'pasa' && !(deAlerta.origen && soloFaltanMetadatos(deAlerta.origen, nodos, aristas, estados, consultas)))
+			caso = alerta === 'sin_conexion' ? null : 'alerta';
 		const motivos =
 			caso === 'no' || caso === 'sin'
 				? causasDelVeredicto(principal.origen, condicion, nodos, aristas, estados)

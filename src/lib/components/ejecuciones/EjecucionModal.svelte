@@ -152,7 +152,8 @@
 			const ya = documentos.filter((d) => d.tipoDocumental?.id === f.tipoId);
 			return ya.length ? { texto: `Ya está en el expediente: ${ya.map((d) => `«${d.nombreOriginal}»`).join(', ')}.`, resuelto: true } : null;
 		}
-		if (!f.documentoId) return null;
+		// Unos metadatos que el archivo no trae no se arreglan revisando el documento: cómo está ahora no dice nada de ellos (NEX-694).
+		if (!f.documentoId || f.motivo === 'sin_metadatos') return null;
 		const d = documentos.find((x) => x.id === f.documentoId);
 		if (!d) return { texto: 'Ese documento ya no está en el expediente.', resuelto: false };
 		const estado = textoDeVerificacion(d.verificacion);
@@ -435,7 +436,7 @@
 												{f.tipoNombre ?? f.etiqueta ?? 'Dato'}{#if f.documentoNombre}<span class="font-normal text-muted-foreground">{` · ${f.documentoNombre}`}</span>{/if}
 											</span>
 											<span class="block text-xs text-muted-foreground" data-testid="falta-por-que">
-												{f.campos.length ? `Faltó: ${camposDeFalta(f)}. ` : ''}{f.motivo === 'consulta' ? (f.detalle ?? TEXTO_DE_FALTA.consulta) : TEXTO_DE_FALTA[f.motivo]}
+												{f.campos.length ? `Faltó: ${camposDeFalta(f)}. ` : ''}{f.detalle ?? TEXTO_DE_FALTA[f.motivo]}
 											</span>
 											{#if hoy}
 												<span class="block text-xs {hoy.resuelto ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-800 dark:text-amber-200'}" data-testid="falta-ahora">{hoy.texto}</span>
@@ -447,7 +448,7 @@
 												<Upload class="size-3.5" />
 												Cargar documento
 											</Button>
-										{:else if acciones && f.documentoId && presente(f.documentoId)}
+										{:else if acciones && f.documentoId && f.motivo !== 'sin_metadatos' && presente(f.documentoId)}
 											<Button size="sm" variant="outline" class="h-7 shrink-0 gap-1.5 px-3" data-testid="falta-revisar" onclick={() => revisar(f.documentoId ?? '')}>
 												<ScanSearch class="size-3.5" />
 												Revisar
@@ -456,7 +457,7 @@
 									</li>
 								{/each}
 							</ul>
-							{#if puedeEjecutar}
+							{#if puedeEjecutar && ejecucion.detalle.faltas.some((f) => f.motivo !== 'sin_metadatos')}
 								<p class="mt-2" data-testid="faltantes-ayuda">
 									{verificado
 										? `Cuando lo resuelvas, «${deNuevo}» (abajo) verifica el documento otra vez con lo que diga entonces.`
