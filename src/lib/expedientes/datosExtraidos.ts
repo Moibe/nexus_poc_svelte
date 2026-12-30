@@ -24,7 +24,7 @@ import {
 	type DocumentoDeExpediente,
 	type VerificacionDeDocumento
 } from '$lib/expedientes/expedientes';
-import { calidadDe } from '$lib/types/ine';
+import { calidadDe, textoDeAusentes } from '$lib/types/ine';
 
 export type Campo = {
 	ruta: string;
@@ -111,6 +111,29 @@ export const datosInvalidos = (campos: Campo[] | null | undefined): number => (A
 
 /** «Un dato no válido» / «4 datos no válidos». */
 export const cuantosDatosInvalidos = (n: number): string => (n === 1 ? 'Un dato no válido' : `${n} datos no válidos`);
+
+/**
+ * El recuadro de los datos que no pueden ser (NEX-675), o `null` si no hay: la confianza de la lectura y lo posible del dato son dos cosas, y se dice cuando no
+ * coinciden. Con `nombrar` dice además cuáles son, por su ruta (el Pipeline, NEX-689: ahí los campos se enseñan con ella).
+ */
+export function avisoDeDatosInvalidos(campos: Campo[], { nombrar = false } = {}): { titulo: string; texto: string } | null {
+	const invalidos = campos.filter((c) => alertaDe(c) !== null);
+	const n = invalidos.length;
+	if (n === 0) return null;
+	// Los que nadie ha mirado todavía: ni «Está bien» ni una corrección (un valor imposible que escribió una persona ya pasó por alguien).
+	const sinRevisar = invalidos.filter((c) => c.pideRevision && !c.revision).length;
+	const cierre =
+		sinRevisar === 0
+			? `Una persona ya ${n === 1 ? 'lo' : 'los'} revisó.`
+			: sinRevisar === n
+				? `Hay que revisar${n === 1 ? 'lo' : 'los'} contra el documento.`
+				: `${sinRevisar === 1 ? 'Falta revisar uno' : `Faltan por revisar ${sinRevisar}`} contra el documento.`;
+	const cuales = nombrar ? `: ${textoDeAusentes(invalidos.map((c) => c.ruta))}` : '';
+	return {
+		titulo: cuantosDatosInvalidos(n),
+		texto: `La confianza dice qué tan bien se leyó el documento, no si lo leído puede ser cierto. ${n === 1 ? 'Un dato se leyó, pero no es posible: está marcado' : `${n} datos se leyeron, pero no son posibles: están marcados`} en «Campos extraídos» con su motivo${cuales}. ${cierre}`
+	};
+}
 
 /** Por qué pide revisión un campo, en palabras, según lo que dijo el servidor. */
 function motivoEnPalabras(c: Campo): string {
@@ -389,22 +412,8 @@ export function construirInformeDeDatos(documento: DocumentoDeExpediente, datos:
 	const formato = datos.verificacion?.formato ?? null;
 	const distinto = avisoDeFormatoDistinto(datos.verificacion, tipo);
 	if (distinto) avisos.push(distinto);
-	// NEX-675: la confianza de la lectura y lo posible del dato son dos cosas; el informe lo dice cuando no coinciden.
-	const invalidos = datosInvalidos(campos);
-	if (invalidos > 0) {
-		// Los que nadie ha mirado todavía: ni «Está bien» ni una corrección (un valor imposible que escribió una persona ya pasó por alguien).
-		const sinRevisar = campos.filter((c) => alertaDe(c) !== null && c.pideRevision && !c.revision).length;
-		const cierre =
-			sinRevisar === 0
-				? `Una persona ya ${invalidos === 1 ? 'lo' : 'los'} revisó.`
-				: sinRevisar === invalidos
-					? `Hay que revisar${invalidos === 1 ? 'lo' : 'los'} contra el documento.`
-					: `${sinRevisar === 1 ? 'Falta revisar uno' : `Faltan por revisar ${sinRevisar}`} contra el documento.`;
-		avisos.push({
-			titulo: cuantosDatosInvalidos(invalidos),
-			texto: `La confianza dice qué tan bien se leyó el documento, no si lo leído puede ser cierto. ${invalidos === 1 ? 'Un dato se leyó, pero no es posible: está marcado' : `${invalidos} datos se leyeron, pero no son posibles: están marcados`} en «Campos extraídos» con su motivo. ${cierre}`
-		});
-	}
+	const invalidos = avisoDeDatosInvalidos(campos);
+	if (invalidos) avisos.push(invalidos);
 
 	return {
 		titulo: 'Resultados de la extracción',
