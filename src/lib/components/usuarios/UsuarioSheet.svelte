@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * HU06 · "Agrega una nuevo usuario" (el título es del diseño, con su falta
-	 * de concordancia). Editar a alguien (HU07) ya NO pasa por aquí: el diseño lo
+	 * HU06 · "Agrega un nuevo usuario" (el diseño decía «una nuevo»; se corrigió
+	 * en NEX-692). Editar a alguien (HU07) ya NO pasa por aquí: el diseño lo
 	 * abre en la propia fila de la tabla (`EdicionUsuarioFila.svelte`).
 	 *
 	 * Los roles son tarjetas con radio y su descripción, como el diseño. Al
@@ -193,7 +193,7 @@
 					</span>
 					<div>
 						<h2 class="text-lg font-medium text-foreground">
-							Agrega una nuevo usuario
+							Agrega un nuevo usuario
 						</h2>
 						<p class="text-sm text-muted-foreground">Completa la información requerida.</p>
 					</div>
