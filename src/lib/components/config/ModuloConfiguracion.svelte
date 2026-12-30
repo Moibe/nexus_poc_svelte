@@ -18,7 +18,7 @@
 	 * `open` se conserva tal cual (lo apaga la X desde la Biblioteca, y lo miran los efectos de limpieza): la página que lo
 	 * monta lo observa y, cuando se apaga, regresa al mosaico. Así la salida del módulo sigue siendo una sola.
 	 */
-	import { tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { Button } from '$lib/components/ui/button/index.js';
 	import { mensajeDeFallo } from '$lib/documentos/mensajeDeFallo';
@@ -114,6 +114,7 @@
 		campoVacio,
 		colaDeActivacion,
 		cambiaElUmbral,
+		olvidarProblemasDeActivacion,
 		pedirActivacion,
 		quitarDeLaColaDeActivacion,
 		crearNuevaVersion,
@@ -202,15 +203,28 @@
 	// La activación en vuelo (id del tipo). Desde NEX-639 (2026-12-08) vive en el módulo, con la cola de los que esperan su turno
 	// (`colaDeActivacion`): así sigue aunque la persona salga de esta pantalla. Aquí solo se lee.
 	const activandoId = $derived(colaDeActivacion.enCurso);
-	// Lo que salió mal en la tanda de activaciones en curso (NEX-639): con varios en fila, el aviso tiene que decir CUÁL falló, y no
-	// quedarse solo con el último. Se vacía al empezar una tanda nueva.
-	let problemasDeActivacion = $state<{ nombre: string; titulo: string; mensaje: string }[]>([]);
-	// El aviso rojo lo comparten activar y eliminar — son la misma clase de
-	// evento ("una acción sobre el modelo falló") y un solo letrero evita tener
-	// dos bloques de markup casi idénticos. El título SÍ cambia según cuál de
-	// las dos fue: da contexto sin tener que repetirlo en el cuerpo.
+	// El aviso rojo lo comparten activar, desactivar y eliminar — son la misma
+	// clase de evento ("una acción sobre el modelo falló"). El título SÍ cambia
+	// según cuál fue: da contexto sin tener que repetirlo en el cuerpo. Aquí va
+	// lo de eliminar y desactivar; lo de activar vive con la cola
+	// (`colaDeActivacion.problemas`), porque puede fallar con la persona en otra pantalla.
 	let tituloError = $state('');
-	let errorActivacion = $state('');
+	let errorAccion = $state('');
+	const avisosDeError = $derived.by(() => {
+		const avisos = errorAccion ? [{ titulo: tituloError, mensaje: errorAccion }] : [];
+		const p = colaDeActivacion.problemas;
+		// NEX-639: con varios en fila, el aviso tiene que decir CUÁL falló, y no quedarse solo con el último.
+		if (p.length === 1) avisos.push({ titulo: p[0].titulo, mensaje: p[0].mensaje });
+		else if (p.length > 1) avisos.push({ titulo: `Hubo problemas con ${p.length} modelos.`, mensaje: p.map((x) => `${x.titulo} ${x.mensaje}`).join('\n') });
+		return avisos;
+	});
+	function limpiarErrores() {
+		tituloError = '';
+		errorAccion = '';
+		olvidarProblemasDeActivacion();
+	}
+	// Al salir de la pantalla los avisos ya se vieron; lo que falle DESPUÉS queda en la cola y sale al regresar.
+	onDestroy(olvidarProblemasDeActivacion);
 	// NEX-673 (2026-12-16): los tipos que se están activando con otro umbral de confianza que el publicado. Los documentos ya procesados se miden con el
 	// nuevo sin volver a subirlos, y eso se dice al activar (`cambiaElUmbral`).
 	let conOtroUmbral = $state<string[]>([]);
@@ -411,14 +425,14 @@
 		// Se limpia AL EMPEZAR, no solo al fallar: sin esto, un error de un
 		// intento anterior (de activar o de eliminar) se quedaba pegado en
 		// pantalla aunque este intento nuevo terminara bien.
-		errorActivacion = '';
+		limpiarErrores();
 		quitarDeLaColaDeActivacion(objetivo.id); // si esperaba su turno para activarse, ya no
 		eliminandoId = objetivo.id;
 		const r = await eliminarTipoDocumental(objetivo.id);
 		eliminandoId = null;
 		if (!r.ok) {
 			tituloError = 'No se pudo eliminar el modelo.';
-			errorActivacion = r.mensaje;
+			errorAccion = r.mensaje;
 			return;
 		}
 		// El borrado (lo que este botón promete) ya tuvo éxito llegado aquí —
@@ -426,7 +440,7 @@
 		// que en `activar` de abajo.
 		if (r.avisoClasificador) {
 			tituloError = 'El tipo se borró, pero el clasificador no se pudo actualizar.';
-			errorActivacion = r.avisoClasificador;
+			errorAccion = r.avisoClasificador;
 		}
 	}
 
@@ -451,18 +465,6 @@
 	// entera de esta vista, igual que en Procesos y API Keys el 2026-11-03.
 	const tiposEnBiblioteca = $derived(tiposDocumentales.filter((t) => t.estado !== 'archivado'));
 
-	/** Pone en el aviso rojo lo que salió mal en la tanda: uno solo, con su título; varios, uno por renglón y con su nombre. */
-	function anotarProblemaDeActivacion(nombre: string, titulo: string, mensaje: string) {
-		problemasDeActivacion.push({ nombre, titulo, mensaje });
-		if (problemasDeActivacion.length === 1) {
-			tituloError = titulo;
-			errorActivacion = mensaje;
-		} else {
-			tituloError = `Hubo problemas con ${problemasDeActivacion.length} modelos.`;
-			errorActivacion = problemasDeActivacion.map((p) => `${p.titulo} ${p.mensaje}`).join('\n');
-		}
-	}
-
 	/**
 	 * «Activar» de la tarjeta. Hasta el 2026-12-08 había un solo vuelo a la vez y los demás botones se deshabilitaban mientras tanto, así que
 	 * picar varios seguidos dejaba activo solo al primero (NEX-639 «BS-14»). Ahora el que se pica mientras otro se activa espera su turno
@@ -473,29 +475,14 @@
 		const nombre = tiposDocumentales.find((t) => t.id === id)?.nombre ?? 'el modelo';
 		// Una tanda nueva (no había nada activándose ni esperando) empieza sin el aviso de la anterior.
 		if (!colaDeActivacion.enCurso && colaDeActivacion.enEspera.length === 0) {
-			problemasDeActivacion = [];
-			tituloError = '';
-			errorActivacion = '';
+			limpiarErrores();
 			conOtroUmbral = [];
 		}
 		if (cambiaElUmbral(id) && !conOtroUmbral.includes(nombre)) conOtroUmbral.push(nombre);
-		pedirActivacion(id, (r) => alTerminarDeActivar(id, nombre, r));
-	}
-
-	function alTerminarDeActivar(id: string, nombre: string, r: { ok: boolean; mensaje: string; avisoClasificador?: string }) {
-		if (!r.ok) {
-			anotarProblemaDeActivacion(nombre, `No se pudo activar «${nombre}».`, r.mensaje);
-			return;
-		}
-		// Si los campos se generaron con documentos de ejemplo, ahora que ya hay procesador se ofrece probar la extracción con ellos (no corre sola: pide un botón).
-		if (MOSTRAR_PROBAR_CON_DOCUMENTOS && ejemplosDeTipo(id).length > 0) pruebaDeId = id;
-		// El Extractor (lo que este botón promete) ya quedó activo llegado
-		// aquí — un fallo sincronizando el clasificador es secundario: este
-		// tipo puede seguir cayendo en "otro" al clasificar hasta que se
-		// reintente, pero la activación en sí no fue mentira.
-		if (r.avisoClasificador) {
-			anotarProblemaDeActivacion(nombre, `«${nombre}» se activó, pero el clasificador no se pudo actualizar.`, r.avisoClasificador);
-		}
+		pedirActivacion(id, (r) => {
+			// Si los campos se generaron con documentos de ejemplo, ahora que ya hay procesador se ofrece probar la extracción con ellos (no corre sola: pide un botón).
+			if (r.ok && MOSTRAR_PROBAR_CON_DOCUMENTOS && ejemplosDeTipo(id).length > 0) pruebaDeId = id;
+		});
 	}
 
 	const steps = [
@@ -846,8 +833,7 @@
 			vista = 'biblioteca';
 			avisoExito = false;
 			conOtroUmbral = [];
-			tituloError = '';
-			errorActivacion = '';
+			limpiarErrores();
 		}
 	});
 
@@ -916,8 +902,7 @@
 		documentosDeLaSugerencia = [];
 		avisoExito = false;
 		conOtroUmbral = [];
-		tituloError = '';
-		errorActivacion = '';
+		limpiarErrores();
 		altaEnCurso = true;
 		// Alta nueva: el formulario del paso 2 arranca replegado (2026-11-12); se abre con «Agregar campos manualmente».
 		mostrarFormularioCampo = false;
@@ -964,8 +949,7 @@
 		if (cargarTipoDocumental(id)) {
 			avisoExito = false;
 			conOtroUmbral = [];
-			tituloError = '';
-			errorActivacion = '';
+			limpiarErrores();
 			altaEnCurso = false;
 			// Ya cargado el borrador: si trae campos, el paso 2 arranca con la
 			// lista a la vista y el formulario oculto, no al revés.
@@ -1027,11 +1011,11 @@
 	}
 
 	async function desactivar(id: string) {
-		errorActivacion = '';
+		limpiarErrores();
 		const r = await desactivarTipoDocumental(id);
 		if (!r.ok) {
 			tituloError = 'El modelo se desactivó, pero el clasificador no se pudo actualizar.';
-			errorActivacion = r.mensaje;
+			errorAccion = r.mensaje;
 		}
 	}
 
@@ -1039,8 +1023,7 @@
 		if (crearNuevaVersion(id) && cargarTipoDocumental(id)) {
 			avisoExito = false;
 			conOtroUmbral = [];
-			tituloError = '';
-			errorActivacion = '';
+			limpiarErrores();
 			altaEnCurso = false;
 			// Mismo criterio que `abrirTipoDocumental`: conserva sus campos
 			// (`crearNuevaVersion` los copia), así que el formulario arranca
@@ -3356,7 +3339,7 @@
 				</div>
 			</div>
 		{/if}
-		{#if errorActivacion && vista === 'biblioteca'}
+		{#each vista === 'biblioteca' ? avisosDeError : [] as aviso (aviso.titulo)}
 			<!-- Gemelo rojo del aviso de éxito: el frame trae un "Alert error"
 			     (1077:65797, 684x94) junto al Success. Sin poder ver sus píxeles
 			     (cuota de Figma), espeja el diseño del verde con la paleta roja.
@@ -3368,11 +3351,11 @@
 			>
 				<BadgeAlert class="size-5 shrink-0 fill-red-500 text-white" />
 				<div class="min-w-0">
-					<p class="text-sm font-semibold text-red-700 dark:text-red-300">{tituloError}</p>
-					<p class="mt-1 max-w-2xl text-xs whitespace-pre-line text-red-700 dark:text-red-300">{errorActivacion}</p>
+					<p class="text-sm font-semibold text-red-700 dark:text-red-300">{aviso.titulo}</p>
+					<p class="mt-1 max-w-2xl text-xs whitespace-pre-line text-red-700 dark:text-red-300">{aviso.mensaje}</p>
 				</div>
 			</div>
-		{/if}
+		{/each}
 	</div>
 
 	<!-- El pie solo existe en el wizard; la pantalla de entrada no lo tiene

@@ -363,6 +363,7 @@ export function limpiarDatosLocalesDeLaPersona(): void {
 	// NEX-639: lo que la persona que se va dejó esperando para activarse no se activa a nombre de la que entre (el que ya está en curso termina).
 	colaDeActivacion.enEspera.splice(0, colaDeActivacion.enEspera.length);
 	alTerminarActivacion.clear();
+	olvidarProblemasDeActivacion();
 	// NEX-636: las conversaciones de la búsqueda guardadas en la pestaña traen datos de los documentos.
 	if (browser) {
 		let pestana: Storage | null = null;
@@ -1382,10 +1383,14 @@ let generacion = 0;
 let temporizador: ReturnType<typeof setTimeout> | null = null;
 let cola: Promise<void> = Promise.resolve();
 let reintentos = 0;
+/** Cuántas veces ha cambiado `sincronizados` por algo que se hizo aquí. Una lista pedida antes de que suba ya es vieja (ver `cargarBiblioteca`). */
+let confirmados = 0;
 
 const ESPERA_GUARDADO_MS = 300;
 const REINTENTO_MS = 8000;
 const MAX_REINTENTOS = 5;
+/** Cuántas veces se vuelve a pedir la lista si, mientras venía, cambió algo aquí. */
+const MAX_RELECTURAS = 3;
 
 function serializar(tipo: TipoDocumentalGuardado): string {
 	return JSON.stringify($state.snapshot(tipo));
@@ -1541,6 +1546,7 @@ async function ejecutarPasada(): Promise<void> {
 		if (esta !== generacion) return;
 		if (r.ok || r.status === 404) {
 			sincronizados.delete(id);
+			confirmados += 1;
 			ordenSincronizado = ordenSincronizado.filter((x) => x !== id);
 			continue;
 		}
@@ -1564,6 +1570,7 @@ async function ejecutarPasada(): Promise<void> {
 
 		if (r.ok && typeof r.cuerpo?.revision === 'number') {
 			sincronizados.set(id, { json, revision: r.cuerpo.revision });
+			confirmados += 1;
 			rechazados.delete(id);
 			if (!previo) ordenSincronizado.push(id);
 			continue;
@@ -1621,8 +1628,10 @@ async function ejecutarPasada(): Promise<void> {
 	if (locales.length > 1 && locales.join('|') !== remotos.join('|')) {
 		const r = await llamar('PUT', '/api/tipos-documentales/orden', { ids: locales });
 		if (esta !== generacion) return;
-		if (r.ok) ordenSincronizado = locales;
-		else {
+		if (r.ok) {
+			ordenSincronizado = locales;
+			confirmados += 1;
+		} else {
 			falla(r);
 			avisar('No se pudo guardar el orden', textoDe(r, 'No se pudo guardar el orden de la biblioteca.'));
 		}
@@ -1700,7 +1709,9 @@ function aplicarDelServidor(lista: { id: string; revision: number; datos: unknow
  * otra persona haya hecho); sin él, una biblioteca ya cargada no se vuelve a pedir.
  *
  * Primero manda lo que esté por enviar: leer encima de cambios sin guardar los perdería. Y si MIENTRAS se pedía cambió algo
- * en pantalla, no se pisa.
+ * en pantalla, no se pisa: se vuelve a pedir. Cuenta también lo que cambió y YA quedó guardado (NEX-693, retest del 2026-12-30): al regresar a la
+ * pantalla con una activación en curso, la lista salía del servidor antes de guardarse la activación y llegaba después; sin nada pendiente se daba
+ * por buena, y el tipo pasaba de «Activado» a «Activar» hasta recargar.
  */
 export function cargarBiblioteca(opciones: { refrescar?: boolean } = {}): Promise<void> {
 	if (!browser) return Promise.resolve();
@@ -1712,19 +1723,26 @@ export function cargarBiblioteca(opciones: { refrescar?: boolean } = {}): Promis
 		if (!estadoBiblioteca.cargada) estadoBiblioteca.cargando = true;
 		estadoBiblioteca.errorCarga = '';
 		try {
-			await vaciarGuardado();
-			const r = await llamar('GET', '/api/tipos-documentales');
-			if (esta !== generacion) return;
-			if (!r.ok || !Array.isArray(r.cuerpo?.tipos)) {
-				if (!estadoBiblioteca.cargada) {
-					estadoBiblioteca.errorCarga = textoDe(r, 'No se pudieron cargar los tipos documentales de tu organización.');
+			let lista: { id: string; revision: number; datos: unknown }[] | null = null;
+			for (let vuelta = 0; vuelta < MAX_RELECTURAS && !lista; vuelta += 1) {
+				await vaciarGuardado();
+				const antes = confirmados;
+				const r = await llamar('GET', '/api/tipos-documentales');
+				if (esta !== generacion) return;
+				if (!r.ok || !Array.isArray(r.cuerpo?.tipos)) {
+					if (!estadoBiblioteca.cargada) {
+						estadoBiblioteca.errorCarga = textoDe(r, 'No se pudieron cargar los tipos documentales de tu organización.');
+					}
+					return;
 				}
-				return;
+				// En la PRIMERA lectura no hay nada legítimo por enviar (guardar se rechaza mientras no esté cargada), así que no se
+				// espera a nada. En las siguientes, si algo cambió mientras se pedía, esta lista ya es vieja: no se pisa y se pide otra.
+				if (estadoBiblioteca.cargada && (hayPendientes() || confirmados !== antes)) continue;
+				lista = r.cuerpo.tipos as { id: string; revision: number; datos: unknown }[];
 			}
-			// En la PRIMERA lectura no hay nada legítimo por enviar (guardar se rechaza mientras no esté cargada), así que no se
-			// espera a nada. En las siguientes, si algo cambió mientras se pedía, no se pisa.
-			if (estadoBiblioteca.cargada && hayPendientes()) return;
-			aplicarDelServidor(r.cuerpo.tipos as { id: string; revision: number; datos: unknown }[]);
+			// Cambió algo en cada vuelta: lo que hay en pantalla es más nuevo que cualquiera de esas listas.
+			if (!lista) return;
+			aplicarDelServidor(lista);
 			estadoBiblioteca.cargada = true;
 			// El borrador que dejó el navegador puede estar viejo respecto de la biblioteca (otra persona cambió ese tipo) o apuntar
 			// a uno que esta organización no tiene (de otra época, o de otra persona en este mismo navegador): en el primer caso se
@@ -2143,7 +2161,27 @@ export function cambiaElUmbral(id: string): boolean {
  * Vive aquí, en el módulo, y no en la pantalla: si la persona se va a otra sección mientras esperan, los que estaban en espera se
  * siguen activando (antes de esto, salir los habría perdido igual que el clic). Se vacía al cerrar sesión.
  */
-export const colaDeActivacion = $state<{ enCurso: string | null; enEspera: string[] }>({ enCurso: null, enEspera: [] });
+export const colaDeActivacion = $state<{ enCurso: string | null; enEspera: string[]; problemas: ProblemaDeActivacion[] }>({
+	enCurso: null,
+	enEspera: [],
+	problemas: []
+});
+
+/**
+ * Lo que salió mal al activar, por tipo. Vive aquí, como la cola: si la persona salió de la pantalla mientras se activaba, al regresar se entera
+ * (antes el aviso se lo llevaba la pantalla que ya no estaba). El de un tipo se quita en cuanto se vuelve a pedir ese tipo, así que no queda un
+ * «No se pudo activar» junto a un «Activado» (NEX-693, retest del 2026-12-30).
+ */
+type ProblemaDeActivacion = { id: string; titulo: string; mensaje: string };
+
+const quitarProblemaDe = (id: string) => {
+	colaDeActivacion.problemas = colaDeActivacion.problemas.filter((p) => p.id !== id);
+};
+
+/** Ya se leyeron (salió de la pantalla, abrió el asistente, empezó otra cosa) o son de otra persona. */
+export function olvidarProblemasDeActivacion(): void {
+	colaDeActivacion.problemas = [];
+}
 
 type ResultadoDeActivacion = Awaited<ReturnType<typeof activarTipoDocumental>>;
 const alTerminarActivacion = new Map<string, (r: ResultadoDeActivacion) => void>();
@@ -2155,6 +2193,9 @@ let atendiendoCola = false;
  */
 export function pedirActivacion(id: string, alTerminar?: (r: ResultadoDeActivacion) => void): void {
 	if (colaDeActivacion.enCurso === id || colaDeActivacion.enEspera.includes(id)) return;
+	// Una tanda nueva (no hay nada activándose ni esperando) empieza sin los avisos de la anterior; en una que sigue, solo se quita el de este tipo.
+	if (!colaDeActivacion.enCurso && colaDeActivacion.enEspera.length === 0) olvidarProblemasDeActivacion();
+	else quitarProblemaDe(id);
 	if (alTerminar) alTerminarActivacion.set(id, alTerminar);
 	colaDeActivacion.enEspera.push(id);
 	if (!atendiendoCola) void atenderColaDeActivacion();
@@ -2178,6 +2219,8 @@ async function atenderColaDeActivacion(): Promise<void> {
 			const tipo = tiposDocumentales.find((t) => t.id === id);
 			if (!tipo || tipo.estado !== 'borrador') continue;
 			colaDeActivacion.enCurso = id;
+			const { nombre } = tipo;
+			const deQuien = duenoDeBiblioteca;
 			let r: ResultadoDeActivacion;
 			try {
 				r = await activarTipoDocumental(id);
@@ -2185,6 +2228,13 @@ async function atenderColaDeActivacion(): Promise<void> {
 				r = { ok: false, mensaje: 'No se pudo completar la activación. Intenta de nuevo.' };
 			}
 			colaDeActivacion.enCurso = null;
+			// Si mientras tanto cerró sesión y entró otra persona, el aviso no es para ella.
+			if (deQuien === duenoDeBiblioteca) {
+				if (!r.ok) colaDeActivacion.problemas.push({ id, titulo: `No se pudo activar «${nombre}».`, mensaje: r.mensaje });
+				// El extractor (lo que «Activar» promete) ya quedó: que el clasificador no se actualizara es secundario, y se dice así.
+				else if (r.avisoClasificador)
+					colaDeActivacion.problemas.push({ id, titulo: `«${nombre}» se activó, pero el clasificador no se pudo actualizar.`, mensaje: r.avisoClasificador });
+			}
 			alTerminar?.(r);
 		}
 	} finally {
