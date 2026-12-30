@@ -1393,14 +1393,32 @@ function serializar(tipo: TipoDocumentalGuardado): string {
 
 type RespuestaServidor = { ok: boolean; status: number; cuerpo: Record<string, unknown> | null };
 
+/**
+ * Cuánto espera esta pantalla una respuesta: un poco más que nuestro servidor a nexus_back (`TIMEOUT_MS`, 130 s), que en ese caso contesta un error.
+ * Pasado esto la respuesta ya no viene: se cortó la red (la VPN, el equipo que se durmió). El navegador no pone límite, y sin este la pantalla se
+ * quedaba en «Preparando el extractor» hasta recargarla, con los demás tipos esperando detrás (NEX-693).
+ */
+const ESPERA_RESPUESTA_MS = 140_000;
+
+/** `fetch` que se rinde a los `ESPERA_RESPUESTA_MS`, contando también la lectura del cuerpo (que `leer` termina). Levanta, como `fetch`. */
+async function pedir<T>(ruta: string, opciones: RequestInit, leer: (r: Response) => Promise<T>): Promise<T> {
+	const corte = new AbortController();
+	const reloj = setTimeout(() => corte.abort(), ESPERA_RESPUESTA_MS);
+	try {
+		return await leer(await fetch(ruta, { ...opciones, signal: corte.signal }));
+	} finally {
+		clearTimeout(reloj);
+	}
+}
+
 async function llamar(metodo: string, ruta: string, cuerpo?: unknown): Promise<RespuestaServidor> {
 	try {
-		const r = await fetch(ruta, {
+		const opciones: RequestInit = {
 			method: metodo,
 			headers: cuerpo !== undefined ? { 'Content-Type': 'application/json' } : undefined,
 			body: cuerpo !== undefined ? JSON.stringify(cuerpo) : undefined
-		});
-		const datos: unknown = await r.json().catch(() => null);
+		};
+		const [r, datos] = await pedir(ruta, opciones, async (r): Promise<[Response, unknown]> => [r, await r.json().catch(() => null)]);
 		return { ok: r.ok, status: r.status, cuerpo: typeof datos === 'object' && datos !== null ? (datos as Record<string, unknown>) : null };
 	} catch {
 		return { ok: false, status: 0, cuerpo: null };
@@ -1972,43 +1990,34 @@ export async function asegurarClasificadorAlDia(): Promise<void> {
 export async function activarTipoDocumental(
 	id: string
 ): Promise<{ ok: boolean; mensaje: string; avisoClasificador?: string }> {
+	const pedido = tiposDocumentales.find((t) => t.id === id);
+	if (!pedido) return { ok: false, mensaje: 'Ese tipo documental ya no existe.' };
+	if (pedido.estado === 'activo') return { ok: true, mensaje: '' };
+
+	const r = await llamar('POST', '/api/procesadores/activar', {
+		id: pedido.id,
+		nombre: pedido.nombre,
+		descripcion: pedido.descripcion,
+		instrucciones: pedido.instrucciones,
+		campos: $state.snapshot(pedido.campos),
+		// La versión YA publicada (0 = nunca). El back publica la SIGUIENTE
+		// como un procesador nuevo — nunca adopta el de una versión
+		// anterior. Ver `activar_tipo_documental` en nexus_back.
+		version: pedido.version
+	});
+	if (r.status === 0) {
+		// Sin respuesta no se sabe si alcanzó a quedar. Volver a activarlo es seguro: si el extractor de esa versión ya existe, el back usa ese.
+		return { ok: false, mensaje: 'No llegó la respuesta del servidor. Revisa la conexión y vuelve a pulsar «Activar».' };
+	}
+	if (!r.ok) return { ok: false, mensaje: textoDe(r, `Falló la activación (HTTP ${r.status}).`) };
+	const datos = r.cuerpo ?? {};
+
+	// Se busca OTRA VEZ, no se usa el de antes de esperar (NEX-693): si la persona salió de la pantalla y regresó mientras tanto, la biblioteca se
+	// volvió a leer del servidor y sus tipos son otros objetos. Lo que se le pusiera al de antes no se veía ni se guardaba, y el tipo volvía a «Activar».
 	const tipo = tiposDocumentales.find((t) => t.id === id);
 	if (!tipo) return { ok: false, mensaje: 'Ese tipo documental ya no existe.' };
+	// Lo activó otra persona mientras tanto, y así vino del servidor: no hay nada que anotar.
 	if (tipo.estado === 'activo') return { ok: true, mensaje: '' };
-
-	let respuesta: Response;
-	try {
-		respuesta = await fetch('/api/procesadores/activar', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({
-				id: tipo.id,
-				nombre: tipo.nombre,
-				descripcion: tipo.descripcion,
-				instrucciones: tipo.instrucciones,
-				campos: $state.snapshot(tipo.campos),
-				// La versión YA publicada (0 = nunca). El back publica la SIGUIENTE
-				// como un procesador nuevo — nunca adopta el de una versión
-				// anterior. Ver `activar_tipo_documental` en nexus_back.
-				version: tipo.version
-			})
-		});
-	} catch {
-		return { ok: false, mensaje: 'No se pudo contactar al servidor. Revisa la conexión.' };
-	}
-
-	let datos: Record<string, unknown> = {};
-	try {
-		datos = await respuesta.json();
-	} catch {
-		/* un cuerpo ilegible cae al mensaje genérico de abajo */
-	}
-
-	if (!respuesta.ok) {
-		const mensaje =
-			typeof datos.mensaje === 'string' ? datos.mensaje : `Falló la activación (HTTP ${respuesta.status}).`;
-		return { ok: false, mensaje };
-	}
 
 	// La versión que se está reemplazando se archiva aquí, NO leyendo
 	// `tipo.campos` (ya se sobreescribió con lo recién editado) sino la foto

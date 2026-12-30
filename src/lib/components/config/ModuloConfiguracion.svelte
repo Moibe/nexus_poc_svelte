@@ -1744,8 +1744,12 @@
 											     espacio y subir el esquema, todo afuera) y el botón solo decía que estaba en eso. Ahora
 											     se dice cuánto suele tardar, para que no parezca colgado. -->
 											{#if activandoId === tipo.id}
+												<!-- El extractor listo no es el final: falta que el clasificador conozca el tipo. Son dos avisos
+												     porque con uno solo la tarjeta decía «Activado» y «Preparando el extractor» a la vez (NEX-693). -->
 												<span class="block text-xs text-muted-foreground" role="status" data-testid="activando-aviso"
-													>Preparando el extractor; suele tardar entre 10 y 40 segundos.</span
+													>{tipo.estado === 'activo'
+														? 'Ya está activo. Falta que el clasificador aprenda a reconocerlo.'
+														: 'Preparando el extractor; suele tardar entre 10 y 40 segundos.'}</span
 												>
 											{/if}
 										</span>
