@@ -78,6 +78,10 @@ function revisarPdf(bytes: Uint8Array): ProblemaDocumento | null {
 	// literal dentro de un stream de contenido. En la práctica los streams van
 	// comprimidos (FlateDecode), así que es muy improbable — y el costo de
 	// equivocarse aquí es una etiqueta roja de más, no perder datos.
+	//
+	// OJO (NEX-699, 2026-12-30): «cifrado» no es «pide contraseña». Un PDF que solo restringe permisos (no imprimir, no copiar)
+	// también declara `/Encrypt` y abre sin contraseña. Esto es solo el filtro barato; quien llama lo confirma con
+	// `pdfPideContrasena` antes de rechazarlo (ver `procesarArchivo` en `bandeja.svelte.ts`).
 	if (contiene(bytes, comoAscii('/Encrypt'))) return 'protegido';
 
 	// Todo PDF completo cierra con el marcador %%EOF; si no aparece por ningún

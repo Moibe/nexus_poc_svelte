@@ -23,6 +23,7 @@ import { sha256 } from 'js-sha256';
 
 import { detectarProblema } from '$lib/documentos/validar';
 import { sinContenidoProcesable } from '$lib/documentos/sinContenido';
+import { pdfPideContrasena } from '$lib/documentos/pideContrasena';
 import {
 	ETIQUETA_BANDEJA,
 	anotarEstado,
@@ -389,7 +390,10 @@ async function procesarArchivo(id: string, file: File, extension: string) {
 	}
 
 	const hash = calcularHash(buffer);
-	const problema = detectarProblema(new Uint8Array(buffer), extension);
+	let problema = detectarProblema(new Uint8Array(buffer), extension);
+	// NEX-699: un PDF cifrado no siempre pide contraseña. Si solo restringe permisos (no imprimir, no copiar, no modificar), abre
+	// sin ella y sigue su camino como cualquier otro; «protegido» queda para el que de verdad la pide al abrirse.
+	if (problema === 'protegido' && !(await pdfPideContrasena(buffer))) problema = null;
 	// Solo se mira si hay algo que leer cuando el archivo SÍ se puede abrir: uno
 	// corrupto o con contraseña ya tiene su propio aviso, y pdf.js no podría con él.
 	const sinContenido = problema ? false : await sinContenidoProcesable(file, buffer, extension);
