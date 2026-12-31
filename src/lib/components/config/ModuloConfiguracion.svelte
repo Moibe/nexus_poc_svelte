@@ -507,6 +507,11 @@
 	// localStorage. Antes eran `$state` locales que se borraban al cerrar: si
 	// cerrabas la ventana —o se te iba un refresh— perdías la captura completa.
 	const borrador = borradorTipoDocumental;
+	// NEX-698: cuántos de los campos agregados son obligatorios, y ponerlos o quitarlos todos de una vez.
+	const cuantosObligatorios = $derived(borrador.campos.filter((c) => c.obligatorio).length);
+	function ponerObligatorioATodos(valor: boolean) {
+		for (const c of borrador.campos) c.obligatorio = valor;
+	}
 
 	const verticalLabel = $derived(etiquetaVertical(borrador.vertical));
 	/** El tipo que se edita ya estuvo activo (tiene extractor): puede haber documentos procesados con él. */
@@ -2828,6 +2833,30 @@
 
 				{#if borrador.campos.length > 0}
 					<h4 class="mt-8 text-xl font-semibold text-foreground">Campos agregados</h4>
+					<!-- NEX-698 (2026-12-30): qué campos son obligatorios se decide aquí, con todos a la vista. Antes la casilla solo estaba en el paso 3,
+					     dentro de cada campo, y había que abrirlos uno por uno. Es la MISMA propiedad que la casilla del paso 3. -->
+					<div class="mt-2 flex max-w-3xl flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground" data-testid="resumen-obligatorios">
+						<p class="min-w-0 flex-1 basis-80">
+							<span class="font-medium text-foreground" data-testid="cuenta-obligatorios">{cuantosObligatorios} de {borrador.campos.length} {borrador.campos.length === 1 ? 'es obligatorio' : 'son obligatorios'}.</span>
+							Si un documento no trae un campo obligatorio, queda «En duda». Uno opcional puede venir vacío.
+						</p>
+						<span class="flex shrink-0 items-center gap-3">
+							<button
+								type="button"
+								data-testid="marcar-todos-obligatorios"
+								class="font-medium text-primary underline-offset-2 hover:underline disabled:cursor-default disabled:text-muted-foreground disabled:no-underline"
+								disabled={cuantosObligatorios === borrador.campos.length}
+								onclick={() => ponerObligatorioATodos(true)}>Marcar todos</button
+							>
+							<button
+								type="button"
+								data-testid="desmarcar-todos-obligatorios"
+								class="font-medium text-primary underline-offset-2 hover:underline disabled:cursor-default disabled:text-muted-foreground disabled:no-underline"
+								disabled={cuantosObligatorios === 0}
+								onclick={() => ponerObligatorioATodos(false)}>Desmarcar todos</button
+							>
+						</span>
+					</div>
 
 					<div class="mt-4 flex max-w-3xl flex-col gap-4" role="list" data-testid="campos-agregados">
 						{#each borrador.campos as campo (campo.id)}
@@ -2892,7 +2921,7 @@
 									>
 										<GripVertical class="size-4" aria-hidden="true" />
 									</span>
-									<div class="grid flex-1 gap-4 md:grid-cols-2">
+									<div class="grid flex-1 gap-4 md:grid-cols-[1fr_1fr_auto]">
 										<div class="space-y-2">
 											<Label for="agregado-nombre-{campo.id}">Nombre del campo</Label>
 											<!-- El nombre de un campo ya agregado se corrige aquí mismo, también en un alta nueva (NEX-574, 2026-12-30). Antes, en el alta
@@ -2936,6 +2965,15 @@
 													{/each}
 												</Select.Content>
 											</Select.Root>
+										</div>
+										<div class="flex h-8 items-center gap-2 self-end">
+											<Checkbox
+												id="agregado-obligatorio-{campo.id}"
+												data-testid="obligatorio-campo"
+												checked={campo.obligatorio}
+												onCheckedChange={(v) => (campo.obligatorio = v === true)}
+											/>
+											<Label for="agregado-obligatorio-{campo.id}" class="font-normal text-muted-foreground">Obligatorio</Label>
 										</div>
 									</div>
 
