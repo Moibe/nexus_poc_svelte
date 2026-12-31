@@ -2835,7 +2835,6 @@
 							     de otro modo un campo editable se marcaría duplicado de sí mismo
 							     en cuanto se abriera el modo edición, sin haber tocado nada. -->
 							{@const nombreDuplicadoAqui =
-								!altaEnCurso &&
 								nombreCampoDuplicado(
 									campo.nombre,
 									borrador.campos.filter((c) => c.id !== campo.id)
@@ -2896,44 +2895,28 @@
 									<div class="grid flex-1 gap-4 md:grid-cols-2">
 										<div class="space-y-2">
 											<Label for="agregado-nombre-{campo.id}">Nombre del campo</Label>
-											{#if altaEnCurso}
-												<!-- readonly, no disabled: `disabled` los saca del orden de
-												     tabulación y del lector de pantalla, y este contenido sí
-												     hay que poder leerlo. En una alta nueva la edición no existe
-												     en el diseño; para cambiar algo se quita y se vuelve a
-												     agregar. En modo edición o "Crear nueva versión" (abajo) sí
-												     se puede tocar directo — a petición explícita del
-												     2026-09-02: ya se pasó por Editar/Crear nueva versión a
-												     propósito, así que no tiene sentido obligar a
-												     quitar-y-reagregar solo para corregir un nombre. -->
+											<!-- El nombre de un campo ya agregado se corrige aquí mismo, también en un alta nueva (NEX-574, 2026-12-30). Antes, en el alta
+											     salía de solo lectura y había que quitar el campo y agregarlo otra vez; en «Editar» y «Crear nueva versión» ya se podía. -->
+											<div class="relative">
 												<Input
 													id="agregado-nombre-{campo.id}"
-													value={campo.nombre}
-													readonly
-													class="bg-muted text-muted-foreground"
+													bind:value={campo.nombre}
+													aria-invalid={nombreDuplicadoAqui}
+													aria-describedby={nombreDuplicadoAqui
+														? `agregado-nombre-${campo.id}-error`
+														: undefined}
+													class={nombreDuplicadoAqui ? 'pr-9' : undefined}
 												/>
-											{:else}
-												<div class="relative">
-													<Input
-														id="agregado-nombre-{campo.id}"
-														bind:value={campo.nombre}
-														aria-invalid={nombreDuplicadoAqui}
-														aria-describedby={nombreDuplicadoAqui
-															? `agregado-nombre-${campo.id}-error`
-															: undefined}
-														class={nombreDuplicadoAqui ? 'pr-9' : undefined}
-													/>
-													{#if nombreDuplicadoAqui}
-														<AlertCircle
-															class="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-destructive"
-														/>
-													{/if}
-												</div>
 												{#if nombreDuplicadoAqui}
-													<p id="agregado-nombre-{campo.id}-error" class="text-xs text-destructive">
-														Ya existe un campo con este nombre. Utiliza uno diferente.
-													</p>
+													<AlertCircle
+														class="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-destructive"
+													/>
 												{/if}
+											</div>
+											{#if nombreDuplicadoAqui}
+												<p id="agregado-nombre-{campo.id}-error" class="text-xs text-destructive">
+													Ya existe un campo con este nombre. Utiliza uno diferente.
+												</p>
 											{/if}
 										</div>
 										<div class="space-y-2">
