@@ -334,6 +334,8 @@
 	// Replegado de origen (2026-11-12, Moibe: «en el paso 2 que esto aparezca replegado de origen»): el paso 2 abre con «Agregar campos manualmente» y
 	// «Generar a partir de un documento» a la vista; el formulario sale al pedirlo. Solo arranca abierto si trae un campo a medio capturar.
 	let mostrarFormularioCampo = $state(false);
+	// NEX-697: los campos ya agregados cuya descripción está abierta para editarse.
+	const descripcionesAbiertas = new SvelteSet<string>();
 	/** Las dos maneras de llenar el paso 2 —«Generar a partir de un documento» y «Agregar campos manualmente»— con el mismo molde y ancho, para que se lean como equivalentes (2026-11-12). */
 	const TARJETA_CAMINO =
 		'flex w-full items-center gap-3 rounded-xl border border-dashed border-border px-6 py-2.5 text-left transition-colors outline-none hover:border-primary hover:bg-primary/5 focus-visible:ring-3 focus-visible:ring-ring/50 sm:w-80';
@@ -2962,6 +2964,48 @@
 									>
 										<Minus class="size-4" />
 									</button>
+								</div>
+								<!-- NEX-697 (2026-12-30): la descripción y el valor de ejemplo de un campo ya agregado se pueden corregir aquí. Antes solo existían en
+								     el formulario de «Agregar campos manualmente», y para cambiar una descripción había que borrar el campo y crearlo de nuevo.
+								     Replegado: con catorce campos propuestos, todas las cajas abiertas harían la lista ilegible. -->
+								<div class="-mt-2 pr-11 pl-6" data-testid="detalle-campo">
+									{#if descripcionesAbiertas.has(campo.id)}
+										<div class="space-y-4 rounded-lg border border-border bg-muted/30 p-4">
+											<div class="space-y-2">
+												<Label for="agregado-desc-{campo.id}">Descripción funcional</Label>
+												<Textarea
+													id="agregado-desc-{campo.id}"
+													bind:value={campo.descripcion}
+													rows={3}
+													placeholder="Describe qué información representa este campo y cómo debe interpretarse durante la extracción."
+												/>
+											</div>
+											{#if campo.tipoDato !== 'grupo'}
+												<div class="space-y-2 md:max-w-[calc(50%-0.5rem)]">
+													<Label for="agregado-estructura-{campo.id}">Valor de estructura</Label>
+													<Input id="agregado-estructura-{campo.id}" bind:value={campo.valorEstructura} placeholder="Ingresa un valor de ejemplo" />
+												</div>
+											{/if}
+											<div class="flex justify-end">
+												<Button type="button" variant="ghost" size="sm" onclick={() => descripcionesAbiertas.delete(campo.id)}>Listo</Button>
+											</div>
+										</div>
+									{:else}
+										<div class="flex items-start justify-between gap-4">
+											<p class="line-clamp-2 min-w-0 text-xs text-muted-foreground" data-testid="descripcion-campo">
+												{campo.descripcion.trim() || 'Sin descripción.'}
+											</p>
+											<button
+												type="button"
+												data-testid="editar-descripcion"
+												aria-label={`Editar la descripción de ${campo.nombre}`}
+												class="shrink-0 text-xs font-medium text-primary underline-offset-2 hover:underline"
+												onclick={() => descripcionesAbiertas.add(campo.id)}
+											>
+												Editar descripción
+											</button>
+										</div>
+									{/if}
 								</div>
 								{#if campo.tipoDato === 'grupo'}
 									<!-- En una alta nueva los campos ya agregados no se editan (igual que el resto): solo se ven. En modo edición o «Crear nueva versión» sí. -->
